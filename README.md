@@ -18,6 +18,24 @@ python tools/bootstrap.py          # builds SDL3 once, then generates build/Tank
 
 Binaries go to `bin/<system>-<config>/`.
 
+On Windows, `build.bat` does both steps (bootstrap, then MSBuild):
+```
+build.bat                  # Debug
+build.bat release test     # Release, then run the unit tests
+build.bat all rebuild      # clean build of Debug and Release
+```
+
+### Playtest (Windows)
+`playtest.bat` starts a server with bots in its own console window, then a client
+connected to it, named after your Windows user. Close the server console to stop it.
+```
+playtest.bat                              # capture the flag on twin_bases, 7 bots, Release build
+playtest.bat tdm 11                       # team deathmatch with 11 bots
+playtest.bat ffa 5 proving_ground debug   # mode, bots, map, build
+```
+Extra options go through environment variables, e.g. `set SERVER_ARGS=--time-limit 5`,
+`set CLIENT_ARGS=--preset sniper`, `set PORT=27651`.
+
 ## Run
 ```
 server [--port 27650] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]
