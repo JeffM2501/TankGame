@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      # windows-latest may not have VS 2026 yet; fall back to the vs2022 generators.
+      - name: Generate (SDL3 + premake)
+        run: python tools/bootstrap.py vs2022 --sdl-generator "Visual Studio 17 2022"
+      - name: Build
+        run: msbuild build/TankGame.sln /m /p:Configuration=Release /p:Platform=x64 /v:minimal
+      - name: Test
+        run: bin/windows-Release/tests.exe
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL3 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libdrm-dev libgbm-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libvulkan-dev libasound2-dev libpulse-dev \
+            libpipewire-0.3-dev libudev-dev libdbus-1-dev
+      - name: Fetch premake
+        run: |
+          mkdir -p tools/bin/linux
+          curl -sSL https://github.com/premake/premake-core/releases/download/v5.0.0/premake-5.0.0-linux-glibc-2.39.tar.gz \
+            | tar -xz -C tools/bin/linux premake5
+      - name: Generate (SDL3 + premake)
+        run: python3 tools/bootstrap.py gmake --sdl-generator Ninja
+      - name: Build
+        run: make -C build config=release -j"$(nproc)"
+      - name: Test
+        run: bin/linux-Release/tests
