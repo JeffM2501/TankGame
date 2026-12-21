@@ -35,6 +35,12 @@ jobs:
           mkdir -p tools/bin/linux
           curl -sSL https://github.com/premake/premake-core/releases/download/v5.0.0/premake-5.0.0-linux-glibc-2.39.tar.gz \
             | tar -xz -C tools/bin/linux premake5
+      - name: Fetch DXC (shader compiler)
+        run: |
+          mkdir -p tools/bin/linux/dxc
+          curl -sSL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz \
+            | tar -xz -C tools/bin/linux/dxc
+          ls -R tools/bin/linux/dxc | head -20
       - name: Generate (SDL3 + premake)
         run: python3 tools/bootstrap.py gmake --sdl-generator Ninja
       - name: Build

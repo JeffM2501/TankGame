@@ -1,12 +1,15 @@
-// Dedicated server. Phase 0: accepts connections, does the Hello/Welcome
-// handshake and runs an empty fixed-rate tick loop.
+// Dedicated server: accepts connections, does the Hello/Welcome handshake and
+// steps the simulation for the loaded map at a fixed rate. Players join the
+// simulation in Phase 2.
 
 #include "core/FixedTimestep.h"
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "core/Version.h"
 #include "net/Messages.h"
 #include "net/Net.h"
 #include "sim/SimConfig.h"
+#include "sim/World.h"
 
 #include <enet/enet.h>
 
@@ -14,7 +17,9 @@
 #include <charconv>
 #include <csignal>
 #include <cstdint>
+#include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -29,6 +34,7 @@ void onSignal(int)
 struct Options {
     std::uint16_t port = tg::net::kDefaultPort;
     std::uint64_t maxTicks = 0; // 0 = run until Ctrl+C
+    std::string map = "proving_ground";
     bool verbose = false;
 };
 
@@ -50,6 +56,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
         } else if (arg == "--ticks" && hasValue) {
             if (!parseNumber(argv[++i], opt.maxTicks))
                 return false;
+        } else if (arg == "--map" && hasValue) {
+            opt.map = argv[++i];
         } else if (arg == "-v" || arg == "--verbose") {
             opt.verbose = true;
         } else {
@@ -132,11 +140,30 @@ int main(int argc, char** argv)
 {
     Options opt;
     if (!parseOptions(argc, argv, opt)) {
-        std::fputs("usage: server [--port N] [--ticks N] [-v]\n", stderr);
+        std::fputs("usage: server [--port N] [--map NAME|FILE] [--ticks N] [-v]\n", stderr);
         return 2;
     }
     tg::log::init("server", opt.verbose);
     TG_INFO("{} server {} ({})", tg::kGameName, tg::kVersionString, tg::sim::buildInfo());
+
+    const auto dataDir = tg::findDataDir();
+    if (!dataDir) {
+        TG_ERROR("data/ directory not found (set TANKGAME_DATA)");
+        return 1;
+    }
+    std::string error;
+    const auto defs = tg::sim::loadDefs(*dataDir, &error);
+    std::filesystem::path mapPath = opt.map;
+    if (!mapPath.has_extension())
+        mapPath = *dataDir / "maps" / (opt.map + ".json");
+    const auto map = defs ? tg::sim::loadMapFile(mapPath, &error) : std::nullopt;
+    if (!map) {
+        TG_ERROR("{}", error);
+        return 1;
+    }
+    auto world = std::make_unique<tg::sim::World>(*defs, *map);
+    TG_INFO("map '{}' by {} ({}): {} solids, {} targets, {} spawns", map->name, map->author, map->license,
+            world->solids().size(), world->targets().size(), world->spawnPoints().size());
 
     tg::net::EnetLibrary enet;
     if (!enet.ok()) {
@@ -180,9 +207,8 @@ int main(int argc, char** argv)
         const double now = tg::monotonicSeconds();
         const int ticks = clock.advance(now - last);
         last = now;
-        for (int i = 0; i < ticks; ++i) {
-            // Simulation tick goes here (Phase 1/2).
-        }
+        for (int i = 0; i < ticks; ++i)
+            world->step(static_cast<float>(clock.stepSeconds()));
         if (opt.maxTicks != 0 && clock.tickCount() >= opt.maxTicks)
             break;
     }

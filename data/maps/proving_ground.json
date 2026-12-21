@@ -1,0 +1,487 @@
+{
+  "format": 1,
+  "name": "Proving Ground",
+  "author": "TankGame",
+  "license": "CC0-1.0",
+  "url": "",
+  "size": [
+    120,
+    120
+  ],
+  "entities": [
+    {
+      "id": "199e1a2a-e4c5-4baf-b64a-8490c01dc833",
+      "name": "north wall",
+      "transform": {
+        "position": [
+          0,
+          0,
+          60.0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          120,
+          5,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "4ede501a-31ab-4cff-b4bd-367e58c9d681",
+      "name": "south wall",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -60.0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          120,
+          5,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "233265cb-4a3a-4291-8ce3-fd3d0cbb8e58",
+      "name": "east wall",
+      "transform": {
+        "position": [
+          -60.0,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          5,
+          120
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "dd49a451-4bbd-476f-83e6-d1722763d505",
+      "name": "west wall",
+      "transform": {
+        "position": [
+          60.0,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          5,
+          120
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "ee8d16fc-53f6-4eb8-8996-07b748371b31",
+      "name": "cover 1",
+      "transform": {
+        "position": [
+          -25,
+          0,
+          20
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          4,
+          3,
+          4
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "11285985-ca23-4e33-baf7-feb6c08b6e2f",
+      "name": "cover 2",
+      "transform": {
+        "position": [
+          25,
+          0,
+          20
+        ],
+        "yaw": 30
+      },
+      "box": {
+        "size": [
+          4,
+          3,
+          4
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "66681fda-104b-49e1-aa15-f393e8f44c27",
+      "name": "cover 3",
+      "transform": {
+        "position": [
+          -25,
+          0,
+          -20
+        ],
+        "yaw": 45
+      },
+      "box": {
+        "size": [
+          6,
+          3,
+          3
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "8c50e5d4-f09a-4461-8448-692ea5968612",
+      "name": "cover 4",
+      "transform": {
+        "position": [
+          25,
+          0,
+          -20
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          3,
+          3,
+          8
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "b91f6a36-51c9-4119-8ad2-e3819df19921",
+      "name": "cover 5",
+      "transform": {
+        "position": [
+          0,
+          0,
+          35
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          16,
+          4,
+          2
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "fdfe32ff-adae-45d8-b46a-7339399c2fc0",
+      "name": "cover 6",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -35
+        ],
+        "yaw": 15
+      },
+      "box": {
+        "size": [
+          16,
+          4,
+          2
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "5b5f2124-536f-4d0e-bc6f-b4f31faa844e",
+      "name": "cover 7",
+      "transform": {
+        "position": [
+          -40,
+          0,
+          0
+        ],
+        "yaw": 90
+      },
+      "box": {
+        "size": [
+          10,
+          2.5,
+          2
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "e17f5801-99bc-42fb-8c72-b976b3c357db",
+      "name": "cover 8",
+      "transform": {
+        "position": [
+          40,
+          0,
+          0
+        ],
+        "yaw": -20
+      },
+      "box": {
+        "size": [
+          10,
+          2.5,
+          2
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "b5db9ff2-0126-4469-bf37-0bc220dfbfdf",
+      "name": "platform step",
+      "transform": {
+        "position": [
+          12,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          4,
+          0.3,
+          8
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "a31dee2e-5c04-4598-b5f4-b9e86c05abef",
+      "name": "platform mid",
+      "transform": {
+        "position": [
+          6,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          8,
+          1.2,
+          8
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "93418ebb-2c93-4c23-a19f-b02612cbc846",
+      "name": "platform top",
+      "transform": {
+        "position": [
+          -2,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          8,
+          2.4,
+          8
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "800f5541-c52a-4090-bbc2-2034b9e5cf45",
+      "name": "target 1",
+      "transform": {
+        "position": [
+          -15,
+          0,
+          45
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          2.5,
+          2
+        ],
+        "material": "target"
+      },
+      "target": {
+        "hp": 100,
+        "respawn": 3
+      }
+    },
+    {
+      "id": "55c5ac73-0b8e-4f7e-9019-a7eaa2f53663",
+      "name": "target 2",
+      "transform": {
+        "position": [
+          15,
+          0,
+          45
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          2.5,
+          2
+        ],
+        "material": "target"
+      },
+      "target": {
+        "hp": 100,
+        "respawn": 3
+      }
+    },
+    {
+      "id": "efad844e-efa8-40e3-ab31-efc5f3b551d3",
+      "name": "target 3",
+      "transform": {
+        "position": [
+          -45,
+          0,
+          -40
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          2.5,
+          2
+        ],
+        "material": "target"
+      },
+      "target": {
+        "hp": 100,
+        "respawn": 3
+      }
+    },
+    {
+      "id": "a517a412-2a62-401f-af13-5c694ca4377f",
+      "name": "target 4",
+      "transform": {
+        "position": [
+          45,
+          0,
+          -40
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          2.5,
+          2
+        ],
+        "material": "target"
+      },
+      "target": {
+        "hp": 100,
+        "respawn": 3
+      }
+    },
+    {
+      "id": "478d47d6-b31b-40b7-a9a1-2ad3ee216a9d",
+      "name": "target 5",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -50
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          2.5,
+          2
+        ],
+        "material": "target"
+      },
+      "target": {
+        "hp": 100,
+        "respawn": 3
+      }
+    },
+    {
+      "id": "b37a482c-f3c1-40f1-85be-2fc26229666c",
+      "name": "target 6",
+      "transform": {
+        "position": [
+          -2,
+          2.4,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          2.5,
+          2
+        ],
+        "material": "target"
+      },
+      "target": {
+        "hp": 100,
+        "respawn": 3
+      }
+    },
+    {
+      "id": "1004dfed-3688-4763-9768-db80f889175d",
+      "name": "spawn A",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -48
+        ],
+        "yaw": 0
+      },
+      "spawn": {
+        "team": 0
+      }
+    },
+    {
+      "id": "c36327a3-791a-4f3e-888a-f6f571aa2ddc",
+      "name": "spawn B",
+      "transform": {
+        "position": [
+          0,
+          0,
+          48
+        ],
+        "yaw": 180
+      },
+      "spawn": {
+        "team": 1
+      }
+    }
+  ]
+}

@@ -45,7 +45,7 @@ Each phase ends with something playable or testable.
 - Vendor the libraries. CI builds all targets.
 - Core library: GUIDs, logging, binary read/write streams, JSON helpers, fixed-timestep loop.
 
-**Phase 1 — Offline vertical slice**
+**Phase 1 — Offline vertical slice** ✅ done (Windows: D3D12 and Vulkan verified; Linux CI not yet run)
 - SDL3 window and RHI bring-up. Draw an unlit glTF tank on a ground plane with box/wall geometry.
 - Auto-repeating (world-space UV) material shader for boxes and walls.
 - Tank movement and collision in `sim/`, at a fixed tick (e.g. 60 Hz).

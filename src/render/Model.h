@@ -1,0 +1,50 @@
+#pragma once
+
+// glTF 2.0 model loading (via cgltf) into renderer meshes. A model is a node
+// hierarchy; each node can carry several meshes (one per glTF primitive) with
+// their own base colour. Callers articulate named nodes (turret, barrel) by
+// passing extra local transforms when drawing.
+
+#include "render/Renderer.h"
+
+#include <glm/mat4x4.hpp>
+#include <glm/vec4.hpp>
+
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace tg::render {
+
+struct ModelPart {
+    MeshId mesh = kInvalidMesh;
+    glm::vec4 color{1.0f};
+};
+
+struct ModelNode {
+    std::string name;
+    int parent = -1;
+    glm::mat4 local{1.0f};
+    std::vector<ModelPart> parts;
+};
+
+struct Model {
+    std::vector<ModelNode> nodes;
+
+    // Index of the first node with this name, or -1.
+    [[nodiscard]] int findNode(const std::string& name) const;
+};
+
+struct NodePose {
+    int node = -1;
+    glm::mat4 transform{1.0f}; // applied after the node's own local transform
+};
+
+std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& file, std::string* error);
+
+void drawModel(Renderer& renderer, const Model& model, const glm::mat4& root, std::span<const NodePose> poses = {},
+               const glm::vec4& tint = glm::vec4(1.0f));
+
+} // namespace tg::render

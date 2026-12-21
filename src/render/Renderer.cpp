@@ -1,0 +1,395 @@
+#include "render/Renderer.h"
+
+#include "core/Log.h"
+
+#include <SDL3/SDL.h>
+
+#include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <array>
+#include <cstring>
+
+namespace tg::render {
+
+namespace {
+
+struct VSUniforms {
+    glm::mat4 mvp;
+    glm::mat4 model;
+};
+
+struct FSUniforms {
+    glm::vec4 color;
+    glm::vec4 params;
+    glm::vec4 lightDir;
+    glm::vec4 cameraPos;
+    glm::vec4 fogColor;
+};
+
+void addFace(MeshData& m, glm::vec3 n, glm::vec3 u, glm::vec3 v, glm::vec3 center)
+{
+    const auto base = static_cast<std::uint32_t>(m.vertices.size());
+    const std::array<glm::vec3, 4> corners = {center - u - v, center + u - v, center + u + v, center - u + v};
+    for (const auto& c : corners)
+        m.vertices.push_back({c, n});
+    // Make the winding counter-clockwise when seen from outside.
+    const bool ccw = glm::dot(glm::cross(corners[1] - corners[0], corners[2] - corners[0]), n) > 0.0f;
+    if (ccw)
+        m.indices.insert(m.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+    else
+        m.indices.insert(m.indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
+}
+
+SDL_GPUShader* loadShader(SDL_GPUDevice* device, const std::filesystem::path& file, SDL_GPUShaderStage stage,
+                          SDL_GPUShaderFormat format, const char* entry, std::string* error)
+{
+    size_t size = 0;
+    void* code = SDL_LoadFile(file.string().c_str(), &size);
+    if (!code) {
+        *error = "cannot read shader " + file.string() + ": " + SDL_GetError();
+        return nullptr;
+    }
+    SDL_GPUShaderCreateInfo info{};
+    info.code = static_cast<const Uint8*>(code);
+    info.code_size = size;
+    info.entrypoint = entry;
+    info.format = format;
+    info.stage = stage;
+    info.num_uniform_buffers = 1;
+    SDL_GPUShader* shader = SDL_CreateGPUShader(device, &info);
+    SDL_free(code);
+    if (!shader)
+        *error = "cannot create shader " + file.string() + ": " + SDL_GetError();
+    return shader;
+}
+
+} // namespace
+
+MeshData makeCube()
+{
+    MeshData m;
+    const glm::vec3 x{0.5f, 0, 0}, y{0, 0.5f, 0}, z{0, 0, 0.5f};
+    addFace(m, {1, 0, 0}, z, y, x);
+    addFace(m, {-1, 0, 0}, z, y, -x);
+    addFace(m, {0, 1, 0}, x, z, y);
+    addFace(m, {0, -1, 0}, x, z, -y);
+    addFace(m, {0, 0, 1}, x, y, z);
+    addFace(m, {0, 0, -1}, x, y, -z);
+    return m;
+}
+
+MeshData makeGroundPlane(float halfSize)
+{
+    MeshData m;
+    addFace(m, {0, 1, 0}, {halfSize, 0, 0}, {0, 0, halfSize}, {0, 0, 0});
+    return m;
+}
+
+Renderer::~Renderer()
+{
+    shutdown();
+}
+
+bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, std::string* error)
+{
+    m_window = window;
+#ifdef TG_DEBUG_BUILD
+    constexpr bool kDebug = true;
+#else
+    constexpr bool kDebug = false;
+#endif
+    m_device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL, kDebug, nullptr);
+    if (!m_device || !SDL_ClaimWindowForGPUDevice(m_device, window)) {
+        *error = std::string("SDL_GPU device: ") + SDL_GetError();
+        return false;
+    }
+
+    // Shaders: DXIL on Direct3D 12, SPIR-V on Vulkan.
+    const SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(m_device);
+    const bool dxil = (formats & SDL_GPU_SHADERFORMAT_DXIL) != 0;
+    const SDL_GPUShaderFormat format = dxil ? SDL_GPU_SHADERFORMAT_DXIL : SDL_GPU_SHADERFORMAT_SPIRV;
+    const char* ext = dxil ? "dxil" : "spv";
+    SDL_GPUShader* vs = loadShader(m_device, shaderDir / (std::string("world.vert.") + ext),
+                                   SDL_GPU_SHADERSTAGE_VERTEX, format, "VSMain", error);
+    SDL_GPUShader* fs = vs ? loadShader(m_device, shaderDir / (std::string("world.frag.") + ext),
+                                        SDL_GPU_SHADERSTAGE_FRAGMENT, format, "PSMain", error)
+                           : nullptr;
+    if (!vs || !fs) {
+        if (vs)
+            SDL_ReleaseGPUShader(m_device, vs);
+        return false;
+    }
+
+    m_depthFormat = SDL_GPUTextureSupportsFormat(m_device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D,
+                                                 SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
+                        ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+                        : SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+
+    SDL_GPUVertexBufferDescription vertexBuffer{};
+    vertexBuffer.slot = 0;
+    vertexBuffer.pitch = sizeof(Vertex);
+    vertexBuffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    SDL_GPUVertexAttribute attributes[2]{};
+    attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, position)};
+    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, normal)};
+
+    SDL_GPUColorTargetDescription colorTarget{};
+    colorTarget.format = SDL_GetGPUSwapchainTextureFormat(m_device, window);
+
+    SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.vertex_shader = vs;
+    info.fragment_shader = fs;
+    info.vertex_input_state.vertex_buffer_descriptions = &vertexBuffer;
+    info.vertex_input_state.num_vertex_buffers = 1;
+    info.vertex_input_state.vertex_attributes = attributes;
+    info.vertex_input_state.num_vertex_attributes = 2;
+    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
+    info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    info.depth_stencil_state.enable_depth_test = true;
+    info.depth_stencil_state.enable_depth_write = true;
+    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+    info.target_info.color_target_descriptions = &colorTarget;
+    info.target_info.num_color_targets = 1;
+    info.target_info.depth_stencil_format = static_cast<SDL_GPUTextureFormat>(m_depthFormat);
+    info.target_info.has_depth_stencil_target = true;
+    m_worldPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+
+    // Overlay: no depth, no culling, alpha blending.
+    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    info.depth_stencil_state.enable_depth_test = false;
+    info.depth_stencil_state.enable_depth_write = false;
+    colorTarget.blend_state.enable_blend = true;
+    colorTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    colorTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    colorTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    colorTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    colorTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    colorTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    m_overlayPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+
+    SDL_ReleaseGPUShader(m_device, vs);
+    SDL_ReleaseGPUShader(m_device, fs);
+    if (!m_worldPipeline || !m_overlayPipeline) {
+        *error = std::string("pipeline creation failed: ") + SDL_GetError();
+        return false;
+    }
+
+    // Unit quad (0..1 in XY) for HUD rectangles.
+    MeshData quad;
+    quad.vertices = {{{0, 0, 0}, {0, 0, 1}}, {{1, 0, 0}, {0, 0, 1}}, {{1, 1, 0}, {0, 0, 1}}, {{0, 1, 0}, {0, 0, 1}}};
+    quad.indices = {0, 1, 2, 0, 2, 3};
+    m_quad = createMesh(quad);
+    return m_quad != kInvalidMesh;
+}
+
+void Renderer::shutdown()
+{
+    if (!m_device)
+        return;
+    SDL_WaitForGPUIdle(m_device);
+    for (const GpuMesh& m : m_meshes) {
+        SDL_ReleaseGPUBuffer(m_device, m.vertices);
+        SDL_ReleaseGPUBuffer(m_device, m.indices);
+    }
+    m_meshes.clear();
+    if (m_depth)
+        SDL_ReleaseGPUTexture(m_device, m_depth);
+    if (m_worldPipeline)
+        SDL_ReleaseGPUGraphicsPipeline(m_device, m_worldPipeline);
+    if (m_overlayPipeline)
+        SDL_ReleaseGPUGraphicsPipeline(m_device, m_overlayPipeline);
+    if (m_window)
+        SDL_ReleaseWindowFromGPUDevice(m_device, m_window);
+    SDL_DestroyGPUDevice(m_device);
+    m_device = nullptr;
+    m_depth = nullptr;
+    m_worldPipeline = m_overlayPipeline = nullptr;
+}
+
+const char* Renderer::backendName() const
+{
+    return m_device ? SDL_GetGPUDeviceDriver(m_device) : "none";
+}
+
+glm::ivec2 Renderer::pixelSize() const
+{
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(m_window, &w, &h);
+    return {w, h};
+}
+
+MeshId Renderer::createMesh(const MeshData& data)
+{
+    if (data.vertices.empty() || data.indices.empty())
+        return kInvalidMesh;
+
+    const auto vbSize = static_cast<Uint32>(data.vertices.size() * sizeof(Vertex));
+    const auto ibSize = static_cast<Uint32>(data.indices.size() * sizeof(std::uint32_t));
+
+    GpuMesh mesh;
+    SDL_GPUBufferCreateInfo bufferInfo{};
+    bufferInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    bufferInfo.size = vbSize;
+    mesh.vertices = SDL_CreateGPUBuffer(m_device, &bufferInfo);
+    bufferInfo.usage = SDL_GPU_BUFFERUSAGE_INDEX;
+    bufferInfo.size = ibSize;
+    mesh.indices = SDL_CreateGPUBuffer(m_device, &bufferInfo);
+    mesh.indexCount = static_cast<std::uint32_t>(data.indices.size());
+
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = vbSize + ibSize;
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(m_device, &transferInfo);
+    if (!mesh.vertices || !mesh.indices || !transfer) {
+        TG_ERROR("mesh upload failed: {}", SDL_GetError());
+        SDL_ReleaseGPUBuffer(m_device, mesh.vertices);
+        SDL_ReleaseGPUBuffer(m_device, mesh.indices);
+        SDL_ReleaseGPUTransferBuffer(m_device, transfer);
+        return kInvalidMesh;
+    }
+
+    auto* mapped = static_cast<std::uint8_t*>(SDL_MapGPUTransferBuffer(m_device, transfer, false));
+    std::memcpy(mapped, data.vertices.data(), vbSize);
+    std::memcpy(mapped + vbSize, data.indices.data(), ibSize);
+    SDL_UnmapGPUTransferBuffer(m_device, transfer);
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTransferBufferLocation src{transfer, 0};
+    SDL_GPUBufferRegion dst{mesh.vertices, 0, vbSize};
+    SDL_UploadToGPUBuffer(copy, &src, &dst, false);
+    src.offset = vbSize;
+    dst = {mesh.indices, 0, ibSize};
+    SDL_UploadToGPUBuffer(copy, &src, &dst, false);
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(m_device, transfer);
+
+    m_meshes.push_back(mesh);
+    return static_cast<MeshId>(m_meshes.size() - 1);
+}
+
+void Renderer::drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& color, Material material,
+                        float gridCellSize)
+{
+    if (mesh < m_meshes.size())
+        m_draws.push_back({mesh, model, color, material, gridCellSize});
+}
+
+void Renderer::drawRect(glm::vec2 minPx, glm::vec2 maxPx, const glm::vec4& color)
+{
+    m_rects.push_back({minPx, maxPx, color});
+}
+
+bool Renderer::ensureDepthTexture(std::uint32_t width, std::uint32_t height)
+{
+    if (m_depth && m_depthWidth == width && m_depthHeight == height)
+        return true;
+    if (m_depth)
+        SDL_ReleaseGPUTexture(m_device, m_depth);
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = static_cast<SDL_GPUTextureFormat>(m_depthFormat);
+    info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    info.width = width;
+    info.height = height;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    m_depth = SDL_CreateGPUTexture(m_device, &info);
+    m_depthWidth = width;
+    m_depthHeight = height;
+    return m_depth != nullptr;
+}
+
+bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
+{
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
+    if (!cmd) {
+        TG_ERROR("SDL_AcquireGPUCommandBuffer: {}", SDL_GetError());
+        return false;
+    }
+    SDL_GPUTexture* swapchain = nullptr;
+    Uint32 width = 0, height = 0;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, m_window, &swapchain, &width, &height)) {
+        TG_ERROR("swapchain: {}", SDL_GetError());
+        SDL_CancelGPUCommandBuffer(cmd);
+        return false;
+    }
+    if (!swapchain || !ensureDepthTexture(width, height)) {
+        // Minimised or not ready: skip the frame.
+        SDL_SubmitGPUCommandBuffer(cmd);
+        m_draws.clear();
+        m_rects.clear();
+        return true;
+    }
+
+    SDL_GPUColorTargetInfo color{};
+    color.texture = swapchain;
+    color.clear_color = SDL_FColor{skyColor.r, skyColor.g, skyColor.b, 1.0f};
+    color.load_op = SDL_GPU_LOADOP_CLEAR;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUDepthStencilTargetInfo depth{};
+    depth.texture = m_depth;
+    depth.clear_depth = 1.0f;
+    depth.load_op = SDL_GPU_LOADOP_CLEAR;
+    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.cycle = true;
+
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
+
+    FSUniforms fs{};
+    fs.lightDir = glm::vec4(glm::normalize(lightDirection), 0.0f);
+    fs.cameraPos = glm::vec4(cameraPos, 1.0f);
+    fs.fogColor = glm::vec4(skyColor, 80.0f);
+
+    auto drawIndexed = [&](MeshId id) {
+        const GpuMesh& mesh = m_meshes[id];
+        SDL_GPUBufferBinding vb{mesh.vertices, 0};
+        SDL_GPUBufferBinding ib{mesh.indices, 0};
+        SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+        SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        SDL_DrawGPUIndexedPrimitives(pass, mesh.indexCount, 1, 0, 0, 0);
+    };
+
+    SDL_BindGPUGraphicsPipeline(pass, m_worldPipeline);
+    for (const DrawItem& d : m_draws) {
+        const VSUniforms vs{viewProj * d.model, d.model};
+        fs.color = d.color;
+        fs.params = glm::vec4(static_cast<float>(d.material), d.gridCellSize, 0.0f, 0.0f);
+        SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
+        SDL_PushGPUFragmentUniformData(cmd, 0, &fs, sizeof(fs));
+        drawIndexed(d.mesh);
+    }
+
+    if (!m_rects.empty()) {
+        SDL_BindGPUGraphicsPipeline(pass, m_overlayPipeline);
+        const glm::vec2 size{static_cast<float>(width), static_cast<float>(height)};
+        for (const RectItem& r : m_rects) {
+            // Pixels (top-left origin) -> NDC (bottom-left origin, -1..1).
+            const glm::vec2 a{r.min.x / size.x * 2.0f - 1.0f, 1.0f - r.max.y / size.y * 2.0f};
+            const glm::vec2 b{r.max.x / size.x * 2.0f - 1.0f, 1.0f - r.min.y / size.y * 2.0f};
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(a, 0.0f));
+            m = glm::scale(m, glm::vec3(b - a, 1.0f));
+            const VSUniforms vs{m, m};
+            fs.color = r.color;
+            fs.params = glm::vec4(static_cast<float>(Material::Unlit), 0.0f, 0.0f, 0.0f);
+            SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
+            SDL_PushGPUFragmentUniformData(cmd, 0, &fs, sizeof(fs));
+            drawIndexed(m_quad);
+        }
+    }
+
+    SDL_EndGPURenderPass(pass);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    m_draws.clear();
+    m_rects.clear();
+    return true;
+}
+
+} // namespace tg::render

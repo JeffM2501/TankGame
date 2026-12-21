@@ -1,0 +1,13 @@
+// Weapon definitions. chargeCost and specialAmmo come from the design doc;
+// everything else is a first draft to tune in playtests.
+// Phase 1 only implements straight-flying projectiles; the rest of the arsenal
+// (hitscan, beams, splash, homing...) arrives in Phase 4.
+{
+  "weapons": {
+    "blaster": {
+      "chargeCost": 10, "specialAmmo": 0,
+      "damage": 25, "projectileSpeed": 80, "lifetime": 1.5,
+      "cooldown": 0.25, "projectileRadius": 0.15
+    }
+  }
+}

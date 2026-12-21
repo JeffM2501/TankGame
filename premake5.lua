@@ -13,6 +13,7 @@ workspace "TankGame"
     language "C++"
     cppdialect "C++20"
     targetdir "bin/%{cfg.system}-%{cfg.buildcfg}"
+    defines { "GLM_FORCE_DEPTH_ZERO_TO_ONE", "GLM_FORCE_RADIANS" }
     objdir "build/obj/%{cfg.system}-%{cfg.buildcfg}/%{prj.name}"
 
     filter "configurations:Debug"
@@ -43,7 +44,6 @@ end
 local function useCore()
     includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include", "vendor/blake3" }
     useSpdlog()
-    defines { "GLM_FORCE_DEPTH_ZERO_TO_ONE" }
     links { "core", "spdlog", "blake3" }
     filter "system:linux"
         links { "pthread", "dl" }
@@ -113,7 +113,6 @@ project "core"
     warnings "Extra"
     includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include", "vendor/blake3" }
     useSpdlog()
-    defines { "GLM_FORCE_DEPTH_ZERO_TO_ONE" }
     files { "src/core/**.h", "src/core/**.cpp" }
 
 project "sim"
@@ -122,6 +121,16 @@ project "sim"
     includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include" }
     useSpdlog()
     files { "src/sim/**.h", "src/sim/**.cpp" }
+
+project "render"
+    kind "StaticLib"
+    warnings "Extra"
+    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include", "vendor/cgltf", SDL_INSTALL .. "/include" }
+    useSpdlog()
+    files { "src/render/**.h", "src/render/**.cpp", "src/render/shaders/**.hlsl" }
+    filter "files:**.hlsl"
+        buildaction "None"
+    filter {}
 
 project "net"
     kind "StaticLib"
@@ -150,7 +159,13 @@ project "client"
     warnings "Extra"
     debugdir "%{cfg.targetdir}"
     files { "src/client/**.h", "src/client/**.cpp" }
-    links { "net", "sim" }
+    links { "render", "net", "sim" }
+    -- Compiles src/render/shaders/*.hlsl to DXIL/SPIR-V next to the executable (skips up-to-date files).
+    filter "system:windows"
+        prebuildcommands { 'python "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
+    filter "system:linux"
+        prebuildcommands { 'python3 "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
+    filter {}
     useEnet()
     useSDL3()
     useCore()

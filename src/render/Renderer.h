@@ -1,0 +1,113 @@
+#pragma once
+
+// Minimal SDL_GPU renderer: indexed meshes with a lit / grid / unlit material,
+// plus screen-space rectangles for the HUD. Draw calls are queued during the
+// frame and submitted together by render().
+
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <span>
+#include <string>
+#include <vector>
+
+struct SDL_Window;
+struct SDL_GPUDevice;
+struct SDL_GPUBuffer;
+struct SDL_GPUGraphicsPipeline;
+struct SDL_GPUTexture;
+
+namespace tg::render {
+
+struct Vertex {
+    glm::vec3 position;
+    glm::vec3 normal;
+};
+
+enum class Material : std::uint8_t {
+    Lit = 0,
+    Grid = 1,  // auto-repeating world-space grid (architecture)
+    Unlit = 2, // flat colour (effects)
+};
+
+using MeshId = std::uint32_t;
+inline constexpr MeshId kInvalidMesh = ~0u;
+
+struct MeshData {
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+};
+
+// Unit cube centred on the origin (-0.5..0.5), outward CCW faces.
+MeshData makeCube();
+// Square in the XZ plane, centred, facing +Y.
+MeshData makeGroundPlane(float halfSize);
+
+class Renderer {
+public:
+    Renderer() = default;
+    ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+
+    bool init(SDL_Window* window, const std::filesystem::path& shaderDir, std::string* error);
+    void shutdown();
+
+    MeshId createMesh(const MeshData& data);
+
+    [[nodiscard]] const char* backendName() const;
+    // Drawable size in pixels.
+    [[nodiscard]] glm::ivec2 pixelSize() const;
+
+    // Queue draws for this frame.
+    void drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& color, Material material = Material::Lit,
+                  float gridCellSize = 2.0f);
+    // Screen-space rectangle in pixels (origin top-left).
+    void drawRect(glm::vec2 minPx, glm::vec2 maxPx, const glm::vec4& color);
+
+    // Renders queued draws and presents. Returns false on a fatal GPU error.
+    bool render(const glm::mat4& viewProj, const glm::vec3& cameraPos);
+
+    glm::vec3 skyColor{0.55f, 0.68f, 0.82f};
+    glm::vec3 lightDirection{-0.4f, -0.8f, -0.45f};
+
+private:
+    struct GpuMesh {
+        SDL_GPUBuffer* vertices = nullptr;
+        SDL_GPUBuffer* indices = nullptr;
+        std::uint32_t indexCount = 0;
+    };
+    struct DrawItem {
+        MeshId mesh;
+        glm::mat4 model;
+        glm::vec4 color;
+        Material material;
+        float gridCellSize;
+    };
+    struct RectItem {
+        glm::vec2 min;
+        glm::vec2 max;
+        glm::vec4 color;
+    };
+
+    bool ensureDepthTexture(std::uint32_t width, std::uint32_t height);
+
+    SDL_Window* m_window = nullptr;
+    SDL_GPUDevice* m_device = nullptr;
+    SDL_GPUGraphicsPipeline* m_worldPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_overlayPipeline = nullptr;
+    SDL_GPUTexture* m_depth = nullptr;
+    std::uint32_t m_depthWidth = 0;
+    std::uint32_t m_depthHeight = 0;
+    int m_depthFormat = 0;
+    std::vector<GpuMesh> m_meshes;
+    MeshId m_quad = kInvalidMesh;
+    std::vector<DrawItem> m_draws;
+    std::vector<RectItem> m_rects;
+};
+
+} // namespace tg::render

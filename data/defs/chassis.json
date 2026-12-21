@@ -1,0 +1,32 @@
+// Chassis definitions. Speed/capacitor/HP/slots/respawn come from the design doc;
+// turn rate, hitbox and geometry are first drafts to tune in playtests.
+// hitbox = full [width, height, length] in metres; turretPivot is relative to the
+// hull's bottom centre; muzzleLength runs from the pivot to the barrel tip.
+{
+  "chassis": {
+    "light": {
+      "topSpeed": 25, "reverseFactor": 0.6, "turnRate": 140,
+      "capacitor": 50, "recharge": 10, "hitPoints": 50, "respawnTime": 2,
+      "passiveSlots": 0, "activeSlots": 0, "flexSlots": 1,
+      "hitbox": [2.4, 1.3, 3.4], "collisionRadius": 1.4,
+      "turretPivot": [0, 1.15, 0], "muzzleLength": 2.0,
+      "model": "models/tank_light.glb"
+    },
+    "medium": {
+      "topSpeed": 15, "reverseFactor": 0.6, "turnRate": 100,
+      "capacitor": 100, "recharge": 15, "hitPoints": 100, "respawnTime": 5,
+      "passiveSlots": 1, "activeSlots": 1, "flexSlots": 0,
+      "hitbox": [3.0, 1.6, 4.2], "collisionRadius": 1.8,
+      "turretPivot": [0, 1.4, 0], "muzzleLength": 2.6,
+      "model": "models/tank_medium.glb"
+    },
+    "heavy": {
+      "topSpeed": 8, "reverseFactor": 0.6, "turnRate": 70,
+      "capacitor": 200, "recharge": 20, "hitPoints": 150, "respawnTime": 10,
+      "passiveSlots": 2, "activeSlots": 1, "flexSlots": 0,
+      "hitbox": [3.6, 1.9, 5.0], "collisionRadius": 2.2,
+      "turretPivot": [0, 1.7, -0.2], "muzzleLength": 3.2,
+      "model": "models/tank_heavy.glb"
+    }
+  }
+}

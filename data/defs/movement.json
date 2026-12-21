@@ -1,0 +1,7 @@
+// Shared movement constants (arcade kinematic controller).
+// jumpSpeed is used by the Phase 1 debug jump; in Phase 4 jumping moves to the Jump Jets accessory.
+{
+  "gravity": 20,
+  "jumpSpeed": 8,
+  "stepHeight": 0.35
+}
