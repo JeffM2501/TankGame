@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace tg::sim {
 
@@ -31,33 +32,151 @@ struct ChassisDef {
     std::string model;                     // path relative to data/
 };
 
+enum class WeaponType : std::uint8_t { Projectile, Hitscan, Shield, Area };
+enum class LockMode : std::uint8_t { None, Designated, Any };
+enum class WeaponSlot : std::uint8_t { Main = 0, Alt = 1 };
+
 struct WeaponDef {
     std::string id;
-    float chargeCost = 10.0f;     // joules per shot
-    int specialAmmo = 0;          // 0 = unlimited
-    float damage = 25.0f;
-    float projectileSpeed = 80.0f; // m/s
-    float lifetime = 1.5f;         // seconds before the shot expires
-    float cooldown = 0.25f;        // seconds between shots
-    float projectileRadius = 0.15f;
+    std::string name;
+    std::uint16_t index = 0; // position in Defs::weaponList (network id)
+    WeaponType type = WeaponType::Projectile;
+    std::map<std::string, WeaponSlot> slots; // chassis id -> mountable slot
+
+    float chargeCost = 10.0f; // joules per shot (per second for shields)
+    int specialAmmo = 0;      // rounds carried, 0 = unlimited
+    float cooldown = 0.25f;   // seconds between shots
+    float damage = 0.0f;      // direct hit
+
+    // Projectiles.
+    float speed = 80.0f;
+    float lifetime = 1.5f;
+    float radius = 0.15f;
+    float gravity = 0.0f;     // multiple of world gravity
+    int pellets = 1;
+    float spread = 0.0f;      // degrees, cone half-angle
+    float splashRadius = 0.0f;
+    float splashDamage = 0.0f;
+    bool explodeOnExpire = false;
+    float homing = 0.0f;      // turn rate, degrees per second
+    LockMode lock = LockMode::None;
+    float lockRange = 200.0f;
+    float lockCone = 30.0f;   // degrees, half-angle around the aim direction
+
+    // Hitscan.
+    float range = 200.0f;
+    float designate = 0.0f;   // seconds a hit tank stays marked
+    float heal = 0.0f;        // Repair Beam / Repair Field
+
+    // Shield / area.
+    float arc = 120.0f;       // degrees
+    float areaRadius = 0.0f;
+
+    glm::vec3 color{1.0f};
+
+    [[nodiscard]] bool usesAmmo() const { return specialAmmo > 0; }
+};
+
+enum class AccessorySlot : std::uint8_t { Passive, Active };
+enum class AccessoryEffect : std::uint8_t { None, Shield, Turbo, JumpJets, Sensors, Zoom, Jamming, Drone };
+
+struct AccessoryDef {
+    std::string id;
+    std::string name;
+    std::uint16_t index = 0;
+    AccessorySlot slot = AccessorySlot::Passive;
+    AccessoryEffect effect = AccessoryEffect::None;
+
+    // Passive stat multipliers (also used by some actives, e.g. Turbo's speed).
+    float speedMultiplier = 1.0f;
+    float capacitorMultiplier = 1.0f;
+    float rechargeMultiplier = 1.0f;
+    float hitPointsMultiplier = 1.0f;
+    float ammoMultiplier = 1.0f;
+    float pickupRadiusMultiplier = 1.0f;
+
+    // Actives.
+    float drain = 0.0f;          // joules per second while held
+    float activationCost = 0.0f; // joules per activation (Drone Turret)
+    float cooldown = 0.0f;
+    float thrust = 0.0f;         // Jump Jets, m/s^2 upward
+    float maxRiseSpeed = 8.0f;
+    float radius = 0.0f;         // Sensors / Jamming range
+    float damageMultiplier = 1.0f;
+    float fovMultiplier = 1.0f;
+    float lifetime = 0.0f;       // Drone Turret
+    float hitPoints = 0.0f;
+    float range = 0.0f;
+    std::string weapon;          // Drone Turret's gun
+};
+
+struct PickupRules {
+    float radius = 2.5f;
+    float dropLifetime = 20.0f;
+    float armorDropChance = 0.5f;
+    float armorAmount = 30.0f;
+    float ammoDropChance = 0.4f;
+    float ammoAmount = 0.5f; // fraction of capacity
 };
 
 struct MovementDef {
     float gravity = 20.0f;     // m/s^2
-    float jumpSpeed = 8.0f;    // m/s initial upward speed
     float stepHeight = 0.35f;  // ledges this high are climbed without jumping
+};
+
+// A tank build: chassis, two weapons and accessories (by id).
+struct Loadout {
+    std::string chassis;
+    std::string main;
+    std::string alt; // may be empty
+    std::vector<std::string> passives;
+    std::string active; // may be empty
+
+    bool operator==(const Loadout&) const = default;
+};
+
+struct LoadoutPreset {
+    std::string id;
+    std::string name;
+    Loadout loadout;
 };
 
 struct Defs {
     std::map<std::string, ChassisDef> chassis;
     std::map<std::string, WeaponDef> weapons;
+    std::map<std::string, AccessoryDef> accessories;
+    std::vector<const WeaponDef*> weaponList;       // by WeaponDef::index
+    std::vector<const AccessoryDef*> accessoryList; // by AccessoryDef::index
+    std::map<std::string, Loadout> defaultLoadouts; // by chassis id
+    std::map<std::string, LoadoutPreset> presets;
     MovementDef movement;
+    PickupRules pickups;
+
+    Defs() = default;
+    Defs(const Defs& other) { *this = other; }
+    Defs& operator=(const Defs& other);
+    Defs(Defs&&) = default;
+    Defs& operator=(Defs&&) = default;
 
     [[nodiscard]] const ChassisDef* findChassis(const std::string& id) const;
     [[nodiscard]] const WeaponDef* findWeapon(const std::string& id) const;
+    [[nodiscard]] const AccessoryDef* findAccessory(const std::string& id) const;
+    [[nodiscard]] const WeaponDef* weaponByIndex(std::size_t index) const;
+    // The chassis' starter build, or a minimal one if none is defined.
+    [[nodiscard]] Loadout defaultLoadout(const std::string& chassis) const;
+    // Rebuilds weaponList/accessoryList and indices (after editing the maps).
+    void reindex();
 };
 
-// Loads defs/chassis.json, defs/weapons.json and defs/movement.json from dataDir.
+// Checks a loadout against the slot rules: weapons must be mountable on the
+// chassis in that slot, accessories must fit the chassis' passive/active/flex
+// slots, no duplicates. Returns an empty string if valid, else the reason.
+std::string validateLoadout(const Defs& defs, const Loadout& loadout);
+
+// Loads defs/{chassis,weapons,accessories,loadouts,movement}.json from dataDir.
 std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* error = nullptr);
+
+// The files loadDefs reads, relative to dataDir (for content hashing).
+const std::vector<std::filesystem::path>& defsFiles();
 
 } // namespace tg::sim

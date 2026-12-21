@@ -28,6 +28,8 @@ struct WorldSnapshot {
     std::uint32_t tick = 0;
     std::vector<sim::Tank> tanks;             // sorted by id
     std::vector<sim::Projectile> projectiles; // sorted by id
+    std::vector<sim::Drone> drones;           // sorted by id
+    std::vector<sim::Pickup> pickups;         // sorted by id
     std::vector<TargetState> targets;         // by map target index
     std::vector<sim::SimEvent> events;        // since the previous snapshot (not delta encoded)
 

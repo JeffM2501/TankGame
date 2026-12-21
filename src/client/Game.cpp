@@ -24,6 +24,10 @@ constexpr float kMaxPitch = glm::radians(30.0f);
 constexpr float kFovY = glm::radians(70.0f);
 constexpr double kConnectTimeoutSeconds = 5.0;
 
+// F1-F4 pick role presets, F5-F7 the chassis starter builds.
+constexpr const char* kPresetKeys[] = {"scout", "support", "sniper", "tank"};
+constexpr const char* kChassisKeys[] = {"light", "medium", "heavy"};
+
 float wrapAngle(float a)
 {
     a = std::fmod(a + glm::pi<float>(), glm::two_pi<float>());
@@ -68,6 +72,21 @@ glm::mat4 boxMatrix(const sim::CollisionBox& box)
     return glm::scale(m, box.half * 2.0f);
 }
 
+// A box stretched between two points (beams), `thickness` across.
+glm::mat4 segmentMatrix(const glm::vec3& a, const glm::vec3& b, float thickness)
+{
+    const glm::vec3 d = b - a;
+    const float length = glm::length(d);
+    if (length < 1e-4f)
+        return glm::scale(glm::translate(glm::mat4(1.0f), a), glm::vec3(thickness));
+    const float yaw = std::atan2(d.x, d.z);
+    const float pitch = std::asin(std::clamp(d.y / length, -1.0f, 1.0f));
+    glm::mat4 m = glm::translate(glm::mat4(1.0f), (a + b) * 0.5f);
+    m = glm::rotate(m, yaw, glm::vec3(0, 1, 0));
+    m = glm::rotate(m, -pitch, glm::vec3(1, 0, 0));
+    return glm::scale(m, glm::vec3(thickness, thickness, length));
+}
+
 template <class T>
 const T* findById(const std::vector<T>& items, std::uint32_t id)
 {
@@ -75,6 +94,19 @@ const T* findById(const std::vector<T>& items, std::uint32_t id)
         if (item.id == id)
             return &item;
     return nullptr;
+}
+
+std::string describe(const sim::Tank& t)
+{
+    std::string s = t.chassis ? t.chassis->id : "?";
+    for (const sim::WeaponDef* w : t.weapons)
+        if (w)
+            s += " | " + w->name;
+    for (const sim::AccessoryDef* a : t.passives)
+        s += " | " + a->name;
+    if (t.active)
+        s += " | " + t.active->name + " (Space)";
+    return s;
 }
 
 } // namespace
@@ -98,6 +130,36 @@ bool Game::loadMap(const std::string& name, std::optional<sim::Map>& map, std::f
     return map.has_value();
 }
 
+std::optional<sim::Loadout> Game::buildLoadout(std::string* error) const
+{
+    sim::Loadout l;
+    if (!m_options.preset.empty()) {
+        const auto it = m_defs.presets.find(m_options.preset);
+        if (it == m_defs.presets.end()) {
+            *error = "unknown preset '" + m_options.preset + "'";
+            return std::nullopt;
+        }
+        l = it->second.loadout;
+    } else {
+        l = m_defs.defaultLoadout(m_options.chassis);
+        l.chassis = m_options.chassis;
+    }
+    auto pick = [](const std::optional<std::string>& value, std::string& out) {
+        if (value)
+            out = *value == "none" ? std::string() : *value;
+    };
+    pick(m_options.mainWeapon, l.main);
+    pick(m_options.altWeapon, l.alt);
+    pick(m_options.active, l.active);
+    if (m_options.passives)
+        l.passives = *m_options.passives;
+    if (std::string why = sim::validateLoadout(m_defs, l); !why.empty()) {
+        *error = "invalid loadout: " + why;
+        return std::nullopt;
+    }
+    return l;
+}
+
 bool Game::init(SDL_Window* window, const GameOptions& options, std::string* error)
 {
     m_window = window;
@@ -113,11 +175,17 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
     if (!defs)
         return false;
     m_defs = std::move(*defs);
+    const auto loadout = buildLoadout(error);
+    if (!loadout)
+        return false;
 
     const std::filesystem::path shaderDir = std::filesystem::path(SDL_GetBasePath()) / "shaders";
     if (!m_renderer.init(window, shaderDir, error))
         return false;
+    if (!m_ui.init(m_renderer, m_dataDir, m_defs, error))
+        return false;
     m_cube = m_renderer.createMesh(render::makeCube());
+    m_sphere = m_renderer.createMesh(render::makeSphere());
     for (const auto& [id, chassis] : m_defs.chassis) {
         auto model = render::loadModel(m_renderer, m_dataDir / chassis.model, error);
         if (!model)
@@ -136,11 +204,7 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
         if (!loadMap(options.map, map, nullptr, error))
             return false;
         m_world = std::make_unique<sim::World>(m_defs, *map);
-        m_offlineTankId = m_world->addTank(options.chassis, options.weapon);
-        if (m_offlineTankId == 0) {
-            *error = "unknown chassis '" + options.chassis + "' or weapon '" + options.weapon + "'";
-            return false;
-        }
+        m_offlineTankId = m_world->addTank(*loadout);
         m_prevTanks = m_world->tanks();
         m_prevProjectiles = m_world->projectiles();
     }
@@ -150,7 +214,9 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
     m_targetFlash.assign(world().targets().size(), 0.0f);
     TG_INFO("map '{}' by {}: {} solids, {} targets", map.name, map.author, world().solids().size(),
             world().targets().size());
-    TG_INFO("controls: WASD drive, mouse aim, left click fire, space jump (debug), Esc release mouse");
+    TG_INFO("controls: WASD drive, mouse aim, left/right click main/alternate weapon, space active accessory, "
+            "Tab loadout screen, F1-F4 presets (scout, support, sniper, tank), F5-F7 light/medium/heavy, "
+            "Esc release mouse");
 
     // Autopilot leaves the mouse alone so it can run while you use other windows.
     if (!options.autopilot)
@@ -176,8 +242,7 @@ bool Game::connect(std::string* error)
     net::Hello hello;
     hello.protocolVersion = net::kProtocolVersion;
     hello.playerName = m_options.playerName;
-    hello.chassis = m_options.chassis;
-    hello.weapon = m_options.weapon;
+    hello.loadout = game::toWire(*buildLoadout(error));
     m_session = std::make_unique<game::ClientSession>(m_defs, hello);
 
     // Wait for the handshake (keeping the window responsive).
@@ -220,7 +285,8 @@ bool Game::connect(std::string* error)
     }
     m_session->start(*map);
     m_clock = FixedTimestep(static_cast<double>(welcome.tickRate));
-    TG_INFO("joined as client {}, tank {}", welcome.clientId, welcome.tankId);
+    TG_INFO("joined as client {}, tank {} ({} teams{})", welcome.clientId, welcome.tankId, int{welcome.teams},
+            welcome.friendlyFire ? ", friendly fire" : "");
     return true;
 }
 
@@ -234,6 +300,68 @@ std::uint32_t Game::localTankId() const
     return m_session ? m_session->localTankId() : m_offlineTankId;
 }
 
+int Game::teamCount() const
+{
+    return world().rules().teams;
+}
+
+bool Game::isEnemy(const sim::Tank& me, std::uint32_t otherId, int otherTeam) const
+{
+    return world().isEnemy(me.team, me.id, otherTeam, otherId);
+}
+
+void Game::notify(ui::MessageKind kind, const std::string& text)
+{
+    if (kind == ui::MessageKind::Bad)
+        TG_WARN("{}", text);
+    else
+        TG_INFO("{}", text);
+    m_ui.pushMessage(text, kind);
+}
+
+const sim::Tank* Game::localTank() const
+{
+    return m_session ? m_session->predictedTank() : m_world->findTank(m_offlineTankId);
+}
+
+void Game::requestLoadout(const sim::Loadout& loadout, const std::string& label)
+{
+    if (std::string why = sim::validateLoadout(m_defs, loadout); !why.empty()) {
+        notify(ui::MessageKind::Bad, label + ": " + why);
+        return;
+    }
+    if (m_session) {
+        m_transport->send(m_session->loadoutRequest(loadout), true);
+        TG_INFO("requested loadout: {}", label);
+        return;
+    }
+    switch (m_world->requestLoadout(m_offlineTankId, loadout)) {
+    case sim::LoadoutChange::Applied:
+        break; // reported by the LoadoutChanged event
+    case sim::LoadoutChange::Pending:
+        notify(ui::MessageKind::Info, label + " will be fitted when you respawn or return to your spawn zone");
+        break;
+    case sim::LoadoutChange::Invalid:
+        notify(ui::MessageKind::Bad, label + " refused");
+        break;
+    }
+}
+
+void Game::toggleLoadoutScreen()
+{
+    if (m_ui.loadoutOpen()) {
+        m_ui.closeLoadout();
+        return;
+    }
+    const sim::Tank* me = localTank();
+    if (!me || !me->chassis)
+        return;
+    const bool now = me->alive && world().inSpawnZone(*me);
+    m_ui.openLoadout(me->loadout, now ? "You are in your spawn zone: changes apply as soon as you deploy."
+                                      : "Changes apply when you respawn or return to your spawn zone.");
+    setMouseCaptured(false);
+}
+
 void Game::setMouseCaptured(bool captured)
 {
     m_mouseCaptured = captured;
@@ -242,16 +370,36 @@ void Game::setMouseCaptured(bool captured)
 
 void Game::handleEvent(const SDL_Event& event)
 {
+    SDL_Event copy = event;
+    const bool wasOpen = m_ui.loadoutOpen();
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_TAB && !event.key.repeat) {
+        toggleLoadoutScreen();
+    } else if (m_ui.handleEvent(copy)) {
+        // Closed with Esc, Cancel or Deploy: back to driving.
+        if (wasOpen && !m_ui.loadoutOpen() && !m_options.autopilot)
+            setMouseCaptured(true);
+        return;
+    }
+    if (m_ui.loadoutOpen())
+        return;
     switch (event.type) {
     case SDL_EVENT_QUIT:
         m_quit = true;
         break;
     case SDL_EVENT_KEY_DOWN:
-        if (event.key.key == SDLK_ESCAPE)
+        if (event.key.key == SDLK_ESCAPE) {
             setMouseCaptured(false);
+        } else if (!event.key.repeat && event.key.key >= SDLK_F1 && event.key.key <= SDLK_F4) {
+            const auto it = m_defs.presets.find(kPresetKeys[event.key.key - SDLK_F1]);
+            if (it != m_defs.presets.end())
+                requestLoadout(it->second.loadout, it->second.name);
+        } else if (!event.key.repeat && event.key.key >= SDLK_F5 && event.key.key <= SDLK_F7) {
+            const char* chassis = kChassisKeys[event.key.key - SDLK_F5];
+            requestLoadout(m_defs.defaultLoadout(chassis), std::string(chassis) + " starter");
+        }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (!m_mouseCaptured && !m_options.autopilot)
+        if (!m_mouseCaptured && !m_options.autopilot && !wasOpen)
             setMouseCaptured(true);
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -280,9 +428,11 @@ sim::TankInput Game::sampleInput()
         input.turn = 0.25f;
         m_aimYaw = wrapAngle(m_aimYaw + 0.004f);
         input.fire = true;
+        input.fireAlt = std::fmod(m_time, 3.0f) < 0.5f;
+        input.active = std::fmod(m_time, 5.0f) < 1.0f;
         return input;
     }
-    if (!m_mouseCaptured)
+    if (!m_mouseCaptured || m_ui.loadoutOpen())
         return input;
 
     const bool* keys = SDL_GetKeyboardState(nullptr);
@@ -290,41 +440,98 @@ sim::TankInput Game::sampleInput()
                     (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN] ? 1.0f : 0.0f);
     input.turn = (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT] ? 1.0f : 0.0f) -
                  (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT] ? 1.0f : 0.0f);
-    input.jump = keys[SDL_SCANCODE_SPACE];
-    input.fire = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
+    input.active = keys[SDL_SCANCODE_SPACE];
+    const SDL_MouseButtonFlags buttons = SDL_GetMouseState(nullptr, nullptr);
+    input.fire = (buttons & SDL_BUTTON_LMASK) != 0;
+    input.fireAlt = (buttons & SDL_BUTTON_RMASK) != 0;
     return input;
+}
+
+glm::vec3 Game::weaponColor(std::uint16_t weaponIndex) const
+{
+    const sim::WeaponDef* w = m_defs.weaponByIndex(weaponIndex);
+    return w ? w->color : glm::vec3(1.0f, 0.8f, 0.4f);
 }
 
 void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
 {
+    using Type = sim::SimEvent::Type;
     const std::uint32_t me = localTankId();
     for (const sim::SimEvent& e : events) {
+        const glm::vec3 wc = weaponColor(e.weapon);
         switch (e.type) {
-        case sim::SimEvent::Type::ShotFired:
-            m_effects.push_back({e.position, {1.0f, 0.85f, 0.4f, 1.0f}, 0.5f, 0.0f, 0.08f});
+        case Type::ShotFired:
+            m_effects.push_back({Effect::Kind::Flash, e.position, {}, glm::vec4(wc, 1.0f), 0.5f, 0.0f, 0.08f});
             break;
-        case sim::SimEvent::Type::ProjectileHit:
-            m_effects.push_back({e.position, {1.0f, 0.6f, 0.2f, 1.0f}, 1.2f, 0.0f, 0.25f});
+        case Type::ProjectileHit:
+            m_effects.push_back({Effect::Kind::Flash, e.position, {}, glm::vec4(wc, 1.0f), 0.9f, 0.0f, 0.2f});
             break;
-        case sim::SimEvent::Type::TargetDamaged:
+        case Type::Explosion:
+            m_effects.push_back({Effect::Kind::Sphere, e.position, {}, {1.0f, 0.55f, 0.2f, 0.55f}, e.amount * 2.0f,
+                                 0.0f, 0.45f});
+            break;
+        case Type::Beam: {
+            const sim::WeaponDef* w = m_defs.weaponByIndex(e.weapon);
+            const float thickness = w && w->damage > 0.0f ? 0.18f : 0.07f;
+            m_effects.push_back({Effect::Kind::Beam, e.position, e.end, glm::vec4(wc, 0.9f), thickness, 0.0f, 0.18f});
+            break;
+        }
+        case Type::ShieldBlocked:
+            m_effects.push_back({Effect::Kind::Sphere, e.position, {}, {0.4f, 0.7f, 1.0f, 0.5f}, 3.0f, 0.0f, 0.2f});
+            break;
+        case Type::Healed:
+            m_effects.push_back({Effect::Kind::Flash, e.position + glm::vec3(0, 2.5f, 0), {}, {0.3f, 1.0f, 0.5f, 1.0f},
+                                 0.8f, 0.0f, 0.4f});
+            if (e.a == me && e.b != me)
+                notify(ui::MessageKind::Good, std::format("Repaired {:.0f} HP", e.amount));
+            break;
+        case Type::AreaEffect:
+            m_effects.push_back({Effect::Kind::Sphere, e.position, {}, glm::vec4(wc, 0.3f), e.amount * 2.0f, 0.0f, 0.6f});
+            break;
+        case Type::TankMarked:
+            if (e.a == me)
+                notify(ui::MessageKind::Bad, "You have been marked by a target designator");
+            break;
+        case Type::PickupCollected:
+            m_effects.push_back({Effect::Kind::Flash, e.position, {},
+                                 e.index == 0 ? glm::vec4(0.3f, 1.0f, 0.4f, 1.0f) : glm::vec4(1.0f, 0.85f, 0.2f, 1.0f),
+                                 1.2f, 0.0f, 0.3f});
+            if (e.a == me)
+                notify(ui::MessageKind::Good, e.index == 0 ? "Picked up armor" : "Picked up ammo");
+            break;
+        case Type::DroneDeployed:
+        case Type::DroneDestroyed:
+            m_effects.push_back({Effect::Kind::Flash, e.position + glm::vec3(0, 0.6f, 0), {}, {0.8f, 0.8f, 1.0f, 1.0f},
+                                 1.5f, 0.0f, 0.3f});
+            break;
+        case Type::LoadoutChanged:
+            if (e.a == me)
+                if (const sim::Tank* t = world().findTank(me))
+                    notify(ui::MessageKind::Good, "Refitted: " + describe(*t));
+            break;
+        case Type::TargetDamaged:
             if (e.index < m_targetFlash.size())
                 m_targetFlash[e.index] = 0.12f;
             if (e.b == me)
                 m_hitMarker = 0.15f;
             break;
-        case sim::SimEvent::Type::TargetDestroyed:
-            m_effects.push_back({e.position, {1.0f, 0.4f, 0.1f, 1.0f}, 4.0f, 0.0f, 0.5f});
+        case Type::TargetDestroyed:
+            m_effects.push_back({Effect::Kind::Sphere, e.position, {}, {1.0f, 0.4f, 0.1f, 0.6f}, 4.0f, 0.0f, 0.5f});
             break;
-        case sim::SimEvent::Type::TankDamaged:
+        case Type::TankDamaged:
             if (e.b == me)
                 m_hitMarker = 0.15f;
+            if (e.a == me)
+                m_damageFlash = 0.25f;
             break;
-        case sim::SimEvent::Type::TankDestroyed:
-            m_effects.push_back({e.position, {1.0f, 0.4f, 0.1f, 1.0f}, 6.0f, 0.0f, 0.6f});
+        case Type::TankDestroyed:
+            m_effects.push_back({Effect::Kind::Sphere, e.position + glm::vec3(0, 1, 0), {}, {1.0f, 0.4f, 0.1f, 0.6f},
+                                 7.0f, 0.0f, 0.6f});
             if (e.b == me && e.a != me)
-                TG_INFO("you destroyed tank {}", e.a);
+                notify(ui::MessageKind::Good, std::format("You destroyed tank {}", e.a));
             else if (e.a == me)
-                TG_INFO("destroyed by tank {}", e.b);
+                notify(ui::MessageKind::Bad, e.b == me || e.b == 0 ? std::string("You were destroyed")
+                                                                   : std::format("Destroyed by tank {}", e.b));
             break;
         default:
             break;
@@ -357,6 +564,18 @@ bool Game::stepOnline(double elapsedSeconds)
         if (ev.type == net::TransportEvent::Type::Packet)
             m_session->onPacket(ev.bytes);
     }
+    if (const auto result = m_session->takeLoadoutResult()) {
+        switch (result->status) {
+        case net::LoadoutResult::Status::Applied:
+            break; // reported by the LoadoutChanged event
+        case net::LoadoutResult::Status::PendingRespawn:
+            notify(ui::MessageKind::Info, "Your new loadout will be fitted when you respawn or return to your spawn zone");
+            break;
+        case net::LoadoutResult::Status::Refused:
+            notify(ui::MessageKind::Bad, "Loadout refused: " + result->reason);
+            break;
+        }
+    }
 
     const int ticks = m_clock.advance(elapsedSeconds);
     for (int i = 0; i < ticks; ++i)
@@ -385,12 +604,15 @@ game::ClientView Game::offlineView(float alpha) const
             q.position = glm::mix(prev->position, p.position, alpha);
         view.projectiles.push_back(q);
     }
+    view.drones = m_world->drones();
+    view.pickups = m_world->pickups();
     return view;
 }
 
 bool Game::frame(double elapsedSeconds)
 {
     const float dt = static_cast<float>(elapsedSeconds);
+    m_time += dt;
     if (m_session) {
         if (!stepOnline(elapsedSeconds))
             return false;
@@ -399,6 +621,7 @@ bool Game::frame(double elapsedSeconds)
     }
 
     m_hitMarker = std::max(0.0f, m_hitMarker - dt);
+    m_damageFlash = std::max(0.0f, m_damageFlash - dt);
     for (float& f : m_targetFlash)
         f = std::max(0.0f, f - dt);
     for (Effect& fx : m_effects)
@@ -407,24 +630,95 @@ bool Game::frame(double elapsedSeconds)
 
     const float alpha = static_cast<float>(m_clock.alpha());
     draw(m_session ? m_session->view(alpha) : offlineView(alpha));
+    if (m_options.openLoadoutScreen && localTank() && localTank()->chassis) {
+        m_options.openLoadoutScreen = false;
+        toggleLoadoutScreen();
+    }
+    if (auto choice = m_ui.takeLoadoutChoice())
+        requestLoadout(*choice, "Custom loadout");
+    m_ui.update(dt, m_hud);
     return m_renderer.render(m_lastViewProj, m_lastCameraPos);
 }
 
 std::string Game::statusText() const
 {
+    const sim::Tank* me = m_session ? m_session->predictedTank() : m_world->findTank(m_offlineTankId);
+    std::string build = me && me->chassis ? describe(*me) : std::string("waiting");
     if (!m_session)
-        return "offline";
+        return "offline - " + build;
     const game::ClientStats s = m_session->stats();
-    return std::format("rtt {} ms, snapshots {} ok / {} dropped, correction {:.2f} m", m_transport->roundTripMs(),
-                       s.snapshotsReceived, s.snapshotsDropped, s.lastCorrection);
+    return std::format("{} - rtt {} ms, snapshots {} ok / {} dropped, correction {:.2f} m", build,
+                       m_transport->roundTripMs(), s.snapshotsReceived, s.snapshotsDropped, s.lastCorrection);
+}
+
+std::optional<glm::vec2> Game::project(const glm::vec3& p) const
+{
+    const glm::vec4 clip = m_lastViewProj * glm::vec4(p, 1.0f);
+    if (clip.w <= 0.01f)
+        return std::nullopt;
+    const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+    const glm::vec2 size = glm::vec2(m_renderer.pixelSize());
+    return glm::vec2{(ndc.x * 0.5f + 0.5f) * size.x, (0.5f - ndc.y * 0.5f) * size.y};
+}
+
+void Game::drawTank(const sim::Tank& t)
+{
+    const auto visual = m_tankVisuals.find(t.chassis->id);
+    if (visual == m_tankVisuals.end())
+        return;
+    glm::mat4 root = glm::translate(glm::mat4(1.0f), t.position);
+    root = glm::rotate(root, t.hullYaw, glm::vec3(0, 1, 0));
+    const render::NodePose poses[] = {
+        {visual->second.turretNode, glm::rotate(glm::mat4(1.0f), t.aimYaw - t.hullYaw, glm::vec3(0, 1, 0))},
+        {visual->second.barrelNode, glm::rotate(glm::mat4(1.0f), -t.aimPitch, glm::vec3(1, 0, 0))},
+    };
+    render::drawModel(m_renderer, visual->second.model, root, poses, teamTint(t.team));
+
+    const glm::vec3 size = t.chassis->hitbox;
+    const glm::vec3 center = t.hitbox().center();
+    // Accessory and shield visuals.
+    if (t.effectOn(sim::AccessoryEffect::Shield)) {
+        const float d = std::max({size.x, size.y, size.z}) * 1.35f;
+        m_renderer.drawMesh(m_sphere, glm::scale(glm::translate(glm::mat4(1.0f), center), glm::vec3(d)),
+                            {0.4f, 0.75f, 1.0f, 0.28f}, render::Material::Unlit);
+    }
+    if (t.shieldUp) {
+        const glm::vec3 fwd = sim::forwardFromYaw(t.aimYaw);
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), t.turretPivot() + fwd * (size.z * 0.5f + 0.6f));
+        m = glm::rotate(m, t.aimYaw, glm::vec3(0, 1, 0));
+        m = glm::scale(m, glm::vec3(size.x * 1.4f, size.y * 1.3f, 0.15f));
+        m_renderer.drawMesh(m_cube, m, {0.45f, 0.75f, 1.0f, 0.4f}, render::Material::Unlit);
+    }
+    if (t.effectOn(sim::AccessoryEffect::JumpJets) || t.effectOn(sim::AccessoryEffect::Turbo)) {
+        const bool jets = t.effectOn(sim::AccessoryEffect::JumpJets);
+        const float flicker = 0.8f + 0.2f * std::sin(m_time * 60.0f);
+        for (int side = -1; side <= 1; side += 2) {
+            const glm::vec3 local = jets ? glm::vec3(side * size.x * 0.3f, -0.3f, -size.z * 0.25f)
+                                         : glm::vec3(side * size.x * 0.25f, size.y * 0.4f, -size.z * 0.5f - 0.3f);
+            const glm::vec3 p = t.position + sim::rotateY(local, t.hullYaw);
+            m_renderer.drawMesh(m_cube, glm::scale(glm::translate(glm::mat4(1.0f), p), glm::vec3(0.35f * flicker)),
+                                {1.0f, 0.6f, 0.15f, 1.0f}, render::Material::Unlit);
+        }
+    }
+    if (t.effectOn(sim::AccessoryEffect::Jamming) || t.effectOn(sim::AccessoryEffect::Sensors)) {
+        const bool jam = t.effectOn(sim::AccessoryEffect::Jamming);
+        const float pulse = std::fmod(m_time, 1.0f);
+        const float d = 2.0f + pulse * 6.0f;
+        m_renderer.drawMesh(m_sphere, glm::scale(glm::translate(glm::mat4(1.0f), t.turretPivot()), glm::vec3(d)),
+                            jam ? glm::vec4(0.8f, 0.3f, 1.0f, 0.25f * (1.0f - pulse))
+                                : glm::vec4(0.3f, 1.0f, 0.6f, 0.2f * (1.0f - pulse)),
+                            render::Material::Unlit);
+    }
 }
 
 void Game::draw(const game::ClientView& view)
 {
     const std::uint32_t me = localTankId();
     const sim::Tank* found = findById(view.tanks, me);
-    if (!found)
+    if (!found || !found->chassis) {
+        m_hud = {};
         return; // not spawned yet (waiting for the first snapshot)
+    }
 
     // The local tank uses the latest mouse aim for responsiveness.
     sim::Tank player = *found;
@@ -442,13 +736,14 @@ void Game::draw(const game::ClientView& view)
     const glm::vec3 camDir = sim::directionFromYawPitch(player.aimYaw, player.aimPitch * 0.6f - 0.2f);
     const glm::vec3 lift{0.0f, 1.2f, 0.0f};
     float camDistance = 4.0f + player.chassis->hitbox.z * 1.6f;
-    camDistance = std::min(camDistance, w.raycast(pivot + lift, -camDir, camDistance, me) - 0.4f);
+    camDistance = std::min(camDistance, w.raycastStatic(pivot + lift, -camDir, camDistance) - 0.4f);
     glm::vec3 camPos = pivot + lift - camDir * std::max(camDistance, 1.0f);
     camPos.y = std::max(camPos.y, 0.4f);
 
     const glm::ivec2 px = m_renderer.pixelSize();
     const float aspect = px.y > 0 ? static_cast<float>(px.x) / static_cast<float>(px.y) : 16.0f / 9.0f;
-    const glm::mat4 proj = glm::perspectiveRH_ZO(kFovY, aspect, 0.1f, 800.0f);
+    const float fov = player.effectOn(sim::AccessoryEffect::Zoom) ? kFovY * player.active->fovMultiplier : kFovY;
+    const glm::mat4 proj = glm::perspectiveRH_ZO(fov, aspect, 0.1f, 800.0f);
     const glm::mat4 viewMat = glm::lookAtRH(camPos, camPos + camDir, glm::vec3(0, 1, 0));
     m_lastViewProj = proj * viewMat;
     m_lastCameraPos = camPos;
@@ -471,80 +766,173 @@ void Game::draw(const game::ClientView& view)
     }
 
     // Tanks.
-    for (const sim::Tank& tank : view.tanks) {
-        if (!tank.alive || !tank.chassis)
-            continue;
-        const sim::Tank& t = tank.id == me ? player : tank;
-        const auto visual = m_tankVisuals.find(t.chassis->id);
-        if (visual == m_tankVisuals.end())
-            continue;
-        glm::mat4 root = glm::translate(glm::mat4(1.0f), t.position);
-        root = glm::rotate(root, t.hullYaw, glm::vec3(0, 1, 0));
-        const render::NodePose poses[] = {
-            {visual->second.turretNode, glm::rotate(glm::mat4(1.0f), t.aimYaw - t.hullYaw, glm::vec3(0, 1, 0))},
-            {visual->second.barrelNode, glm::rotate(glm::mat4(1.0f), -t.aimPitch, glm::vec3(1, 0, 0))},
-        };
-        render::drawModel(m_renderer, visual->second.model, root, poses, teamTint(t.team));
+    for (const sim::Tank& tank : view.tanks)
+        if (tank.alive && tank.chassis)
+            drawTank(tank.id == me ? player : tank);
+
+    // Drones: a base and a small turret.
+    for (const sim::Drone& d : view.drones) {
+        const glm::vec4 tint = teamTint(d.team);
+        m_renderer.drawMesh(m_cube, boxMatrix(d.hitbox()), glm::vec4(0.45f, 0.47f, 0.5f, 1.0f) * tint);
+        glm::mat4 head = glm::translate(glm::mat4(1.0f), d.position + glm::vec3(0, 1.0f, 0));
+        head = glm::rotate(head, d.aimYaw, glm::vec3(0, 1, 0));
+        m_renderer.drawMesh(m_cube, glm::scale(head, glm::vec3(0.6f, 0.4f, 0.6f)), glm::vec4(0.6f, 0.6f, 0.65f, 1.0f) * tint);
+        m_renderer.drawMesh(m_cube, glm::scale(glm::translate(head, glm::vec3(0, 0, 0.5f)), glm::vec3(0.15f, 0.15f, 0.8f)),
+                            {0.2f, 0.2f, 0.22f, 1.0f});
+    }
+
+    // Pickups: spinning, bobbing cubes (green armor, yellow ammo).
+    for (const sim::Pickup& p : view.pickups) {
+        const float bob = 0.6f + 0.2f * std::sin(m_time * 3.0f + static_cast<float>(p.id));
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), p.position + glm::vec3(0, bob, 0));
+        m = glm::rotate(m, m_time * 2.0f, glm::vec3(0, 1, 0));
+        m = glm::scale(m, glm::vec3(0.8f));
+        const glm::vec4 c = p.type == sim::PickupType::Armor ? glm::vec4(0.25f, 0.9f, 0.35f, 1.0f)
+                                                             : glm::vec4(1.0f, 0.8f, 0.2f, 1.0f);
+        m_renderer.drawMesh(m_cube, m, c, render::Material::Unlit);
     }
 
     // Projectiles and effects (unlit).
     for (const sim::Projectile& p : view.projectiles) {
-        const glm::mat4 m = glm::scale(glm::translate(glm::mat4(1.0f), p.position), glm::vec3(p.radius * 2.5f));
-        m_renderer.drawMesh(m_cube, m, {0.6f, 1.0f, 1.0f, 1.0f}, render::Material::Unlit);
+        const glm::vec3 c = p.weapon ? p.weapon->color : glm::vec3(0.6f, 1.0f, 1.0f);
+        const float size = std::max(p.radius * 2.5f, 0.25f);
+        m_renderer.drawMesh(m_cube, glm::scale(glm::translate(glm::mat4(1.0f), p.position), glm::vec3(size)),
+                            glm::vec4(c, 1.0f), render::Material::Unlit);
     }
     for (const Effect& fx : m_effects) {
         const float t = fx.age / fx.duration;
-        const glm::mat4 m = glm::scale(glm::translate(glm::mat4(1.0f), fx.position), glm::vec3(fx.size * (0.4f + t)));
-        m_renderer.drawMesh(m_cube, m, glm::mix(fx.color, glm::vec4(0.3f, 0.3f, 0.3f, 1.0f), t),
-                            render::Material::Unlit);
+        switch (fx.kind) {
+        case Effect::Kind::Flash: {
+            const glm::mat4 m =
+                glm::scale(glm::translate(glm::mat4(1.0f), fx.position), glm::vec3(fx.size * (0.4f + t)));
+            m_renderer.drawMesh(m_cube, m, glm::mix(fx.color, glm::vec4(0.3f, 0.3f, 0.3f, 1.0f), t),
+                                render::Material::Unlit);
+            break;
+        }
+        case Effect::Kind::Sphere: {
+            const glm::mat4 m =
+                glm::scale(glm::translate(glm::mat4(1.0f), fx.position), glm::vec3(fx.size * (0.3f + 0.7f * t)));
+            m_renderer.drawMesh(m_sphere, m, glm::vec4(glm::vec3(fx.color), fx.color.a * (1.0f - t)),
+                                render::Material::Unlit);
+            break;
+        }
+        case Effect::Kind::Beam:
+            m_renderer.drawMesh(m_cube, segmentMatrix(fx.position, fx.end, fx.size * (1.0f - 0.5f * t)),
+                                glm::vec4(glm::vec3(fx.color), fx.color.a * (1.0f - t)), render::Material::Unlit);
+            break;
+        }
     }
 
     // Where the barrel is actually pointing (may differ from screen centre).
     const glm::vec3 muzzle = player.muzzle();
     const glm::vec3 aimDir = player.aimDirection();
-    const glm::vec3 aimPoint = muzzle + aimDir * w.raycast(muzzle, aimDir, 300.0f, me);
-    drawHud(m_lastViewProj, player, aimPoint);
+    float aimDistance = w.raycastStatic(muzzle, aimDir, 300.0f);
+    for (const sim::Tank& t : view.tanks) {
+        if (t.id == me || !t.alive || !t.chassis)
+            continue;
+        if (const auto hit = sim::sweepSphereBox(muzzle, muzzle + aimDir * aimDistance, 0.0f, t.hitbox()))
+            aimDistance *= *hit;
+    }
+    drawHud(view, player, muzzle + aimDir * aimDistance);
 }
 
-void Game::drawHud(const glm::mat4& viewProj, const sim::Tank& player, glm::vec3 aimPoint)
+void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::vec3 aimPoint)
 {
     const glm::vec2 size = glm::vec2(m_renderer.pixelSize());
     const float scale = std::max(1.0f, size.y / 720.0f);
+    auto frameRect = [&](glm::vec2 c, float half, float thick, const glm::vec4& color) {
+        m_renderer.drawRect({c.x - half, c.y - half}, {c.x + half, c.y - half + thick}, color);
+        m_renderer.drawRect({c.x - half, c.y + half - thick}, {c.x + half, c.y + half}, color);
+        m_renderer.drawRect({c.x - half, c.y - half}, {c.x - half + thick, c.y + half}, color);
+        m_renderer.drawRect({c.x + half - thick, c.y - half}, {c.x + half, c.y + half}, color);
+    };
 
-    // Crosshair at the projected aim point.
-    const glm::vec4 clip = viewProj * glm::vec4(aimPoint, 1.0f);
-    if (clip.w > 0.0f && player.alive) {
-        const glm::vec2 ndc = glm::vec2(clip) / clip.w;
-        const glm::vec2 c{(ndc.x * 0.5f + 0.5f) * size.x, (0.5f - ndc.y * 0.5f) * size.y};
-        const glm::vec4 color = m_hitMarker > 0.0f ? glm::vec4(1.0f, 0.25f, 0.2f, 1.0f) : glm::vec4(1.0f, 1.0f, 1.0f, 0.9f);
-        const float gap = 5.0f * scale, len = 9.0f * scale, w = 1.5f * scale;
-        m_renderer.drawRect({c.x - gap - len, c.y - w}, {c.x - gap, c.y + w}, color);
-        m_renderer.drawRect({c.x + gap, c.y - w}, {c.x + gap + len, c.y + w}, color);
-        m_renderer.drawRect({c.x - w, c.y - gap - len}, {c.x + w, c.y - gap}, color);
-        m_renderer.drawRect({c.x - w, c.y + gap}, {c.x + w, c.y + gap + len}, color);
+    // Marks and sensor contacts, drawn through walls.
+    const bool sensors = player.effectOn(sim::AccessoryEffect::Sensors) && !player.jammed;
+    for (const sim::Tank& t : view.tanks) {
+        if (t.id == player.id || !t.alive || !t.chassis || !isEnemy(player, t.id, t.team))
+            continue;
+        const glm::vec3 head = t.hitbox().center() + glm::vec3(0, t.chassis->hitbox.y, 0);
+        const bool markedForUs =
+            t.markedTimer > 0.0f && (teamCount() <= 1 ? t.markedBy == player.id : t.markedByTeam == player.team);
+        if (markedForUs)
+            if (const auto p = project(head)) {
+                const float s = 7.0f * scale;
+                m_renderer.drawRect(*p - glm::vec2(s), *p + glm::vec2(s), {1.0f, 0.55f, 0.1f, 0.9f});
+            }
+        if (sensors && glm::distance(t.position, player.position) <= player.active->radius)
+            if (const auto p = project(t.hitbox().center()))
+                frameRect(*p, 14.0f * scale, 2.0f * scale, {1.0f, 0.25f, 0.2f, 0.9f});
     }
 
-    // Hit points and capacitor bars, bottom left.
-    const float barW = 260.0f * scale, barH = 12.0f * scale, margin = 24.0f * scale;
-    auto bar = [&](float y, float fraction, glm::vec4 color) {
-        const glm::vec2 lo{margin, y};
-        m_renderer.drawRect(lo - glm::vec2(2 * scale), lo + glm::vec2(barW, barH) + glm::vec2(2 * scale),
-                            {0.0f, 0.0f, 0.0f, 0.55f});
-        m_renderer.drawRect(lo, lo + glm::vec2(barW * std::clamp(fraction, 0.0f, 1.0f), barH), color);
-    };
-    const sim::ChassisDef& c = *player.chassis;
-    bar(size.y - margin - barH * 2.0f - 8.0f * scale, player.hitPoints / c.hitPoints, {0.35f, 0.85f, 0.35f, 0.95f});
-    bar(size.y - margin - barH, player.charge / c.capacitor, {0.3f, 0.75f, 1.0f, 0.95f});
+    // Crosshair at the projected aim point.
+    if (const auto c = project(aimPoint); c && player.alive) {
+        const glm::vec4 color =
+            m_hitMarker > 0.0f ? glm::vec4(1.0f, 0.25f, 0.2f, 1.0f) : glm::vec4(1.0f, 1.0f, 1.0f, 0.9f);
+        const float gap = 5.0f * scale, len = 9.0f * scale, w = 1.5f * scale;
+        m_renderer.drawRect({c->x - gap - len, c->y - w}, {c->x - gap, c->y + w}, color);
+        m_renderer.drawRect({c->x + gap, c->y - w}, {c->x + gap + len, c->y + w}, color);
+        m_renderer.drawRect({c->x - w, c->y - gap - len}, {c->x + w, c->y - gap}, color);
+        m_renderer.drawRect({c->x - w, c->y + gap}, {c->x + w, c->y + gap + len}, color);
+    }
+
+    // Bottom-left panel, drawn by the UI layer.
+    m_hud = {};
+    m_hud.visible = true;
+    m_hud.hitPoints = player.hitPoints;
+    m_hud.maxHitPoints = player.stats.maxHitPoints;
+    m_hud.charge = player.charge;
+    m_hud.capacitor = player.stats.capacitor;
+    for (std::size_t slot = 0; slot < sim::kWeaponSlots; ++slot) {
+        const sim::WeaponDef* w = player.weapons[slot];
+        if (!w)
+            continue;
+        ui::HudWeapon hw;
+        hw.name = std::string(slot == 0 ? "LMB " : "RMB ") + w->name;
+        hw.color = w->color;
+        hw.ready = w->cooldown > 0.0f ? 1.0f - player.cooldown[slot] / w->cooldown : 1.0f;
+        hw.usable = player.charge >= w->chargeCost && (!w->usesAmmo() || player.ammo[slot] > 0);
+        hw.held = w->type == sim::WeaponType::Shield && player.shieldUp;
+        if (w->usesAmmo()) {
+            hw.ammo = player.ammo[slot];
+            hw.maxAmmo = player.stats.maxAmmo[slot];
+        }
+        m_hud.weapons.push_back(std::move(hw));
+    }
+    if (const sim::AccessoryDef* a = player.active) {
+        m_hud.activeName = "Space " + a->name;
+        m_hud.activeOn = player.activeOn;
+        if (a->effect == sim::AccessoryEffect::Drone && player.activeCooldown > 0.0f)
+            m_hud.activeState = std::format("{:.0f} s", std::ceil(player.activeCooldown));
+        else if (player.activeOn)
+            m_hud.activeState = "on";
+        else
+            m_hud.activeState = player.charge >= std::max(a->activationCost, 1.0f) ? "ready" : "no charge";
+    }
+    m_hud.hint = "Tab: loadout";
+    if (!player.alive)
+        m_hud.notice = std::format("Destroyed. Respawning in {:.1f} s", std::max(0.0f, player.respawnTimer));
+    const float barH = 12.0f * scale;
+
+    // Warnings along the top edge: marked (orange), jammed (purple).
+    const float stripH = 6.0f * scale;
+    if (player.markedTimer > 0.0f)
+        m_renderer.drawRect({0, 0}, {size.x, stripH}, {1.0f, 0.55f, 0.1f, 0.8f});
+    if (player.jammed)
+        m_renderer.drawRect({0, stripH}, {size.x, stripH * 2.0f},
+                            {0.75f, 0.3f, 1.0f, 0.5f + 0.4f * std::sin(m_time * 10.0f)});
+    if (m_damageFlash > 0.0f)
+        m_renderer.drawRect({0, 0}, size, {0.8f, 0.1f, 0.05f, m_damageFlash * 0.6f});
 
     // Respawn countdown while destroyed.
     if (!player.alive) {
         m_renderer.drawRect({0, 0}, size, {0.15f, 0.0f, 0.0f, 0.45f});
-        const float fraction = 1.0f - player.respawnTimer / c.respawnTime;
+        const float fraction = 1.0f - player.respawnTimer / player.chassis->respawnTime;
         const glm::vec2 lo{size.x * 0.35f, size.y * 0.5f};
         m_renderer.drawRect(lo, {size.x * 0.65f, lo.y + barH}, {0.0f, 0.0f, 0.0f, 0.6f});
         m_renderer.drawRect(lo, {lo.x + size.x * 0.3f * fraction, lo.y + barH}, {1.0f, 1.0f, 1.0f, 0.9f});
     }
-    if (!m_mouseCaptured && !m_options.autopilot)
+    if (!m_mouseCaptured && !m_options.autopilot && !m_ui.loadoutOpen())
         m_renderer.drawRect({0, 0}, size, {0.0f, 0.0f, 0.0f, 0.35f}); // mouse released: click to resume
 }
 

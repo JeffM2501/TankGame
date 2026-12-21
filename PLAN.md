@@ -65,7 +65,7 @@ Each phase ends with something playable or testable.
 - WebSocket transport on the server, so mixed desktop and web players share a room.
 - Asset fetching over HTTP for the web build.
 
-**Phase 4 — Modular combat (data-driven)**
+**Phase 4 — Modular combat (data-driven)** ✅ done (Windows verified; Linux CI not yet run). RmlUi 6.3 and FreeType 2.15.0 are vendored; the RmlUi HUD panel and loadout screen run on RmlUi's own SDL_GPU renderer.
 - Chassis, weapon and accessory definitions in JSON data files, not code.
 - Capacitor (capacity/recharge), HP, special ammo, respawn timers.
 - All 15 weapons and 13 accessories, behind a shared weapon/effect framework (projectile, hitscan, beam, area, deployable).

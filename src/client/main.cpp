@@ -58,6 +58,21 @@ bool parseOptions(int argc, char** argv, Options& opt)
                 return false;
         } else if (arg == "--chassis" && hasValue) {
             opt.game.chassis = argv[++i];
+        } else if (arg == "--loadout-screen") {
+            opt.game.openLoadoutScreen = true;
+        } else if (arg == "--preset" && hasValue) {
+            opt.game.preset = argv[++i];
+        } else if (arg == "--main" && hasValue) {
+            opt.game.mainWeapon = argv[++i];
+        } else if (arg == "--alt" && hasValue) {
+            opt.game.altWeapon = argv[++i];
+        } else if (arg == "--active" && hasValue) {
+            opt.game.active = argv[++i];
+        } else if (arg == "--passive" && hasValue) {
+            if (!opt.game.passives)
+                opt.game.passives.emplace();
+            if (std::string_view(argv[++i]) != "none")
+                opt.game.passives->push_back(argv[i]);
         } else if (arg == "--map" && hasValue) {
             opt.game.map = argv[++i];
         } else if (arg == "--autopilot") {
@@ -80,7 +95,9 @@ int main(int argc, char** argv)
 {
     Options opt;
     if (!parseOptions(argc, argv, opt)) {
-        std::fputs("usage: client [--chassis light|medium|heavy] [--map NAME|FILE] [--autopilot]\n"
+        std::fputs("usage: client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]\n"
+                   "              [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...\n"
+                   "              [--map NAME|FILE] [--autopilot] [--loadout-screen]\n"
                    "              [--connect host[:port]] [--name NAME] [--frames N] [-v]\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",
                    stderr);

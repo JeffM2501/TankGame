@@ -1,7 +1,13 @@
-// Shared movement constants (arcade kinematic controller).
-// jumpSpeed is used by the Phase 1 debug jump; in Phase 4 jumping moves to the Jump Jets accessory.
+// Shared movement constants (arcade kinematic controller) and pickup rules.
+// Jumping is done with the Jump Jets accessory.
 {
   "gravity": 20,
-  "jumpSpeed": 8,
-  "stepHeight": 0.35
+  "stepHeight": 0.35,
+
+  "pickups": {
+    "radius": 2.5,        // collection distance from the hull centre (Scavenger multiplies it)
+    "dropLifetime": 20,   // seconds a dropped pickup stays on the ground
+    "armor": { "dropChance": 0.5, "amount": 30 },   // hit points restored
+    "ammo":  { "dropChance": 0.4, "amount": 0.5 }   // fraction of each special weapon's capacity
+  }
 }

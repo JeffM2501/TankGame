@@ -2,7 +2,39 @@
 
 #include "core/Json.h"
 
+#include <algorithm>
+#include <set>
+
 namespace tg::sim {
+
+Defs& Defs::operator=(const Defs& other)
+{
+    if (this != &other) {
+        chassis = other.chassis;
+        weapons = other.weapons;
+        accessories = other.accessories;
+        defaultLoadouts = other.defaultLoadouts;
+        presets = other.presets;
+        movement = other.movement;
+        pickups = other.pickups;
+        reindex(); // the lists point into our own maps
+    }
+    return *this;
+}
+
+void Defs::reindex()
+{
+    weaponList.clear();
+    for (auto& [id, w] : weapons) {
+        w.index = static_cast<std::uint16_t>(weaponList.size());
+        weaponList.push_back(&w);
+    }
+    accessoryList.clear();
+    for (auto& [id, a] : accessories) {
+        a.index = static_cast<std::uint16_t>(accessoryList.size());
+        accessoryList.push_back(&a);
+    }
+}
 
 const ChassisDef* Defs::findChassis(const std::string& id) const
 {
@@ -14,6 +46,80 @@ const WeaponDef* Defs::findWeapon(const std::string& id) const
 {
     const auto it = weapons.find(id);
     return it == weapons.end() ? nullptr : &it->second;
+}
+
+const AccessoryDef* Defs::findAccessory(const std::string& id) const
+{
+    const auto it = accessories.find(id);
+    return it == accessories.end() ? nullptr : &it->second;
+}
+
+const WeaponDef* Defs::weaponByIndex(std::size_t index) const
+{
+    return index < weaponList.size() ? weaponList[index] : nullptr;
+}
+
+Loadout Defs::defaultLoadout(const std::string& chassisId) const
+{
+    if (const auto it = defaultLoadouts.find(chassisId); it != defaultLoadouts.end())
+        return it->second;
+    Loadout l;
+    l.chassis = chassisId;
+    for (const auto& [id, w] : weapons) {
+        const auto slot = w.slots.find(chassisId);
+        if (slot != w.slots.end() && slot->second == WeaponSlot::Main && l.main.empty())
+            l.main = id;
+    }
+    return l;
+}
+
+std::string validateLoadout(const Defs& defs, const Loadout& l)
+{
+    const ChassisDef* chassis = defs.findChassis(l.chassis);
+    if (!chassis)
+        return "unknown chassis '" + l.chassis + "'";
+
+    auto checkWeapon = [&](const std::string& id, WeaponSlot slot, const char* what) -> std::string {
+        const WeaponDef* w = defs.findWeapon(id);
+        if (!w)
+            return std::string("unknown ") + what + " weapon '" + id + "'";
+        const auto it = w->slots.find(l.chassis);
+        if (it == w->slots.end() || it->second != slot)
+            return w->name + " can't be the " + what + " weapon on a " + l.chassis + " chassis";
+        return {};
+    };
+    if (l.main.empty())
+        return "a main weapon is required";
+    if (auto e = checkWeapon(l.main, WeaponSlot::Main, "main"); !e.empty())
+        return e;
+    if (!l.alt.empty())
+        if (auto e = checkWeapon(l.alt, WeaponSlot::Alt, "alternate"); !e.empty())
+            return e;
+
+    std::set<std::string> seen;
+    for (const std::string& id : l.passives) {
+        const AccessoryDef* a = defs.findAccessory(id);
+        if (!a)
+            return "unknown accessory '" + id + "'";
+        if (a->slot != AccessorySlot::Passive)
+            return a->name + " is not a passive accessory";
+        if (!seen.insert(id).second)
+            return a->name + " is fitted twice";
+    }
+    int actives = 0;
+    if (!l.active.empty()) {
+        const AccessoryDef* a = defs.findAccessory(l.active);
+        if (!a)
+            return "unknown accessory '" + l.active + "'";
+        if (a->slot != AccessorySlot::Active)
+            return a->name + " is not an active accessory";
+        actives = 1;
+    }
+    const int passives = static_cast<int>(l.passives.size());
+    const int flexNeeded = std::max(0, passives - chassis->passiveSlots) + std::max(0, actives - chassis->activeSlots);
+    if (flexNeeded > chassis->flexSlots)
+        return "too many accessories for a " + l.chassis + " chassis";
+    return {};
 }
 
 namespace {
@@ -40,51 +146,201 @@ ChassisDef parseChassis(const std::string& id, const Json& j)
     return d;
 }
 
+template <class E>
+E parseEnum(const Json& j, const char* key, std::initializer_list<std::pair<const char*, E>> values, E fallback)
+{
+    const auto it = j.find(key);
+    if (it == j.end())
+        return fallback;
+    const std::string s = it->get<std::string>();
+    for (const auto& [name, value] : values)
+        if (s == name)
+            return value;
+    throw std::runtime_error(std::string("bad ") + key + " '" + s + "'");
+}
+
 WeaponDef parseWeapon(const std::string& id, const Json& j)
 {
     WeaponDef d;
     d.id = id;
+    d.name = jsonGetOr<std::string>(j, "name", id);
+    d.type = parseEnum(j, "type",
+                       {{"projectile", WeaponType::Projectile},
+                        {"hitscan", WeaponType::Hitscan},
+                        {"shield", WeaponType::Shield},
+                        {"area", WeaponType::Area}},
+                       WeaponType::Projectile);
+    for (const auto& [chassis, slot] : j.at("slots").items()) {
+        const std::string s = slot.get<std::string>();
+        if (s != "main" && s != "alt")
+            throw std::runtime_error("slot for '" + chassis + "' must be main or alt");
+        d.slots[chassis] = s == "main" ? WeaponSlot::Main : WeaponSlot::Alt;
+    }
     d.chargeCost = j.at("chargeCost").get<float>();
     d.specialAmmo = jsonGetOr(j, "specialAmmo", 0);
-    d.damage = j.at("damage").get<float>();
-    d.projectileSpeed = j.at("projectileSpeed").get<float>();
-    d.lifetime = j.at("lifetime").get<float>();
     d.cooldown = j.at("cooldown").get<float>();
-    d.projectileRadius = jsonGetOr(j, "projectileRadius", d.projectileRadius);
+    d.damage = jsonGetOr(j, "damage", d.damage);
+    d.speed = jsonGetOr(j, "speed", d.speed);
+    d.lifetime = jsonGetOr(j, "lifetime", d.lifetime);
+    d.radius = jsonGetOr(j, "radius", d.radius);
+    d.gravity = jsonGetOr(j, "gravity", d.gravity);
+    d.pellets = std::max(1, jsonGetOr(j, "pellets", d.pellets));
+    d.spread = jsonGetOr(j, "spread", d.spread);
+    d.splashRadius = jsonGetOr(j, "splashRadius", d.splashRadius);
+    d.splashDamage = jsonGetOr(j, "splashDamage", d.splashDamage);
+    d.explodeOnExpire = jsonGetOr(j, "explodeOnExpire", d.explodeOnExpire);
+    d.homing = jsonGetOr(j, "homing", d.homing);
+    d.lock = parseEnum(j, "lock", {{"designated", LockMode::Designated}, {"any", LockMode::Any}}, LockMode::None);
+    d.lockRange = jsonGetOr(j, "lockRange", d.lockRange);
+    d.lockCone = jsonGetOr(j, "lockCone", d.lockCone);
+    d.range = jsonGetOr(j, "range", d.range);
+    d.designate = jsonGetOr(j, "designate", d.designate);
+    d.heal = jsonGetOr(j, "heal", d.heal);
+    d.arc = jsonGetOr(j, "arc", d.arc);
+    d.areaRadius = jsonGetOr(j, "areaRadius", d.areaRadius);
+    d.color = jsonGetOr(j, "color", d.color);
     return d;
+}
+
+AccessoryDef parseAccessory(const std::string& id, const Json& j)
+{
+    AccessoryDef d;
+    d.id = id;
+    d.name = jsonGetOr<std::string>(j, "name", id);
+    d.slot = parseEnum(j, "slot", {{"passive", AccessorySlot::Passive}, {"active", AccessorySlot::Active}},
+                       AccessorySlot::Passive);
+    d.effect = parseEnum(j, "effect",
+                         {{"shield", AccessoryEffect::Shield},
+                          {"turbo", AccessoryEffect::Turbo},
+                          {"jumpjets", AccessoryEffect::JumpJets},
+                          {"sensors", AccessoryEffect::Sensors},
+                          {"zoom", AccessoryEffect::Zoom},
+                          {"jamming", AccessoryEffect::Jamming},
+                          {"drone", AccessoryEffect::Drone}},
+                         AccessoryEffect::None);
+    if ((d.slot == AccessorySlot::Active) != (d.effect != AccessoryEffect::None))
+        throw std::runtime_error("active accessories need an effect (and passive ones none)");
+    d.speedMultiplier = jsonGetOr(j, "speedMultiplier", d.speedMultiplier);
+    d.capacitorMultiplier = jsonGetOr(j, "capacitorMultiplier", d.capacitorMultiplier);
+    d.rechargeMultiplier = jsonGetOr(j, "rechargeMultiplier", d.rechargeMultiplier);
+    d.hitPointsMultiplier = jsonGetOr(j, "hitPointsMultiplier", d.hitPointsMultiplier);
+    d.ammoMultiplier = jsonGetOr(j, "ammoMultiplier", d.ammoMultiplier);
+    d.pickupRadiusMultiplier = jsonGetOr(j, "pickupRadiusMultiplier", d.pickupRadiusMultiplier);
+    d.drain = jsonGetOr(j, "drain", d.drain);
+    d.activationCost = jsonGetOr(j, "activationCost", d.activationCost);
+    d.cooldown = jsonGetOr(j, "cooldown", d.cooldown);
+    d.thrust = jsonGetOr(j, "thrust", d.thrust);
+    d.maxRiseSpeed = jsonGetOr(j, "maxRiseSpeed", d.maxRiseSpeed);
+    d.radius = jsonGetOr(j, "radius", d.radius);
+    d.damageMultiplier = jsonGetOr(j, "damageMultiplier", d.damageMultiplier);
+    d.fovMultiplier = jsonGetOr(j, "fovMultiplier", d.fovMultiplier);
+    d.lifetime = jsonGetOr(j, "lifetime", d.lifetime);
+    d.hitPoints = jsonGetOr(j, "hitPoints", d.hitPoints);
+    d.range = jsonGetOr(j, "range", d.range);
+    d.weapon = jsonGetOr<std::string>(j, "weapon", "");
+    return d;
+}
+
+Loadout parseLoadout(const Json& j, std::string chassis)
+{
+    Loadout l;
+    l.chassis = jsonGetOr(j, "chassis", std::move(chassis));
+    l.main = j.at("main").get<std::string>();
+    l.alt = jsonGetOr<std::string>(j, "alt", "");
+    l.passives = jsonGetOr(j, "passives", std::vector<std::string>{});
+    l.active = jsonGetOr<std::string>(j, "active", "");
+    return l;
 }
 
 } // namespace
 
+const std::vector<std::filesystem::path>& defsFiles()
+{
+    static const std::vector<std::filesystem::path> files = {
+        "defs/chassis.json", "defs/weapons.json", "defs/accessories.json", "defs/loadouts.json", "defs/movement.json",
+    };
+    return files;
+}
+
 std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* error)
 {
-    const auto defsDir = dataDir / "defs";
-    const auto chassisJson = loadJsonFile(defsDir / "chassis.json", error);
-    const auto weaponsJson = chassisJson ? loadJsonFile(defsDir / "weapons.json", error) : std::nullopt;
-    const auto movementJson = weaponsJson ? loadJsonFile(defsDir / "movement.json", error) : std::nullopt;
-    if (!movementJson)
-        return std::nullopt;
+    std::vector<Json> files;
+    for (const auto& file : defsFiles()) {
+        auto json = loadJsonFile(dataDir / file, error);
+        if (!json)
+            return std::nullopt;
+        files.push_back(std::move(*json));
+    }
+    const Json& chassisJson = files[0];
+    const Json& weaponsJson = files[1];
+    const Json& accessoriesJson = files[2];
+    const Json& loadoutsJson = files[3];
+    const Json& movementJson = files[4];
 
     Defs defs;
     std::string current;
     try {
-        for (const auto& [id, j] : chassisJson->at("chassis").items()) {
+        for (const auto& [id, j] : chassisJson.at("chassis").items()) {
             current = "chassis '" + id + "'";
             defs.chassis.emplace(id, parseChassis(id, j));
         }
-        for (const auto& [id, j] : weaponsJson->at("weapons").items()) {
+        for (const auto& [id, j] : weaponsJson.at("weapons").items()) {
             current = "weapon '" + id + "'";
             defs.weapons.emplace(id, parseWeapon(id, j));
         }
+        for (const auto& [id, j] : accessoriesJson.at("accessories").items()) {
+            current = "accessory '" + id + "'";
+            defs.accessories.emplace(id, parseAccessory(id, j));
+        }
+        defs.reindex();
+
         current = "movement";
-        defs.movement.gravity = movementJson->at("gravity").get<float>();
-        defs.movement.jumpSpeed = movementJson->at("jumpSpeed").get<float>();
-        defs.movement.stepHeight = movementJson->at("stepHeight").get<float>();
-    } catch (const Json::exception& e) {
+        defs.movement.gravity = movementJson.at("gravity").get<float>();
+        defs.movement.stepHeight = movementJson.at("stepHeight").get<float>();
+        if (const auto p = movementJson.find("pickups"); p != movementJson.end()) {
+            PickupRules& r = defs.pickups;
+            r.radius = jsonGetOr(*p, "radius", r.radius);
+            r.dropLifetime = jsonGetOr(*p, "dropLifetime", r.dropLifetime);
+            if (const auto a = p->find("armor"); a != p->end()) {
+                r.armorDropChance = jsonGetOr(*a, "dropChance", r.armorDropChance);
+                r.armorAmount = jsonGetOr(*a, "amount", r.armorAmount);
+            }
+            if (const auto a = p->find("ammo"); a != p->end()) {
+                r.ammoDropChance = jsonGetOr(*a, "dropChance", r.ammoDropChance);
+                r.ammoAmount = jsonGetOr(*a, "amount", r.ammoAmount);
+            }
+        }
+
+        for (const auto& [chassis, j] : loadoutsJson.at("defaults").items()) {
+            current = "default loadout '" + chassis + "'";
+            defs.defaultLoadouts[chassis] = parseLoadout(j, chassis);
+        }
+        for (const auto& [id, j] : loadoutsJson.at("presets").items()) {
+            current = "preset '" + id + "'";
+            LoadoutPreset p{id, jsonGetOr<std::string>(j, "name", id), parseLoadout(j, "")};
+            defs.presets.emplace(id, std::move(p));
+        }
+    } catch (const std::exception& e) {
         if (error)
             *error = "defs: " + current + ": " + e.what();
         return std::nullopt;
     }
+
+    // Cross-checks: shipped builds must be legal, drone guns must exist.
+    auto fail = [&](const std::string& what) -> std::optional<Defs> {
+        if (error)
+            *error = "defs: " + what;
+        return std::nullopt;
+    };
+    for (const auto& [chassis, l] : defs.defaultLoadouts)
+        if (auto e = validateLoadout(defs, l); !e.empty())
+            return fail("default loadout '" + chassis + "': " + e);
+    for (const auto& [id, p] : defs.presets)
+        if (auto e = validateLoadout(defs, p.loadout); !e.empty())
+            return fail("preset '" + id + "': " + e);
+    for (const auto& [id, a] : defs.accessories)
+        if (a.effect == AccessoryEffect::Drone && !defs.findWeapon(a.weapon))
+            return fail("accessory '" + id + "': unknown weapon '" + a.weapon + "'");
     return defs;
 }
 

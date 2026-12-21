@@ -12,6 +12,7 @@
 #include "sim/Defs.h"
 #include "sim/Map.h"
 #include "sim/World.h"
+#include "ui/Ui.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -27,10 +28,17 @@ struct SDL_Window;
 namespace tg::client {
 
 struct GameOptions {
+    // Build: a role preset, or a chassis' starter build with optional overrides.
+    std::string preset;
     std::string chassis = "medium";
-    std::string weapon = "blaster";
+    std::optional<std::string> mainWeapon;
+    std::optional<std::string> altWeapon; // "none" removes it
+    std::optional<std::string> active; // "none" removes it
+    std::optional<std::vector<std::string>> passives;
+
     std::string map = "proving_ground"; // offline only; online the server picks
     bool autopilot = false;             // drives and fires on its own (smoke tests, demos)
+    bool openLoadoutScreen = false;     // show the loadout screen once spawned (UI work)
 
     std::string connectHost; // empty = offline
     std::uint16_t port = 0;
@@ -49,7 +57,7 @@ public:
     bool frame(double elapsedSeconds);
     [[nodiscard]] bool wantsQuit() const { return m_quit; }
     [[nodiscard]] const char* backendName() const { return m_renderer.backendName(); }
-    // Short status for the window title (network stats when online).
+    // Short status for the window title (build, network stats when online).
     [[nodiscard]] std::string statusText() const;
 
 private:
@@ -59,18 +67,27 @@ private:
         int barrelNode = -1;
     };
     struct Effect {
-        glm::vec3 position;
-        glm::vec4 color;
-        float size;
+        enum class Kind { Flash, Sphere, Beam } kind = Kind::Flash;
+        glm::vec3 position{0.0f};
+        glm::vec3 end{0.0f}; // beams
+        glm::vec4 color{1.0f};
+        float size = 1.0f;   // flash size, sphere diameter, beam thickness
         float age = 0.0f;
-        float duration;
+        float duration = 0.2f;
     };
 
     bool connect(std::string* error);
     bool loadMap(const std::string& name, std::optional<sim::Map>& map, std::filesystem::path* path,
                  std::string* error);
+    std::optional<sim::Loadout> buildLoadout(std::string* error) const;
+    void requestLoadout(const sim::Loadout& loadout, const std::string& label);
+    void toggleLoadoutScreen();
+    [[nodiscard]] const sim::Tank* localTank() const;
+    void notify(ui::MessageKind kind, const std::string& text);
     [[nodiscard]] const sim::World& world() const;
     [[nodiscard]] std::uint32_t localTankId() const;
+    [[nodiscard]] int teamCount() const;
+    [[nodiscard]] bool isEnemy(const sim::Tank& me, std::uint32_t otherId, int otherTeam) const;
 
     sim::TankInput sampleInput();
     void setMouseCaptured(bool captured);
@@ -79,13 +96,19 @@ private:
     void stepOffline(double elapsedSeconds);
     game::ClientView offlineView(float alpha) const;
     void draw(const game::ClientView& view);
-    void drawHud(const glm::mat4& viewProj, const sim::Tank& player, glm::vec3 aimPoint);
+    void drawTank(const sim::Tank& t);
+    void drawHud(const game::ClientView& view, const sim::Tank& player, glm::vec3 aimPoint);
+    [[nodiscard]] std::optional<glm::vec2> project(const glm::vec3& world) const;
+    [[nodiscard]] glm::vec3 weaponColor(std::uint16_t weaponIndex) const;
 
     SDL_Window* m_window = nullptr;
     GameOptions m_options;
     std::filesystem::path m_dataDir;
     render::Renderer m_renderer;
+    ui::Ui m_ui; // after the renderer: shuts down first
+    ui::HudState m_hud;
     render::MeshId m_cube = render::kInvalidMesh;
+    render::MeshId m_sphere = render::kInvalidMesh;
     render::MeshId m_ground = render::kInvalidMesh;
     std::map<std::string, TankVisual> m_tankVisuals; // by chassis id
 
@@ -105,12 +128,14 @@ private:
 
     glm::mat4 m_lastViewProj{1.0f};
     glm::vec3 m_lastCameraPos{0.0f};
+    float m_time = 0.0f;
     float m_aimYaw = 0.0f;
     float m_aimPitch = 0.0f;
     bool m_aimInitialized = false;
     bool m_mouseCaptured = false;
     bool m_quit = false;
     float m_hitMarker = 0.0f;
+    float m_damageFlash = 0.0f;
     std::vector<float> m_targetFlash; // per target, seconds remaining
     std::vector<Effect> m_effects;
 };

@@ -11,14 +11,14 @@ using namespace tg::net;
 
 TEST_CASE("Hello and Welcome round-trip")
 {
-    const auto helloBytes = encode(Hello{kProtocolVersion, "Commander", "heavy", "blaster"});
+    Hello h{kProtocolVersion, "Commander", {"heavy", "chaingun", "rockets", {"scavenger", "ammorack"}, "turbo"}};
+    const auto helloBytes = encode(h);
     CHECK(peekType(helloBytes) == MessageType::Hello);
     const auto hello = decodeHello(helloBytes);
     REQUIRE(hello);
     CHECK(hello->protocolVersion == kProtocolVersion);
     CHECK(hello->playerName == "Commander");
-    CHECK(hello->chassis == "heavy");
-    CHECK(hello->weapon == "blaster");
+    CHECK(hello->loadout == h.loadout);
     CHECK_FALSE(decodeWelcome(helloBytes));
 
     Welcome w;
@@ -38,10 +38,27 @@ TEST_CASE("Hello and Welcome round-trip")
     CHECK(welcome->serverTick == 123456);
     CHECK(welcome->mapName == "proving_ground");
     CHECK(welcome->contentHash == w.contentHash);
+    CHECK(welcome->teams == 2);
 
     const auto reject = decodeReject(encode(Reject{"room is full"}));
     REQUIRE(reject);
     CHECK(reject->reason == "room is full");
+}
+
+TEST_CASE("Loadout messages round-trip")
+{
+    LoadoutRequest req{{"light", "shotgun", "designator", {"motors"}, ""}};
+    const auto decoded = decodeLoadoutRequest(encode(req));
+    REQUIRE(decoded);
+    CHECK(decoded->loadout == req.loadout);
+
+    const auto result = decodeLoadoutResult(encode(LoadoutResult{LoadoutResult::Status::Refused, "nope"}));
+    REQUIRE(result);
+    CHECK(result->status == LoadoutResult::Status::Refused);
+    CHECK(result->reason == "nope");
+
+    WireLoadout tooMany{"heavy", "chaingun", "", std::vector<std::string>(kMaxPassives + 1, "armor"), ""};
+    CHECK_FALSE(decodeLoadoutRequest(encode(LoadoutRequest{tooMany})));
 }
 
 TEST_CASE("Input messages round-trip")

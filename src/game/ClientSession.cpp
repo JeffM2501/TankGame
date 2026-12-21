@@ -77,6 +77,10 @@ void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
         if (m_state == State::Playing)
             handleSnapshot(bytes);
         break;
+    case net::MessageType::LoadoutResult:
+        if (auto result = net::decodeLoadoutResult(bytes))
+            m_loadoutResult = std::move(*result);
+        break;
     default:
         break;
     }
@@ -84,7 +88,8 @@ void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
 
 void ClientSession::start(const sim::Map& map)
 {
-    m_world = std::make_unique<sim::World>(m_defs, map);
+    m_world = std::make_unique<sim::World>(m_defs, map,
+                                           sim::WorldRules{std::max(1, int{m_welcome.teams}), m_welcome.friendlyFire});
     m_state = State::Playing;
 }
 
@@ -120,8 +125,8 @@ void ClientSession::handleSnapshot(std::span<const std::uint8_t> bytes)
     for (std::size_t i = 0; i < snapshot->targets.size(); ++i)
         m_world->setTargetState(i, snapshot->targets[i].alive, snapshot->targets[i].hitPoints);
     for (const sim::SimEvent& e : snapshot->events) {
-        // Our own shots were already shown when we predicted them.
-        if (e.type == sim::SimEvent::Type::ShotFired && e.a == localTankId())
+        // Our own shots and beams were already shown when we predicted them.
+        if ((e.type == sim::SimEvent::Type::ShotFired || e.type == sim::SimEvent::Type::Beam) && e.a == localTankId())
             continue;
         m_eventQueue.emplace_back(snapshot->tick, e);
     }
@@ -181,13 +186,11 @@ std::vector<std::uint8_t> ClientSession::tick(const sim::TankInput& input)
 
     if (m_hasPredicted) {
         m_prevPredicted = m_predicted;
-        if (m_world->advanceTank(m_predicted, toTankInput(frame), m_dt)) {
-            sim::SimEvent shot;
-            shot.type = sim::SimEvent::Type::ShotFired;
-            shot.a = localTankId();
-            shot.position = m_predicted.muzzle();
-            m_readyEvents.push_back(shot);
-        }
+        const unsigned fired = m_world->advanceTank(m_predicted, toTankInput(frame), m_dt);
+        if (fired & sim::World::kFiredMain)
+            predictShot(0);
+        if (fired & sim::World::kFiredAlt)
+            predictShot(1);
     }
 
     net::InputMessage msg;
@@ -198,6 +201,39 @@ std::vector<std::uint8_t> ClientSession::tick(const sim::TankInput& input)
     for (std::size_t i = m_pendingInputs.size() - count; i < m_pendingInputs.size(); ++i)
         msg.frames.push_back(m_pendingInputs[i].second);
     return net::encode(msg);
+}
+
+std::vector<std::uint8_t> ClientSession::loadoutRequest(const sim::Loadout& loadout) const
+{
+    return net::encode(net::LoadoutRequest{toWire(loadout)});
+}
+
+void ClientSession::predictShot(int slot)
+{
+    const sim::WeaponDef* w = m_predicted.weapons[static_cast<std::size_t>(slot)];
+    if (!w)
+        return;
+    const glm::vec3 muzzle = m_predicted.muzzle();
+    sim::SimEvent shot{sim::SimEvent::Type::ShotFired, localTankId(), 0, static_cast<std::size_t>(slot), 0.0f, muzzle};
+    shot.weapon = w->index;
+    m_readyEvents.push_back(shot);
+    if (w->type != sim::WeaponType::Hitscan)
+        return;
+
+    // Show the beam at once: against the map and the tanks as we currently draw them.
+    const glm::vec3 dir = m_predicted.aimDirection();
+    float distance = m_world->raycastStatic(muzzle, dir, w->range);
+    const glm::vec3 end = muzzle + dir * distance;
+    for (const sim::Tank& t : view(1.0f).tanks) {
+        if (t.id == localTankId() || !t.alive || !t.chassis)
+            continue;
+        if (const auto hit = sim::sweepSphereBox(muzzle, end, 0.0f, t.hitbox()))
+            distance = std::min(distance, *hit * glm::distance(muzzle, end));
+    }
+    sim::SimEvent beam{sim::SimEvent::Type::Beam, localTankId(), 0, static_cast<std::size_t>(slot), 0.0f, muzzle};
+    beam.end = muzzle + dir * distance;
+    beam.weapon = w->index;
+    m_readyEvents.push_back(beam);
 }
 
 void ClientSession::advanceTime(double seconds)
@@ -274,6 +310,8 @@ ClientView ClientSession::view(float alpha) const
             p.position = pb.position + pb.velocity * static_cast<float>((rt - b->tick) * tickSeconds);
         v.projectiles.push_back(p);
     }
+    v.drones = b->drones;
+    v.pickups = b->pickups;
     for (const sim::Projectile& pa : a->projectiles) {
         if (b->findProjectile(pa.id) || a == b)
             continue;

@@ -10,8 +10,9 @@
 //     { "id": "<guid>", "name": "optional",
 //       "transform": { "position": [x, y, z], "yaw": degrees },
 //       "box": { "size": [w, h, d], "material": "wall" },  // solid; position = bottom centre
-//       "spawn": { "team": 0 },
-//       "target": { "hp": 100, "respawn": 3 } }           // destructible practice target (needs box)
+//       "spawn": { "team": 0, "radius": 10 },              // radius: spawn zone for loadout changes
+//       "target": { "hp": 100, "respawn": 3 },             // destructible practice target (needs box)
+//       "pickup": { "type": "armor"|"ammo", "respawn": 20 } } // pickup spawner
 //   ]
 // }
 
@@ -21,6 +22,7 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -40,6 +42,14 @@ struct BoxComponent {
 
 struct SpawnComponent {
     int team = 0;
+    float radius = 10.0f; // spawn zone: loadouts can be changed inside it
+};
+
+enum class PickupType : std::uint8_t { Armor = 0, Ammo = 1 };
+
+struct PickupComponent {
+    PickupType type = PickupType::Armor;
+    float respawnTime = 20.0f;
 };
 
 struct TargetComponent {
@@ -54,6 +64,7 @@ struct MapEntity {
     std::optional<BoxComponent> box;
     std::optional<SpawnComponent> spawn;
     std::optional<TargetComponent> target;
+    std::optional<PickupComponent> pickup;
 };
 
 struct Map {

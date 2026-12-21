@@ -152,11 +152,12 @@ TEST_CASE("Tank cannot pass through a wall")
     CHECK(t->position.z > 7.0f);
 }
 
-TEST_CASE("Tank climbs a low step and lands on a box after jumping")
+TEST_CASE("Tank climbs a low step and lands on a box with Jump Jets")
 {
     const Json extras = Json::array({boxEntity({0, 0, 8}, {6, 0.3f, 8}), boxEntity({0, 0, 14}, {6, 1.2f, 4})});
     World world(repoDefs(), testMap(extras));
-    const auto id = world.addTank("medium", "blaster");
+    Loadout loadout{"medium", "blaster", "", {}, "jumpjets"};
+    const auto id = world.addTank(loadout);
 
     // Drive onto the 0.3 m step without jumping.
     run(world, id, TankInput{1.0f}, 25);
@@ -167,12 +168,14 @@ TEST_CASE("Tank climbs a low step and lands on a box after jumping")
     CHECK(world.findTank(id)->position.y == doctest::Approx(0.3f));
     CHECK(world.findTank(id)->position.z < 12.0f);
 
-    // ...until we jump onto it. Holding forward for the whole jump would carry
-    // us over the 4 m deep box, so let go once we're above it.
-    TankInput jump{1.0f};
-    jump.jump = true;
-    run(world, id, jump, 1);
-    run(world, id, TankInput{1.0f}, 14);
+    // ...until we rise above it on the jets, then drift forward and land on it.
+    TankInput jets;
+    jets.active = true;
+    run(world, id, jets, 22);
+    CHECK(world.findTank(id)->position.y > 1.2f);
+    // Jets drain 15 J/s, exactly the medium chassis' recharge: the charge holds steady.
+    CHECK(world.findTank(id)->charge == doctest::Approx(world.findTank(id)->stats.capacitor));
+    run(world, id, TankInput{1.0f}, 10);
     run(world, id, TankInput{}, 60);
     const Tank* t = world.findTank(id);
     CHECK(t->position.y == doctest::Approx(1.2f));

@@ -1,0 +1,16 @@
+// Starter builds per chassis and tactical role presets, from the design doc
+// (with the agreed fixes: Sniper uses Grenade as its alternate; Scout's Improved
+// Motors fills the Light chassis' single flex slot).
+{
+  "defaults": {
+    "light":  { "main": "blaster",    "alt": "grenade", "passives": [],                         "active": "turbo" },
+    "medium": { "main": "machinegun", "alt": "shotgun", "passives": ["scavenger"],              "active": "turbo" },
+    "heavy":  { "main": "chaingun",   "alt": "rockets", "passives": ["scavenger", "ammorack"],  "active": "turbo" }
+  },
+  "presets": {
+    "scout":   { "name": "Scout",   "chassis": "light",  "main": "shotgun", "alt": "designator", "passives": ["motors"],    "active": "" },
+    "support": { "name": "Support", "chassis": "medium", "main": "blaster", "alt": "repairbeam", "passives": ["capacitor"], "active": "shieldprojector" },
+    "sniper":  { "name": "Sniper",  "chassis": "medium", "main": "laser",   "alt": "grenade",    "passives": ["generator"], "active": "zoom" },
+    "tank":    { "name": "Tank",    "chassis": "heavy",  "main": "cannon",  "alt": "machinegun", "passives": ["armor"],     "active": "shieldprojector" }
+  }
+}

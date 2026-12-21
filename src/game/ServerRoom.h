@@ -32,7 +32,8 @@ struct OutgoingPacket {
 struct RoomConfig {
     std::string mapName;
     ContentHash contentHash;
-    int teams = 2;
+    int teams = 2; // 1 = free-for-all
+    bool friendlyFire = false;
 };
 
 class ServerRoom {
@@ -43,8 +44,9 @@ public:
     void onDisconnect(std::uint32_t clientId);
     void onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes);
 
-    // Adds a server-controlled tank. Returns its tank id (0 on bad chassis/weapon).
-    std::uint32_t addBot(const std::string& chassis, const std::string& weapon);
+    // Adds a server-controlled tank using a role preset id or a chassis id (its
+    // starter build). Returns its tank id, 0 if neither exists.
+    std::uint32_t addBot(const std::string& presetOrChassis);
 
     // Advances one simulation tick and queues snapshots when due.
     void tick();
@@ -72,10 +74,12 @@ private:
         std::uint32_t tankId = 0;
         float wanderTurn = 0.0f;
         float wanderTimer = 0.0f;
+        float activeTimer = 0.0f; // > 0 while the bot holds its active accessory
     };
 
     void handleHello(Client& client, std::span<const std::uint8_t> bytes);
     void handleInput(Client& client, std::span<const std::uint8_t> bytes);
+    void handleLoadoutRequest(Client& client, std::span<const std::uint8_t> bytes);
     sim::TankInput nextInput(Client& client);
     sim::TankInput botInput(Bot& bot);
     void sendSnapshots();

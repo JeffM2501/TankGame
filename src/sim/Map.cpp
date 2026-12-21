@@ -46,7 +46,19 @@ bool parseEntity(const Json& j, std::size_t index, MapEntity& e, std::string* er
             e.box = box;
         }
         if (const auto s = j.find("spawn"); s != j.end())
-            e.spawn = SpawnComponent{jsonGetOr(*s, "team", 0)};
+            e.spawn = SpawnComponent{jsonGetOr(*s, "team", 0), jsonGetOr(*s, "radius", 10.0f)};
+        if (const auto p = j.find("pickup"); p != j.end()) {
+            PickupComponent pickup;
+            const std::string type = p->at("type").get<std::string>();
+            if (type == "armor")
+                pickup.type = PickupType::Armor;
+            else if (type == "ammo")
+                pickup.type = PickupType::Ammo;
+            else
+                return fail(error, label + ": unknown pickup type '" + type + "'");
+            pickup.respawnTime = jsonGetOr(*p, "respawn", pickup.respawnTime);
+            e.pickup = pickup;
+        }
         if (const auto t = j.find("target"); t != j.end()) {
             if (!e.box)
                 return fail(error, label + ": target needs a box");

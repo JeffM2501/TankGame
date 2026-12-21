@@ -1,0 +1,64 @@
+<rml>
+<head>
+    <title>HUD</title>
+    <link type="text/rcss" href="base.rcss"/>
+    <style>
+        body { pointer-events: none; }
+        #panel {
+            position: absolute; left: 20dp; bottom: 20dp; width: 290dp;
+            padding: 10dp 12dp; background-color: #0d141a99; border-radius: 6dp;
+        }
+        .row { display: flex; align-items: center; height: 20dp; }
+        .label { width: 104dp; font-size: 13dp; white-space: nowrap; overflow: hidden; }
+        .value { width: 36dp; text-align: right; font-size: 13dp; }
+        .bar { flex: 1; height: 8dp; background-color: #00000088; border-radius: 2dp; }
+        .fill { height: 100%; border-radius: 2dp; }
+        .unusable .label, .unusable .value { color: #77808a; }
+        .unusable .fill { opacity: 0.4; }
+        .ammo { width: 46dp; margin-left: 6dp; height: 8dp; background-color: #00000088; border-radius: 2dp; }
+        .ammo .fill { background-color: #ffcc33; }
+        .active-on .label { color: #ffffff; font-weight: bold; }
+        .sep { height: 6dp; }
+        #feed { position: absolute; left: 20dp; top: 24dp; width: 420dp; }
+        .msg { font-size: 14dp; margin-bottom: 3dp; padding: 2dp 6dp; background-color: #0d141a88; border-radius: 3dp; display: block; }
+        .msg.good { color: #9ef0b0; }
+        .msg.bad { color: #ff9d90; }
+        #notice {
+            position: absolute; left: 0; right: 0; top: 40%; text-align: center;
+            font-size: 22dp; font-weight: bold; color: #ffffff;
+        }
+        #hint { position: absolute; right: 20dp; bottom: 20dp; font-size: 13dp; color: #c7d0d6cc; text-align: right; }
+    </style>
+</head>
+<body data-model="hud">
+    <div id="feed">
+        <div data-for="m : messages" class="msg" data-class-good="m.kind == 'good'" data-class-bad="m.kind == 'bad'"
+             data-style-opacity="m.opacity">{{ m.text }}</div>
+    </div>
+    <div id="notice" data-if="notice != ''">{{ notice }}</div>
+    <div id="panel" data-if="visible">
+        <div data-for="w : weapons" class="row" data-class-unusable="!w.usable">
+            <div class="label">{{ w.name }}</div>
+            <div class="bar"><div class="fill" data-style-width="w.fill" data-style-background-color="w.color"></div></div>
+            <div class="ammo" data-if="w.has_ammo"><div class="fill" data-style-width="w.ammo_fill"></div></div>
+            <div class="value" data-if="w.has_ammo">{{ w.ammo }}</div>
+        </div>
+        <div class="row" data-if="active_name != ''" data-class-active-on="active_on">
+            <div class="label">{{ active_name }}</div>
+            <div class="dim">{{ active_state }}</div>
+        </div>
+        <div class="sep"></div>
+        <div class="row">
+            <div class="label">Hit points</div>
+            <div class="bar"><div class="fill" style="background-color: #5ad95a;" data-style-width="hp_fill"></div></div>
+            <div class="value">{{ hp_text }}</div>
+        </div>
+        <div class="row">
+            <div class="label">Capacitor</div>
+            <div class="bar"><div class="fill" style="background-color: #4cb8ff;" data-style-width="charge_fill"></div></div>
+            <div class="value">{{ charge_text }}</div>
+        </div>
+    </div>
+    <div id="hint">{{ hint }}</div>
+</body>
+</rml>

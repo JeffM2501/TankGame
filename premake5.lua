@@ -101,6 +101,54 @@ project "blake3"
     files { "vendor/blake3/blake3.c", "vendor/blake3/blake3_dispatch.c",
             "vendor/blake3/blake3_portable.c", "vendor/blake3/*.h" }
 
+project "freetype"
+    kind "StaticLib"
+    language "C"
+    warnings "Off"
+    defines { "FT2_BUILD_LIBRARY" }
+    includedirs { "vendor/freetype/include" }
+    -- The standard module set (matches FreeType's CMakeLists.txt and its default ftmodule.h).
+    files {
+        "vendor/freetype/src/autofit/autofit.c", "vendor/freetype/src/base/ftbase.c",
+        "vendor/freetype/src/base/ftbbox.c", "vendor/freetype/src/base/ftbdf.c",
+        "vendor/freetype/src/base/ftbitmap.c", "vendor/freetype/src/base/ftcid.c",
+        "vendor/freetype/src/base/ftfstype.c", "vendor/freetype/src/base/ftgasp.c",
+        "vendor/freetype/src/base/ftglyph.c", "vendor/freetype/src/base/ftgxval.c",
+        "vendor/freetype/src/base/ftinit.c", "vendor/freetype/src/base/ftmm.c",
+        "vendor/freetype/src/base/ftotval.c", "vendor/freetype/src/base/ftpatent.c",
+        "vendor/freetype/src/base/ftpfr.c", "vendor/freetype/src/base/ftstroke.c",
+        "vendor/freetype/src/base/ftsynth.c", "vendor/freetype/src/base/fttype1.c",
+        "vendor/freetype/src/base/ftwinfnt.c", "vendor/freetype/src/bdf/bdf.c",
+        "vendor/freetype/src/bzip2/ftbzip2.c", "vendor/freetype/src/cache/ftcache.c",
+        "vendor/freetype/src/cff/cff.c", "vendor/freetype/src/cid/type1cid.c",
+        "vendor/freetype/src/gzip/ftgzip.c", "vendor/freetype/src/hvf/hvf.c",
+        "vendor/freetype/src/lzw/ftlzw.c", "vendor/freetype/src/pcf/pcf.c",
+        "vendor/freetype/src/pfr/pfr.c", "vendor/freetype/src/psaux/psaux.c",
+        "vendor/freetype/src/pshinter/pshinter.c", "vendor/freetype/src/psnames/psnames.c",
+        "vendor/freetype/src/raster/raster.c", "vendor/freetype/src/sdf/sdf.c",
+        "vendor/freetype/src/sfnt/sfnt.c", "vendor/freetype/src/smooth/smooth.c",
+        "vendor/freetype/src/svg/svg.c", "vendor/freetype/src/truetype/truetype.c",
+        "vendor/freetype/src/type1/type1.c", "vendor/freetype/src/type42/type42.c",
+        "vendor/freetype/src/winfonts/winfnt.c",
+    }
+    filter "system:windows"
+        files { "vendor/freetype/builds/windows/ftsystem.c", "vendor/freetype/builds/windows/ftdebug.c" }
+    filter "system:not windows"
+        files { "vendor/freetype/src/base/ftsystem.c", "vendor/freetype/src/base/ftdebug.c" }
+    filter {}
+
+-- RmlUi core with the FreeType font engine, plus its SDL3 platform layer and
+-- SDL_GPU renderer (precompiled SPIR-V/DXIL/MSL shaders).
+project "rmlui"
+    kind "StaticLib"
+    warnings "Off"
+    defines { "RMLUI_STATIC_LIB", "RMLUI_FONT_ENGINE_FREETYPE", "RMLUI_SDL_GPU_NO_SDL_IMAGE", "RMLUI_SDL_VERSION_MAJOR=3",
+              'RMLUI_VERSION="6.3"' }
+    includedirs { "vendor/RmlUi/Include", "vendor/RmlUi/Source", "vendor/freetype/include", SDL_INSTALL .. "/include" }
+    files { "vendor/RmlUi/Include/**.h", "vendor/RmlUi/Include/**.inl",
+            "vendor/RmlUi/Source/Core/**.h", "vendor/RmlUi/Source/Core/**.cpp",
+            "vendor/RmlUi/Backends/*.h", "vendor/RmlUi/Backends/*.cpp" }
+
 group ""
 
 -- ---------------------------------------------------------------------------
@@ -131,6 +179,16 @@ project "render"
     filter "files:**.hlsl"
         buildaction "None"
     filter {}
+
+-- RmlUi integration: context, documents, input routing and drawing.
+project "ui"
+    kind "StaticLib"
+    warnings "Extra"
+    defines { "RMLUI_STATIC_LIB", "RMLUI_SDL_VERSION_MAJOR=3" }
+    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include", "vendor/RmlUi/Include",
+                  "vendor/RmlUi/Backends", SDL_INSTALL .. "/include" }
+    useSpdlog()
+    files { "src/ui/**.h", "src/ui/**.cpp" }
 
 project "net"
     kind "StaticLib"
@@ -168,7 +226,9 @@ project "client"
     warnings "Extra"
     debugdir "%{cfg.targetdir}"
     files { "src/client/**.h", "src/client/**.cpp" }
-    links { "game", "render", "net", "sim" }
+    defines { "RMLUI_STATIC_LIB" }
+    includedirs { "vendor/RmlUi/Include" }
+    links { "game", "ui", "render", "net", "sim", "rmlui", "freetype" }
     -- Compiles src/render/shaders/*.hlsl to DXIL/SPIR-V next to the executable (skips up-to-date files).
     filter "system:windows"
         prebuildcommands { 'python "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }

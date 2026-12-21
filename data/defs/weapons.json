@@ -1,13 +1,134 @@
-// Weapon definitions. chargeCost and specialAmmo come from the design doc;
-// everything else is a first draft to tune in playtests.
-// Phase 1 only implements straight-flying projectiles; the rest of the arsenal
-// (hitscan, beams, splash, homing...) arrives in Phase 4.
+// Weapon definitions. Chassis compatibility, chargeCost and specialAmmo come from
+// the design doc; everything else is a first draft to tune in playtests.
+//
+// type:
+//   projectile  - flies, optionally with gravity (lobbed), spread/pellets,
+//                 splash and homing. damage applies on a direct hit.
+//   hitscan     - instant ray (Laser, Target Designator, Repair Beam).
+//   shield      - Directional Shield: blocks damage from a frontal arc while the
+//                 trigger is held; chargeCost is joules per second.
+//   area        - Repair Field: heals self and allies within radius.
+// slots: which chassis may mount it, as "main" or "alt".
+// specialAmmo: rounds carried (0 = unlimited). Ammo Rack raises it.
+// gravity: multiple of world gravity (lobbed shots). spread: degrees (cone).
+// splashRadius/splashDamage: explosion with linear falloff (walls block it).
+// homing: turn rate in deg/s. lock: "designated" (marked targets only) or
+//   "any" (marked targets first, else the enemy nearest the crosshair).
+// explodeOnExpire: grenades and mortar shells burst at the end of their fuse.
+// color: placeholder visual for shots and beams.
 {
   "weapons": {
     "blaster": {
-      "chargeCost": 10, "specialAmmo": 0,
-      "damage": 25, "projectileSpeed": 80, "lifetime": 1.5,
-      "cooldown": 0.25, "projectileRadius": 0.15
+      "name": "Blaster", "type": "projectile",
+      "slots": { "light": "main", "medium": "main", "heavy": "alt" },
+      "chargeCost": 10, "specialAmmo": 0, "cooldown": 0.25,
+      "damage": 25, "speed": 80, "lifetime": 1.5, "radius": 0.15,
+      "color": [0.6, 1.0, 1.0]
+    },
+    "cannon": {
+      "name": "Cannon", "type": "projectile",
+      "slots": { "light": "alt", "medium": "main", "heavy": "main" },
+      "chargeCost": 20, "specialAmmo": 0, "cooldown": 0.8,
+      "damage": 40, "speed": 65, "lifetime": 2.0, "radius": 0.3,
+      "splashRadius": 2.5, "splashDamage": 15,
+      "color": [1.0, 0.75, 0.3]
+    },
+    "laser": {
+      "name": "Laser", "type": "hitscan",
+      "slots": { "medium": "main", "heavy": "main" },
+      "chargeCost": 30, "specialAmmo": 0, "cooldown": 1.0,
+      "damage": 45, "range": 250,
+      "color": [1.0, 0.2, 0.25]
+    },
+    "machinegun": {
+      "name": "Machine Gun", "type": "projectile",
+      "slots": { "light": "main", "medium": "main", "heavy": "alt" },
+      "chargeCost": 2, "specialAmmo": 0, "cooldown": 0.09,
+      "damage": 6, "speed": 120, "lifetime": 1.0, "radius": 0.08, "spread": 1.5,
+      "color": [1.0, 1.0, 0.6]
+    },
+    "chaingun": {
+      "name": "Chain Gun", "type": "projectile",
+      "slots": { "medium": "main", "heavy": "main" },
+      "chargeCost": 5, "specialAmmo": 0, "cooldown": 0.06,
+      "damage": 9, "speed": 110, "lifetime": 1.0, "radius": 0.1, "spread": 2.5,
+      "color": [1.0, 0.9, 0.45]
+    },
+    "designator": {
+      "name": "Target Designator", "type": "hitscan",
+      "slots": { "light": "alt", "medium": "alt", "heavy": "alt" },
+      "chargeCost": 1, "specialAmmo": 0, "cooldown": 0.5,
+      "damage": 0, "range": 300, "designate": 6,
+      "color": [0.3, 1.0, 0.3]
+    },
+    "shotgun": {
+      "name": "Shotgun", "type": "projectile",
+      "slots": { "light": "main", "medium": "alt", "heavy": "alt" },
+      "chargeCost": 8, "specialAmmo": 0, "cooldown": 0.7,
+      "damage": 6, "pellets": 8, "spread": 6, "speed": 90, "lifetime": 0.45, "radius": 0.08,
+      "color": [1.0, 0.85, 0.6]
+    },
+    "mortar": {
+      "name": "Mortar", "type": "projectile",
+      "slots": { "heavy": "main" },
+      "chargeCost": 2, "specialAmmo": 10, "cooldown": 1.5,
+      "damage": 50, "speed": 45, "lifetime": 6, "radius": 0.35, "gravity": 1.0,
+      "splashRadius": 6, "splashDamage": 50, "explodeOnExpire": true,
+      "color": [0.9, 0.5, 0.2]
+    },
+    "rockets": {
+      "name": "Rockets", "type": "projectile",
+      "slots": { "heavy": "alt" },
+      "chargeCost": 1, "specialAmmo": 25, "cooldown": 0.35,
+      "damage": 25, "speed": 55, "lifetime": 3, "radius": 0.2,
+      "splashRadius": 3, "splashDamage": 15, "homing": 70, "lock": "designated",
+      "color": [1.0, 0.45, 0.2]
+    },
+    "repairbeam": {
+      "name": "Repair Beam", "type": "hitscan",
+      "slots": { "medium": "alt", "heavy": "alt" },
+      "chargeCost": 25, "specialAmmo": 0, "cooldown": 1.0,
+      "damage": 0, "heal": 25, "range": 60,
+      "color": [0.3, 0.6, 1.0]
+    },
+    "repairfield": {
+      "name": "Repair Field", "type": "area",
+      "slots": { "heavy": "alt" },
+      "chargeCost": 30, "specialAmmo": 0, "cooldown": 3.0,
+      "heal": 30, "areaRadius": 12,
+      "color": [0.3, 0.9, 1.0]
+    },
+    "grenade": {
+      "name": "Grenade", "type": "projectile",
+      "slots": { "light": "alt", "medium": "alt", "heavy": "alt" },
+      "chargeCost": 5, "specialAmmo": 0, "cooldown": 1.0,
+      "damage": 10, "speed": 30, "lifetime": 2.0, "radius": 0.25, "gravity": 1.0,
+      "splashRadius": 5, "splashDamage": 35, "explodeOnExpire": true,
+      "color": [0.5, 0.8, 0.3]
+    },
+    "heavygrenade": {
+      "name": "Heavy Grenade", "type": "projectile",
+      "slots": { "heavy": "main" },
+      "chargeCost": 10, "specialAmmo": 5, "cooldown": 2.0,
+      "damage": 30, "speed": 28, "lifetime": 2.5, "radius": 0.4, "gravity": 1.0,
+      "splashRadius": 8, "splashDamage": 80, "explodeOnExpire": true,
+      "color": [0.35, 0.65, 0.2]
+    },
+    "missiles": {
+      "name": "Missiles", "type": "projectile",
+      "slots": { "medium": "main", "heavy": "main" },
+      "chargeCost": 1, "specialAmmo": 10, "cooldown": 1.2,
+      "damage": 45, "speed": 45, "lifetime": 4, "radius": 0.25,
+      "splashRadius": 2, "splashDamage": 10, "homing": 120, "lock": "any",
+      "lockRange": 150, "lockCone": 12,
+      "color": [1.0, 0.3, 0.6]
+    },
+    "dirshield": {
+      "name": "Directional Shield", "type": "shield",
+      "slots": { "medium": "alt", "heavy": "alt" },
+      "chargeCost": 25, "specialAmmo": 0, "cooldown": 0,
+      "arc": 120,
+      "color": [0.4, 0.7, 1.0]
     }
   }
 }

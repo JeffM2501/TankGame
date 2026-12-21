@@ -1,0 +1,31 @@
+// Accessory definitions. Slot types and charge costs come from the design doc;
+// effect sizes are first drafts to tune in playtests.
+//
+// Passive accessories modify stats. Active ones run while the active key is held
+// and drain "drain" joules per second, except the Drone Turret, which costs
+// "activationCost" per deployment and then has a cooldown.
+//
+// effect (actives): shield (blocks all damage), turbo (speed), jumpjets (upward
+// thrust), sensors (see enemies through walls), zoom (optics and damage),
+// jamming (blocks enemy sensors and lock-ons nearby), drone (deploys a turret).
+{
+  "accessories": {
+    "motors":     { "name": "Improved Motors",    "slot": "passive", "speedMultiplier": 1.2 },
+    "capacitor":  { "name": "Larger Capacitor",   "slot": "passive", "capacitorMultiplier": 1.5 },
+    "generator":  { "name": "Improved Generator", "slot": "passive", "rechargeMultiplier": 1.5 },
+    "armor":      { "name": "Improved Armor",     "slot": "passive", "hitPointsMultiplier": 1.3 },
+    "ammorack":   { "name": "Ammo Rack",          "slot": "passive", "ammoMultiplier": 2.0 },
+    "scavenger":  { "name": "Scavenger",          "slot": "passive", "pickupRadiusMultiplier": 2.5 },
+
+    "shieldprojector": { "name": "Shield Projector", "slot": "active", "effect": "shield", "drain": 25 },
+    "turbo":      { "name": "Turbo Boost",      "slot": "active", "effect": "turbo", "drain": 10, "speedMultiplier": 1.6 },
+    "jumpjets":   { "name": "Jump Jets",        "slot": "active", "effect": "jumpjets", "drain": 15,
+                    "thrust": 34, "maxRiseSpeed": 8 },
+    "sensors":    { "name": "Enhanced Sensors", "slot": "active", "effect": "sensors", "drain": 5, "radius": 150 },
+    "zoom":       { "name": "Zoom",             "slot": "active", "effect": "zoom", "drain": 2,
+                    "damageMultiplier": 1.25, "fovMultiplier": 0.4 },
+    "jamming":    { "name": "Jamming",          "slot": "active", "effect": "jamming", "drain": 5, "radius": 40 },
+    "droneturret": { "name": "Drone Turret",    "slot": "active", "effect": "drone", "activationCost": 50,
+                     "cooldown": 20, "lifetime": 15, "hitPoints": 40, "range": 50, "weapon": "blaster" }
+  }
+}

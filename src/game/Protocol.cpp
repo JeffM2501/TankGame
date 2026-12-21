@@ -25,7 +25,8 @@ net::InputFrame quantize(const sim::TankInput& input)
     f.aimYaw = input.aimYaw;
     f.aimPitch = input.aimPitch;
     f.buttons = static_cast<std::uint8_t>((input.fire ? net::InputFrame::kButtonFire : 0) |
-                                          (input.jump ? net::InputFrame::kButtonJump : 0));
+                                          (input.fireAlt ? net::InputFrame::kButtonFireAlt : 0) |
+                                          (input.active ? net::InputFrame::kButtonActive : 0));
     return f;
 }
 
@@ -38,14 +39,27 @@ sim::TankInput toTankInput(const net::InputFrame& frame)
     in.aimYaw = std::isfinite(frame.aimYaw) ? frame.aimYaw : 0.0f;
     in.aimPitch = std::isfinite(frame.aimPitch) ? frame.aimPitch : 0.0f;
     in.fire = (frame.buttons & net::InputFrame::kButtonFire) != 0;
-    in.jump = (frame.buttons & net::InputFrame::kButtonJump) != 0;
+    in.fireAlt = (frame.buttons & net::InputFrame::kButtonFireAlt) != 0;
+    in.active = (frame.buttons & net::InputFrame::kButtonActive) != 0;
     return in;
+}
+
+net::WireLoadout toWire(const sim::Loadout& l)
+{
+    return {l.chassis, l.main, l.alt, l.passives, l.active};
+}
+
+sim::Loadout fromWire(const net::WireLoadout& l)
+{
+    return {l.chassis, l.main, l.alt, l.passives, l.active};
 }
 
 std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const std::filesystem::path& mapFile)
 {
-    const std::filesystem::path files[] = {dataDir / "defs" / "chassis.json", dataDir / "defs" / "weapons.json",
-                                           dataDir / "defs" / "movement.json", mapFile};
+    std::vector<std::filesystem::path> files;
+    for (const auto& f : sim::defsFiles())
+        files.push_back(dataDir / f);
+    files.push_back(mapFile);
     std::vector<std::uint8_t> all;
     for (const auto& file : files) {
         std::ifstream in(file, std::ios::binary);

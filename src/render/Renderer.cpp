@@ -5,7 +5,11 @@
 #include <SDL3/SDL.h>
 
 #include <glm/geometric.hpp>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <cmath>
 
 #include <array>
 #include <cstring>
@@ -65,6 +69,30 @@ SDL_GPUShader* loadShader(SDL_GPUDevice* device, const std::filesystem::path& fi
 }
 
 } // namespace
+
+MeshData makeSphere(int segments, int rings)
+{
+    MeshData m;
+    for (int r = 0; r <= rings; ++r) {
+        const float v = static_cast<float>(r) / static_cast<float>(rings);
+        const float phi = v * glm::pi<float>();
+        for (int s = 0; s <= segments; ++s) {
+            const float u = static_cast<float>(s) / static_cast<float>(segments);
+            const float theta = u * glm::two_pi<float>();
+            const glm::vec3 n{std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta)};
+            m.vertices.push_back({n * 0.5f, n});
+        }
+    }
+    const auto row = static_cast<std::uint32_t>(segments + 1);
+    for (int r = 0; r < rings; ++r) {
+        for (int s = 0; s < segments; ++s) {
+            const std::uint32_t a = static_cast<std::uint32_t>(r) * row + static_cast<std::uint32_t>(s);
+            const std::uint32_t b = a + row;
+            m.indices.insert(m.indices.end(), {a, a + 1, b, a + 1, b + 1, b});
+        }
+    }
+    return m;
+}
 
 MeshData makeCube()
 {
@@ -157,9 +185,8 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
     info.target_info.has_depth_stencil_target = true;
     m_worldPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
 
-    // Overlay: no depth, no culling, alpha blending.
+    // Transparent world geometry: depth tested but not written, blended, both sides.
     info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    info.depth_stencil_state.enable_depth_test = false;
     info.depth_stencil_state.enable_depth_write = false;
     colorTarget.blend_state.enable_blend = true;
     colorTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
@@ -168,11 +195,15 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
     colorTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
     colorTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     colorTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    m_transparentPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
+
+    // Overlay: no depth, no culling, alpha blending.
+    info.depth_stencil_state.enable_depth_test = false;
     m_overlayPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
 
     SDL_ReleaseGPUShader(m_device, vs);
     SDL_ReleaseGPUShader(m_device, fs);
-    if (!m_worldPipeline || !m_overlayPipeline) {
+    if (!m_worldPipeline || !m_overlayPipeline || !m_transparentPipeline) {
         *error = std::string("pipeline creation failed: ") + SDL_GetError();
         return false;
     }
@@ -201,12 +232,14 @@ void Renderer::shutdown()
         SDL_ReleaseGPUGraphicsPipeline(m_device, m_worldPipeline);
     if (m_overlayPipeline)
         SDL_ReleaseGPUGraphicsPipeline(m_device, m_overlayPipeline);
+    if (m_transparentPipeline)
+        SDL_ReleaseGPUGraphicsPipeline(m_device, m_transparentPipeline);
     if (m_window)
         SDL_ReleaseWindowFromGPUDevice(m_device, m_window);
     SDL_DestroyGPUDevice(m_device);
     m_device = nullptr;
     m_depth = nullptr;
-    m_worldPipeline = m_overlayPipeline = nullptr;
+    m_worldPipeline = m_overlayPipeline = m_transparentPipeline = nullptr;
 }
 
 const char* Renderer::backendName() const
@@ -275,7 +308,11 @@ MeshId Renderer::createMesh(const MeshData& data)
 void Renderer::drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& color, Material material,
                         float gridCellSize)
 {
-    if (mesh < m_meshes.size())
+    if (mesh >= m_meshes.size())
+        return;
+    if (color.a < 1.0f)
+        m_transparent.push_back({mesh, model, color, material, gridCellSize});
+    else
         m_draws.push_back({mesh, model, color, material, gridCellSize});
 }
 
@@ -323,6 +360,7 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         // Minimised or not ready: skip the frame.
         SDL_SubmitGPUCommandBuffer(cmd);
         m_draws.clear();
+        m_transparent.clear();
         m_rects.clear();
         return true;
     }
@@ -367,6 +405,23 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         drawIndexed(d.mesh);
     }
 
+    if (!m_transparent.empty()) {
+        // Back to front by distance from the camera to each item's origin.
+        std::sort(m_transparent.begin(), m_transparent.end(), [&](const DrawItem& a, const DrawItem& b) {
+            const glm::vec3 pa(a.model[3]), pb(b.model[3]);
+            return glm::dot(pa - cameraPos, pa - cameraPos) > glm::dot(pb - cameraPos, pb - cameraPos);
+        });
+        SDL_BindGPUGraphicsPipeline(pass, m_transparentPipeline);
+        for (const DrawItem& d : m_transparent) {
+            const VSUniforms vs{viewProj * d.model, d.model};
+            fs.color = d.color;
+            fs.params = glm::vec4(static_cast<float>(d.material), d.gridCellSize, 0.0f, 0.0f);
+            SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
+            SDL_PushGPUFragmentUniformData(cmd, 0, &fs, sizeof(fs));
+            drawIndexed(d.mesh);
+        }
+    }
+
     if (!m_rects.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, m_overlayPipeline);
         const glm::vec2 size{static_cast<float>(width), static_cast<float>(height)};
@@ -386,8 +441,11 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
     }
 
     SDL_EndGPURenderPass(pass);
+    if (m_uiLayer)
+        m_uiLayer(cmd, swapchain, width, height);
     SDL_SubmitGPUCommandBuffer(cmd);
     m_draws.clear();
+    m_transparent.clear();
     m_rects.clear();
     return true;
 }

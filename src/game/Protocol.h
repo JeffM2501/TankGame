@@ -19,6 +19,9 @@ inline constexpr std::uint32_t kInterpolationDelayTicks = 6; // render remote en
 net::InputFrame quantize(const sim::TankInput& input);
 sim::TankInput toTankInput(const net::InputFrame& frame);
 
+net::WireLoadout toWire(const sim::Loadout& loadout);
+sim::Loadout fromWire(const net::WireLoadout& loadout);
+
 // Hash of everything client and server must agree on: defs files + map file.
 std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const std::filesystem::path& mapFile);
 

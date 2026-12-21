@@ -19,13 +19,35 @@ enum class MessageType : std::uint8_t {
     Reject = 3,   // server -> client, reliable: handshake refused (then disconnect)
     Input = 4,    // client -> server, unreliable: recent input frames + acks
     Snapshot = 5, // server -> client, unreliable: world state (delta compressed)
+    LoadoutRequest = 6, // client -> server, reliable: change build
+    LoadoutResult = 7,  // server -> client, reliable: applied, pending respawn, or refused
+};
+
+// A tank build as part ids (validated by the server against the game data).
+struct WireLoadout {
+    std::string chassis;
+    std::string main;
+    std::string alt;
+    std::vector<std::string> passives;
+    std::string active;
+
+    bool operator==(const WireLoadout&) const = default;
 };
 
 struct Hello {
     std::uint32_t protocolVersion = 0;
     std::string playerName;
-    std::string chassis;
-    std::string weapon;
+    WireLoadout loadout;
+};
+
+struct LoadoutRequest {
+    WireLoadout loadout;
+};
+
+struct LoadoutResult {
+    enum class Status : std::uint8_t { Applied = 0, PendingRespawn = 1, Refused = 2 };
+    Status status = Status::Applied;
+    std::string reason; // why it was refused
 };
 
 struct Welcome {
@@ -36,6 +58,8 @@ struct Welcome {
     std::uint32_t serverTick = 0;
     std::string mapName;
     ContentHash contentHash; // defs + map; client must have identical data
+    std::uint8_t teams = 2;  // 1 = free-for-all
+    bool friendlyFire = false;
 };
 
 struct Reject {
@@ -51,7 +75,8 @@ struct InputFrame {
     std::uint8_t buttons = 0; // kButton*
 
     static constexpr std::uint8_t kButtonFire = 1;
-    static constexpr std::uint8_t kButtonJump = 2;
+    static constexpr std::uint8_t kButtonFireAlt = 2;
+    static constexpr std::uint8_t kButtonActive = 4;
 
     bool operator==(const InputFrame&) const = default;
 };
@@ -67,6 +92,7 @@ struct InputMessage {
 
 inline constexpr std::size_t kMaxPlayerNameLength = 32;
 inline constexpr std::size_t kMaxInputFramesPerMessage = 8;
+inline constexpr std::size_t kMaxPassives = 8;
 
 std::optional<MessageType> peekType(std::span<const std::uint8_t> packet);
 
@@ -74,11 +100,15 @@ std::vector<std::uint8_t> encode(const Hello& msg);
 std::vector<std::uint8_t> encode(const Welcome& msg);
 std::vector<std::uint8_t> encode(const Reject& msg);
 std::vector<std::uint8_t> encode(const InputMessage& msg);
+std::vector<std::uint8_t> encode(const LoadoutRequest& msg);
+std::vector<std::uint8_t> encode(const LoadoutResult& msg);
 
 // Return nullopt if the packet is the wrong type, truncated, or has trailing bytes.
 std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet);
 std::optional<Welcome> decodeWelcome(std::span<const std::uint8_t> packet);
 std::optional<Reject> decodeReject(std::span<const std::uint8_t> packet);
 std::optional<InputMessage> decodeInput(std::span<const std::uint8_t> packet);
+std::optional<LoadoutRequest> decodeLoadoutRequest(std::span<const std::uint8_t> packet);
+std::optional<LoadoutResult> decodeLoadoutResult(std::span<const std::uint8_t> packet);
 
 } // namespace tg::net

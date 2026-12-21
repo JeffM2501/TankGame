@@ -22,6 +22,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tg::game {
@@ -29,6 +30,8 @@ namespace tg::game {
 struct ClientView {
     std::vector<sim::Tank> tanks; // includes the predicted local tank
     std::vector<sim::Projectile> projectiles;
+    std::vector<sim::Drone> drones;
+    std::vector<sim::Pickup> pickups;
 };
 
 struct ClientStats {
@@ -57,6 +60,11 @@ public:
     // content hash, then starts play with the map.
     void start(const sim::Map& map);
 
+    // Asks the server for a new build (send reliably). The answer arrives
+    // through takeLoadoutResult().
+    [[nodiscard]] std::vector<std::uint8_t> loadoutRequest(const sim::Loadout& loadout) const;
+    std::optional<net::LoadoutResult> takeLoadoutResult() { return std::exchange(m_loadoutResult, std::nullopt); }
+
     // One client simulation tick. Returns the Input packet to send (unreliable).
     std::vector<std::uint8_t> tick(const sim::TankInput& input);
     // Real time passing; drives the estimate of the server's clock.
@@ -76,6 +84,7 @@ public:
 private:
     void handleSnapshot(std::span<const std::uint8_t> bytes);
     void reconcile(const WorldSnapshot& snapshot, std::uint32_t ackInputSeq);
+    void predictShot(int slot);
     [[nodiscard]] const WorldSnapshot* findSnapshot(std::uint32_t tick) const;
     [[nodiscard]] double renderTick() const;
 
@@ -84,6 +93,7 @@ private:
     State m_state = State::Connecting;
     net::Welcome m_welcome;
     std::string m_rejectReason;
+    std::optional<net::LoadoutResult> m_loadoutResult;
     std::unique_ptr<sim::World> m_world; // map geometry + targets, for prediction and raycasts
     float m_dt = 1.0f / 60.0f;
 

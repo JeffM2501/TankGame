@@ -11,26 +11,46 @@ namespace {
 
 // Tank field bits.
 enum : std::uint32_t {
-    kTankIdentity = 1u << 0, // chassis, weapon, team
+    kTankIdentity = 1u << 0, // team + loadout
     kTankPosition = 1u << 1,
     kTankVelocity = 1u << 2,
     kTankHullYaw = 1u << 3,
     kTankAim = 1u << 4,
-    kTankFlags = 1u << 5, // grounded, alive
+    kTankFlags = 1u << 5, // grounded, alive, activeOn, activeHeld, shieldUp, jammed
     kTankHitPoints = 1u << 6,
     kTankCharge = 1u << 7,
     kTankCooldown = 1u << 8,
     kTankRespawn = 1u << 9,
-    kTankAll = (1u << 10) - 1,
+    kTankAmmo = 1u << 10,
+    kTankActiveCooldown = 1u << 11,
+    kTankMark = 1u << 12,
+    kTankAll = (1u << 13) - 1,
 };
 
 // Projectile field bits.
 enum : std::uint32_t {
-    kProjIdentity = 1u << 0, // owner, damage, radius
+    kProjIdentity = 1u << 0, // owner, team, weapon, homing target
     kProjPosition = 1u << 1,
     kProjVelocity = 1u << 2,
     kProjTimeLeft = 1u << 3,
     kProjAll = (1u << 4) - 1,
+};
+
+// Drone field bits.
+enum : std::uint32_t {
+    kDroneIdentity = 1u << 0, // owner, team, accessory
+    kDronePosition = 1u << 1,
+    kDroneAim = 1u << 2,
+    kDroneHitPoints = 1u << 3,
+    kDroneTimeLeft = 1u << 4,
+    kDroneAll = (1u << 5) - 1,
+};
+
+// Pickup field bits.
+enum : std::uint32_t {
+    kPickupIdentity = 1u << 0, // type
+    kPickupPosition = 1u << 1,
+    kPickupAll = (1u << 2) - 1,
 };
 
 constexpr std::size_t kMaxEntities = 4096;
@@ -63,12 +83,18 @@ glm::vec3 readVec3(BinaryReader& in)
     return v;
 }
 
+std::uint8_t tankFlags(const sim::Tank& t)
+{
+    return static_cast<std::uint8_t>((t.grounded ? 1 : 0) | (t.alive ? 2 : 0) | (t.activeOn ? 4 : 0) |
+                                     (t.activeHeld ? 8 : 0) | (t.shieldUp ? 16 : 0) | (t.jammed ? 32 : 0));
+}
+
 std::uint32_t tankDiff(const sim::Tank& t, const sim::Tank* b)
 {
     if (!b)
         return kTankAll;
     std::uint32_t m = 0;
-    if (t.chassis != b->chassis || t.mainWeapon != b->mainWeapon || t.team != b->team)
+    if (t.team != b->team || !(t.loadout == b->loadout))
         m |= kTankIdentity;
     if (!same(t.position, b->position))
         m |= kTankPosition;
@@ -78,16 +104,22 @@ std::uint32_t tankDiff(const sim::Tank& t, const sim::Tank* b)
         m |= kTankHullYaw;
     if (!same(t.aimYaw, b->aimYaw) || !same(t.aimPitch, b->aimPitch))
         m |= kTankAim;
-    if (t.grounded != b->grounded || t.alive != b->alive)
+    if (tankFlags(t) != tankFlags(*b))
         m |= kTankFlags;
     if (!same(t.hitPoints, b->hitPoints))
         m |= kTankHitPoints;
     if (!same(t.charge, b->charge))
         m |= kTankCharge;
-    if (!same(t.fireCooldown, b->fireCooldown))
+    if (!same(t.cooldown[0], b->cooldown[0]) || !same(t.cooldown[1], b->cooldown[1]))
         m |= kTankCooldown;
     if (!same(t.respawnTimer, b->respawnTimer))
         m |= kTankRespawn;
+    if (t.ammo != b->ammo)
+        m |= kTankAmmo;
+    if (!same(t.activeCooldown, b->activeCooldown))
+        m |= kTankActiveCooldown;
+    if (!same(t.markedTimer, b->markedTimer) || t.markedByTeam != b->markedByTeam || t.markedBy != b->markedBy)
+        m |= kTankMark;
     return m;
 }
 
@@ -96,9 +128,14 @@ void writeTank(BinaryWriter& out, const sim::Tank& t, std::uint32_t m)
     out.writeVarU64(t.id);
     out.writeVarU64(m);
     if (m & kTankIdentity) {
-        out.writeString(t.chassis->id);
-        out.writeString(t.mainWeapon->id);
         out.writeVarI64(t.team);
+        out.writeString(t.loadout.chassis);
+        out.writeString(t.loadout.main);
+        out.writeString(t.loadout.alt);
+        out.writeVarU64(t.loadout.passives.size());
+        for (const std::string& p : t.loadout.passives)
+            out.writeString(p);
+        out.writeString(t.loadout.active);
     }
     if (m & kTankPosition)
         writeVec3(out, t.position);
@@ -111,23 +148,46 @@ void writeTank(BinaryWriter& out, const sim::Tank& t, std::uint32_t m)
         out.writeF32(t.aimPitch);
     }
     if (m & kTankFlags)
-        out.writeU8(static_cast<std::uint8_t>((t.grounded ? 1 : 0) | (t.alive ? 2 : 0)));
+        out.writeU8(tankFlags(t));
     if (m & kTankHitPoints)
         out.writeF32(t.hitPoints);
     if (m & kTankCharge)
         out.writeF32(t.charge);
-    if (m & kTankCooldown)
-        out.writeF32(t.fireCooldown);
+    if (m & kTankCooldown) {
+        out.writeF32(t.cooldown[0]);
+        out.writeF32(t.cooldown[1]);
+    }
     if (m & kTankRespawn)
         out.writeF32(t.respawnTimer);
+    if (m & kTankAmmo) {
+        out.writeVarI64(t.ammo[0]);
+        out.writeVarI64(t.ammo[1]);
+    }
+    if (m & kTankActiveCooldown)
+        out.writeF32(t.activeCooldown);
+    if (m & kTankMark) {
+        out.writeF32(t.markedTimer);
+        out.writeVarI64(t.markedByTeam);
+        out.writeVarU64(t.markedBy);
+    }
 }
 
 bool readTank(BinaryReader& in, sim::Tank& t, std::uint32_t m, const sim::Defs& defs)
 {
     if (m & kTankIdentity) {
-        t.chassis = defs.findChassis(in.readString(kMaxIdLength));
-        t.mainWeapon = defs.findWeapon(in.readString(kMaxIdLength));
         t.team = static_cast<int>(in.readVarI64());
+        sim::Loadout l;
+        l.chassis = in.readString(kMaxIdLength);
+        l.main = in.readString(kMaxIdLength);
+        l.alt = in.readString(kMaxIdLength);
+        const std::uint64_t passives = in.readVarU64();
+        if (!in.ok() || passives > 8)
+            return false;
+        for (std::uint64_t i = 0; i < passives; ++i)
+            l.passives.push_back(in.readString(kMaxIdLength));
+        l.active = in.readString(kMaxIdLength);
+        if (!in.ok() || !sim::applyLoadout(defs, l, t))
+            return false;
     }
     if (m & kTankPosition)
         t.position = readVec3(in);
@@ -143,16 +203,33 @@ bool readTank(BinaryReader& in, sim::Tank& t, std::uint32_t m, const sim::Defs& 
         const std::uint8_t flags = in.readU8();
         t.grounded = (flags & 1) != 0;
         t.alive = (flags & 2) != 0;
+        t.activeOn = (flags & 4) != 0;
+        t.activeHeld = (flags & 8) != 0;
+        t.shieldUp = (flags & 16) != 0;
+        t.jammed = (flags & 32) != 0;
     }
     if (m & kTankHitPoints)
         t.hitPoints = in.readF32();
     if (m & kTankCharge)
         t.charge = in.readF32();
-    if (m & kTankCooldown)
-        t.fireCooldown = in.readF32();
+    if (m & kTankCooldown) {
+        t.cooldown[0] = in.readF32();
+        t.cooldown[1] = in.readF32();
+    }
     if (m & kTankRespawn)
         t.respawnTimer = in.readF32();
-    return in.ok() && t.chassis && t.mainWeapon;
+    if (m & kTankAmmo) {
+        t.ammo[0] = static_cast<int>(in.readVarI64());
+        t.ammo[1] = static_cast<int>(in.readVarI64());
+    }
+    if (m & kTankActiveCooldown)
+        t.activeCooldown = in.readF32();
+    if (m & kTankMark) {
+        t.markedTimer = in.readF32();
+        t.markedByTeam = static_cast<int>(in.readVarI64());
+        t.markedBy = static_cast<std::uint32_t>(in.readVarU64());
+    }
+    return in.ok() && t.chassis && t.weapons[0];
 }
 
 std::uint32_t projectileDiff(const sim::Projectile& p, const sim::Projectile* b)
@@ -160,7 +237,7 @@ std::uint32_t projectileDiff(const sim::Projectile& p, const sim::Projectile* b)
     if (!b)
         return kProjAll;
     std::uint32_t m = 0;
-    if (p.owner != b->owner || !same(p.damage, b->damage) || !same(p.radius, b->radius))
+    if (p.owner != b->owner || p.team != b->team || p.weapon != b->weapon || p.homingTarget != b->homingTarget)
         m |= kProjIdentity;
     if (!same(p.position, b->position))
         m |= kProjPosition;
@@ -177,8 +254,9 @@ void writeProjectile(BinaryWriter& out, const sim::Projectile& p, std::uint32_t 
     out.writeVarU64(m);
     if (m & kProjIdentity) {
         out.writeVarU64(p.owner);
-        out.writeF32(p.damage);
-        out.writeF32(p.radius);
+        out.writeVarI64(p.team);
+        out.writeVarU64(p.weapon ? p.weapon->index : sim::SimEvent::kNoWeapon);
+        out.writeVarU64(p.homingTarget);
     }
     if (m & kProjPosition)
         writeVec3(out, p.position);
@@ -188,12 +266,16 @@ void writeProjectile(BinaryWriter& out, const sim::Projectile& p, std::uint32_t 
         out.writeF32(p.timeLeft);
 }
 
-void readProjectile(BinaryReader& in, sim::Projectile& p, std::uint32_t m)
+bool readProjectile(BinaryReader& in, sim::Projectile& p, std::uint32_t m, const sim::Defs& defs)
 {
     if (m & kProjIdentity) {
         p.owner = static_cast<std::uint32_t>(in.readVarU64());
-        p.damage = in.readF32();
-        p.radius = in.readF32();
+        p.team = static_cast<int>(in.readVarI64());
+        p.weapon = defs.weaponByIndex(static_cast<std::size_t>(in.readVarU64()));
+        p.homingTarget = static_cast<std::uint32_t>(in.readVarU64());
+        if (!p.weapon)
+            return false;
+        p.radius = p.weapon->radius;
     }
     if (m & kProjPosition)
         p.position = readVec3(in);
@@ -201,6 +283,100 @@ void readProjectile(BinaryReader& in, sim::Projectile& p, std::uint32_t m)
         p.velocity = readVec3(in);
     if (m & kProjTimeLeft)
         p.timeLeft = in.readF32();
+    return in.ok() && p.weapon;
+}
+
+std::uint32_t droneDiff(const sim::Drone& d, const sim::Drone* b)
+{
+    if (!b)
+        return kDroneAll;
+    std::uint32_t m = 0;
+    if (d.owner != b->owner || d.team != b->team || d.def != b->def)
+        m |= kDroneIdentity;
+    if (!same(d.position, b->position))
+        m |= kDronePosition;
+    if (!same(d.aimYaw, b->aimYaw))
+        m |= kDroneAim;
+    if (!same(d.hitPoints, b->hitPoints))
+        m |= kDroneHitPoints;
+    if (!same(d.timeLeft, b->timeLeft))
+        m |= kDroneTimeLeft;
+    return m;
+}
+
+void writeDrone(BinaryWriter& out, const sim::Drone& d, std::uint32_t m)
+{
+    out.writeVarU64(d.id);
+    out.writeVarU64(m);
+    if (m & kDroneIdentity) {
+        out.writeVarU64(d.owner);
+        out.writeVarI64(d.team);
+        out.writeString(d.def ? d.def->id : std::string());
+    }
+    if (m & kDronePosition)
+        writeVec3(out, d.position);
+    if (m & kDroneAim)
+        out.writeF32(d.aimYaw);
+    if (m & kDroneHitPoints)
+        out.writeF32(d.hitPoints);
+    if (m & kDroneTimeLeft)
+        out.writeF32(d.timeLeft);
+}
+
+bool readDrone(BinaryReader& in, sim::Drone& d, std::uint32_t m, const sim::Defs& defs)
+{
+    if (m & kDroneIdentity) {
+        d.owner = static_cast<std::uint32_t>(in.readVarU64());
+        d.team = static_cast<int>(in.readVarI64());
+        d.def = defs.findAccessory(in.readString(kMaxIdLength));
+        if (!d.def)
+            return false;
+        d.weapon = defs.findWeapon(d.def->weapon);
+    }
+    if (m & kDronePosition)
+        d.position = readVec3(in);
+    if (m & kDroneAim)
+        d.aimYaw = in.readF32();
+    if (m & kDroneHitPoints)
+        d.hitPoints = in.readF32();
+    if (m & kDroneTimeLeft)
+        d.timeLeft = in.readF32();
+    return in.ok() && d.def;
+}
+
+std::uint32_t pickupDiff(const sim::Pickup& p, const sim::Pickup* b)
+{
+    if (!b)
+        return kPickupAll;
+    std::uint32_t m = 0;
+    if (p.type != b->type)
+        m |= kPickupIdentity;
+    if (!same(p.position, b->position))
+        m |= kPickupPosition;
+    return m;
+}
+
+void writePickup(BinaryWriter& out, const sim::Pickup& p, std::uint32_t m)
+{
+    out.writeVarU64(p.id);
+    out.writeVarU64(m);
+    if (m & kPickupIdentity)
+        out.writeU8(static_cast<std::uint8_t>(p.type));
+    if (m & kPickupPosition)
+        writeVec3(out, p.position);
+}
+
+bool readPickup(BinaryReader& in, sim::Pickup& p, std::uint32_t m)
+{
+    if (m & kPickupIdentity) {
+        const std::uint8_t type = in.readU8();
+        if (type > static_cast<std::uint8_t>(sim::PickupType::Ammo))
+            return false;
+        p.type = static_cast<sim::PickupType>(type);
+    }
+    if (m & kPickupPosition)
+        p.position = readVec3(in);
+    return in.ok();
 }
 
 // Generic "changed + removed" list encoding for id-sorted entity vectors.
@@ -283,6 +459,9 @@ void writeEvents(BinaryWriter& out, const std::vector<sim::SimEvent>& events)
         out.writeVarU64(e.index);
         out.writeF32(e.amount);
         writeVec3(out, e.position);
+        out.writeU16(e.weapon);
+        if (e.type == sim::SimEvent::Type::Beam)
+            writeVec3(out, e.end);
     }
 }
 
@@ -294,7 +473,7 @@ bool readEvents(BinaryReader& in, std::vector<sim::SimEvent>& events)
     events.resize(static_cast<std::size_t>(count));
     for (sim::SimEvent& e : events) {
         const std::uint8_t type = in.readU8();
-        if (type > static_cast<std::uint8_t>(sim::SimEvent::Type::TargetRespawned))
+        if (type > static_cast<std::uint8_t>(sim::SimEvent::Type::Last))
             return false;
         e.type = static_cast<sim::SimEvent::Type>(type);
         e.a = static_cast<std::uint32_t>(in.readVarU64());
@@ -302,6 +481,9 @@ bool readEvents(BinaryReader& in, std::vector<sim::SimEvent>& events)
         e.index = static_cast<std::size_t>(in.readVarU64());
         e.amount = in.readF32();
         e.position = readVec3(in);
+        e.weapon = in.readU16();
+        if (e.type == sim::SimEvent::Type::Beam)
+            e.end = readVec3(in);
     }
     return in.ok();
 }
@@ -332,6 +514,10 @@ WorldSnapshot captureSnapshot(const sim::World& world, std::vector<sim::SimEvent
     std::sort(s.tanks.begin(), s.tanks.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
     s.projectiles = world.projectiles();
     std::sort(s.projectiles.begin(), s.projectiles.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    s.drones = world.drones();
+    std::sort(s.drones.begin(), s.drones.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    s.pickups = world.pickups();
+    std::sort(s.pickups.begin(), s.pickups.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
     for (const sim::Target& t : world.targets())
         s.targets.push_back({t.alive, t.hitPoints});
     s.events = std::move(events);
@@ -350,6 +536,8 @@ std::vector<std::uint8_t> encodeSnapshot(const SnapshotHeader& header, const Wor
     writeEntityList(out, snapshot.tanks, baseline ? &baseline->tanks : nullptr, tankDiff, writeTank);
     writeEntityList(out, snapshot.projectiles, baseline ? &baseline->projectiles : nullptr, projectileDiff,
                     writeProjectile);
+    writeEntityList(out, snapshot.drones, baseline ? &baseline->drones : nullptr, droneDiff, writeDrone);
+    writeEntityList(out, snapshot.pickups, baseline ? &baseline->pickups : nullptr, pickupDiff, writePickup);
 
     // Targets: (index, state) for every target that differs from the baseline.
     BinaryWriter targets;
@@ -408,11 +596,19 @@ std::optional<WorldSnapshot> decodeSnapshot(std::span<const std::uint8_t> packet
                                         });
     const bool projectilesOk =
         tanksOk && readEntityList(in, s.projectiles, baseline ? &baseline->projectiles : nullptr,
-                                  [](BinaryReader& r, sim::Projectile& p, std::uint32_t m) {
-                                      readProjectile(r, p, m);
-                                      return r.ok();
+                                  [&](BinaryReader& r, sim::Projectile& p, std::uint32_t m) {
+                                      return readProjectile(r, p, m, defs);
                                   });
-    if (!projectilesOk)
+    const bool dronesOk =
+        projectilesOk && readEntityList(in, s.drones, baseline ? &baseline->drones : nullptr,
+                                        [&](BinaryReader& r, sim::Drone& d, std::uint32_t m) {
+                                            return readDrone(r, d, m, defs);
+                                        });
+    const bool pickupsOk = dronesOk && readEntityList(in, s.pickups, baseline ? &baseline->pickups : nullptr,
+                                                      [](BinaryReader& r, sim::Pickup& p, std::uint32_t m) {
+                                                          return readPickup(r, p, m);
+                                                      });
+    if (!pickupsOk)
         return std::nullopt;
 
     const std::uint64_t targetCount = in.readVarU64();

@@ -1,0 +1,13 @@
+/* Element defaults (RmlUi has no built-in user-agent sheet) and shared styles. */
+body, div, p, h1, h2, h3, span, button { font-family: LatoLatin; }
+body, div, p, h1, h2, h3 { display: block; }
+body {
+    width: 100%; height: 100%;
+    font-size: 15dp;
+    color: #e8ecef;
+}
+h1 { font-size: 26dp; font-weight: bold; }
+h2 { font-size: 13dp; font-weight: bold; color: #9fb4c4; letter-spacing: 1dp; text-transform: uppercase; }
+.dim { color: #93a0aa; }
+.good { color: #7be495; }
+.bad { color: #ff7a6b; }

@@ -1,0 +1,98 @@
+<rml>
+<head>
+    <title>Loadout</title>
+    <link type="text/rcss" href="base.rcss"/>
+    <style>
+        body { background-color: #05090ccc; }
+        #window {
+            position: absolute; left: 50%; top: 50%; width: 1080dp; height: 620dp;
+            margin-left: -540dp; margin-top: -310dp;
+            padding: 18dp 22dp; background-color: #141d24f2; border-radius: 8dp;
+            border: 1dp #2c3d4a;
+        }
+        #header { display: flex; align-items: center; margin-bottom: 10dp; }
+        #header h1 { flex: 1; }
+        #presets { display: flex; }
+        .chip {
+            padding: 5dp 12dp; margin-left: 6dp; border-radius: 12dp; background-color: #22313c;
+            font-size: 13dp; cursor: pointer;
+        }
+        .chip:hover { background-color: #2f4554; }
+        .chip.selected { background-color: #3a7bd5; color: #ffffff; }
+        #columns { display: flex; height: 470dp; }
+        .column { flex: 1; margin-right: 12dp; overflow-y: auto; }
+        .column:last-child { margin-right: 0; }
+        .column h2 { margin: 6dp 0 6dp 0; }
+        .option {
+            padding: 6dp 9dp; margin-bottom: 4dp; border-radius: 5dp; background-color: #1b2731;
+            cursor: pointer; border: 1dp #00000000;
+        }
+        .option:hover { background-color: #243442; }
+        .option.selected { background-color: #1f3b57; border: 1dp #4f9cff; }
+        .name { font-size: 15dp; font-weight: bold; }
+        .detail { font-size: 12dp; color: #93a0aa; margin-top: 2dp; }
+        #footer { display: flex; align-items: center; margin-top: 12dp; }
+        #status { flex: 1; font-size: 14dp; }
+        button {
+            display: inline-block; padding: 8dp 22dp; margin-left: 10dp; border-radius: 5dp;
+            font-size: 15dp; font-weight: bold; cursor: pointer; background-color: #2a3945; text-align: center;
+        }
+        button:hover { background-color: #34495a; }
+        button.primary { background-color: #3a7bd5; color: #ffffff; }
+        button.primary:hover { background-color: #4a8be5; }
+        button.primary.disabled { background-color: #33414c; color: #77808a; }
+    </style>
+</head>
+<body data-model="loadout">
+<div id="window">
+    <div id="header">
+        <h1>Loadout</h1>
+        <div id="presets">
+            <div data-for="p : presets" class="chip" data-class-selected="p.selected"
+                 data-event-click="pick('preset', p.id)">{{ p.name }}</div>
+        </div>
+    </div>
+    <div id="columns">
+        <div class="column">
+            <h2>Chassis</h2>
+            <div data-for="o : chassis" class="option" data-class-selected="o.selected" data-event-click="pick('chassis', o.id)">
+                <div class="name">{{ o.name }}</div><div class="detail">{{ o.detail }}</div>
+            </div>
+            <div class="detail">Accessory slots: {{ slots }}</div>
+        </div>
+        <div class="column">
+            <h2>Main weapon</h2>
+            <div data-for="o : mains" class="option" data-class-selected="o.selected" data-event-click="pick('main', o.id)">
+                <div class="name">{{ o.name }}</div><div class="detail">{{ o.detail }}</div>
+            </div>
+        </div>
+        <div class="column">
+            <h2>Alternate weapon</h2>
+            <div data-for="o : alts" class="option" data-class-selected="o.selected" data-event-click="pick('alt', o.id)">
+                <div class="name">{{ o.name }}</div><div class="detail">{{ o.detail }}</div>
+            </div>
+        </div>
+        <div class="column">
+            <h2>Passive accessories</h2>
+            <div data-for="o : passives" class="option" data-class-selected="o.selected" data-event-click="pick('passive', o.id)">
+                <div class="name">{{ o.name }}</div><div class="detail">{{ o.detail }}</div>
+            </div>
+        </div>
+        <div class="column">
+            <h2>Active accessory</h2>
+            <div data-for="o : actives" class="option" data-class-selected="o.selected" data-event-click="pick('active', o.id)">
+                <div class="name">{{ o.name }}</div><div class="detail">{{ o.detail }}</div>
+            </div>
+        </div>
+    </div>
+    <div id="footer">
+        <div id="status">
+            <span class="bad" data-if="problem != ''">{{ problem }}</span>
+            <span class="dim" data-if="problem == ''">{{ apply_note }}</span>
+        </div>
+        <button data-event-click="cancel()">Cancel</button>
+        <button class="primary" data-class-disabled="problem != ''" data-event-click="deploy()">Deploy</button>
+    </div>
+</div>
+</body>
+</rml>

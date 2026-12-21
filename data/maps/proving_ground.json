@@ -465,7 +465,8 @@
         "yaw": 0
       },
       "spawn": {
-        "team": 0
+        "team": 0,
+        "radius": 10
       }
     },
     {
@@ -480,7 +481,88 @@
         "yaw": 180
       },
       "spawn": {
-        "team": 1
+        "team": 1,
+        "radius": 10
+      }
+    },
+    {
+      "id": "bb2b77d1-75c1-46ee-a271-8d4df21f506a",
+      "name": "armor east",
+      "transform": {
+        "position": [
+          -40,
+          0,
+          10
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "dee51f7f-4ed3-412e-91e8-3340ed3e14a9",
+      "name": "armor west",
+      "transform": {
+        "position": [
+          40,
+          0,
+          -10
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "d2a5ece9-535d-4072-8fa5-772c22f55f69",
+      "name": "ammo north",
+      "transform": {
+        "position": [
+          -30,
+          0,
+          40
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "ammo",
+        "respawn": 25
+      }
+    },
+    {
+      "id": "71690741-5896-4701-9444-76732ee4b95e",
+      "name": "ammo south",
+      "transform": {
+        "position": [
+          30,
+          0,
+          -40
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "ammo",
+        "respawn": 25
+      }
+    },
+    {
+      "id": "67b18f19-ca06-47be-8061-8ecd8e8c4527",
+      "name": "armor platform",
+      "transform": {
+        "position": [
+          -4,
+          2.4,
+          -3
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 30
       }
     }
   ]

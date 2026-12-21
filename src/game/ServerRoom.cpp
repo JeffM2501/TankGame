@@ -32,7 +32,8 @@ float wrapAngle(float a)
 } // namespace
 
 ServerRoom::ServerRoom(const sim::Defs& defs, const sim::Map& map, RoomConfig config)
-    : m_defs(defs), m_config(std::move(config)), m_world(defs, map)
+    : m_defs(defs), m_config(std::move(config)),
+      m_world(defs, map, sim::WorldRules{std::max(1, m_config.teams), m_config.friendlyFire})
 {
 }
 
@@ -89,6 +90,10 @@ void ServerRoom::onPacket(std::uint32_t clientId, std::span<const std::uint8_t> 
         if (client.joined)
             handleInput(client, bytes);
         break;
+    case net::MessageType::LoadoutRequest:
+        if (client.joined)
+            handleLoadoutRequest(client, bytes);
+        break;
     default:
         TG_DEBUG("client {}: ignoring unexpected packet ({} bytes)", clientId, bytes.size());
         break;
@@ -120,12 +125,13 @@ void ServerRoom::handleHello(Client& client, std::span<const std::uint8_t> bytes
                       std::to_string(net::kProtocolVersion));
     if (hello->playerName.empty())
         return reject("empty player name");
-    if (!m_defs.findChassis(hello->chassis) || !m_defs.findWeapon(hello->weapon))
-        return reject("unknown chassis or weapon");
+    const sim::Loadout loadout = fromWire(hello->loadout);
+    if (const std::string why = sim::validateLoadout(m_defs, loadout); !why.empty())
+        return reject("invalid loadout: " + why);
     if (playerCount() + m_bots.size() >= static_cast<std::size_t>(sim::kMaxPlayersPerRoom))
         return reject("room is full");
 
-    client.tankId = m_world.addTank(hello->chassis, hello->weapon, pickTeam());
+    client.tankId = m_world.addTank(loadout, pickTeam());
     client.joined = true;
     client.name = hello->playerName;
     client.viewTick = static_cast<std::uint32_t>(m_world.tickCount());
@@ -138,9 +144,11 @@ void ServerRoom::handleHello(Client& client, std::span<const std::uint8_t> bytes
     welcome.serverTick = static_cast<std::uint32_t>(m_world.tickCount());
     welcome.mapName = m_config.mapName;
     welcome.contentHash = m_config.contentHash;
+    welcome.teams = static_cast<std::uint8_t>(std::clamp(m_config.teams, 1, 255));
+    welcome.friendlyFire = m_config.friendlyFire;
     send(client.id, net::encode(welcome), true);
-    TG_INFO("'{}' joined as tank {} ({} / {}), client {}", client.name, client.tankId, hello->chassis, hello->weapon,
-            client.id);
+    TG_INFO("'{}' joined as tank {} ({}: {} / {}), client {}", client.name, client.tankId, loadout.chassis,
+            loadout.main, loadout.alt.empty() ? "-" : loadout.alt, client.id);
 }
 
 void ServerRoom::handleInput(Client& client, std::span<const std::uint8_t> bytes)
@@ -171,8 +179,8 @@ sim::TankInput ServerRoom::nextInput(Client& client)
         client.lastAppliedSeq = seq;
         client.lastInput = toTankInput(frame);
     } else {
-        // Input late or lost: repeat the last one (but don't repeat a jump).
-        client.lastInput.jump = false;
+        // Input late or lost: repeat the last one. (Edge-triggered actions such
+        // as deploying a drone don't repeat: the key just stays "held".)
     }
     sim::TankInput input = client.lastInput;
     const auto now = static_cast<std::uint32_t>(m_world.tickCount());
@@ -180,9 +188,43 @@ sim::TankInput ServerRoom::nextInput(Client& client)
     return input;
 }
 
-std::uint32_t ServerRoom::addBot(const std::string& chassis, const std::string& weapon)
+void ServerRoom::handleLoadoutRequest(Client& client, std::span<const std::uint8_t> bytes)
 {
-    const std::uint32_t id = m_world.addTank(chassis, weapon, pickTeam());
+    const auto request = net::decodeLoadoutRequest(bytes);
+    if (!request)
+        return;
+    const sim::Loadout loadout = fromWire(request->loadout);
+    net::LoadoutResult result;
+    if (std::string why = sim::validateLoadout(m_defs, loadout); !why.empty()) {
+        result.status = net::LoadoutResult::Status::Refused;
+        result.reason = std::move(why);
+    } else {
+        switch (m_world.requestLoadout(client.tankId, loadout)) {
+        case sim::LoadoutChange::Applied:
+            result.status = net::LoadoutResult::Status::Applied;
+            break;
+        case sim::LoadoutChange::Pending:
+            result.status = net::LoadoutResult::Status::PendingRespawn;
+            break;
+        case sim::LoadoutChange::Invalid:
+            result.status = net::LoadoutResult::Status::Refused;
+            result.reason = "unknown parts";
+            break;
+        }
+    }
+    send(client.id, net::encode(result), true);
+}
+
+std::uint32_t ServerRoom::addBot(const std::string& presetOrChassis)
+{
+    sim::Loadout loadout;
+    if (const auto preset = m_defs.presets.find(presetOrChassis); preset != m_defs.presets.end())
+        loadout = preset->second.loadout;
+    else if (m_defs.findChassis(presetOrChassis))
+        loadout = m_defs.defaultLoadout(presetOrChassis);
+    else
+        return 0;
+    const std::uint32_t id = m_world.addTank(loadout, pickTeam());
     if (id != 0)
         m_bots.push_back(Bot{id});
     return id;
@@ -204,7 +246,7 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
     const sim::Tank* target = nullptr;
     float best = std::numeric_limits<float>::max();
     for (const sim::Tank& t : m_world.tanks()) {
-        if (t.id == self->id || !t.alive || (m_config.teams > 1 && t.team == self->team))
+        if (!t.alive || !m_world.isEnemy(self->team, self->id, t.team, t.id))
             continue;
         const float d = glm::distance(t.position, self->position);
         if (d < best) {
@@ -232,10 +274,63 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
     const float yawToTarget = std::atan2(to.x, to.z);
     input.aimYaw = yawToTarget + (random() - 0.5f) * 0.08f;
     input.aimPitch = std::atan2(to.y, std::max(horizontal, 0.01f));
+    const sim::WeaponDef* main = self->weapons[0];
+    if (main && main->gravity > 0.0f) {
+        // Lobbed shots: the low ballistic arc (pitch is clamped by the sim).
+        const float g = m_defs.movement.gravity * main->gravity;
+        const float s = std::clamp(g * horizontal / (main->speed * main->speed), 0.0f, 1.0f);
+        input.aimPitch = 0.5f * std::asin(s);
+    }
     const float hullError = wrapAngle(yawToTarget - self->hullYaw);
     input.turn = std::clamp(hullError * 2.0f, -1.0f, 1.0f) * 0.7f + bot.wanderTurn * 0.3f;
     input.forward = best > 25.0f ? 0.8f : 0.2f;
-    input.fire = best < kBotFireRange && random() < 0.5f;
+    const bool inRange = best < kBotFireRange;
+    input.fire = inRange && random() < 0.5f;
+
+    // Alternate weapon: attack weapons at range, shields up close, heals when hurt.
+    const float health = self->hitPoints / std::max(1.0f, self->stats.maxHitPoints);
+    if (const sim::WeaponDef* alt = self->weapons[1]) {
+        switch (alt->type) {
+        case sim::WeaponType::Projectile:
+            input.fireAlt = inRange && alt->gravity == 0.0f && random() < 0.3f;
+            break;
+        case sim::WeaponType::Hitscan:
+            input.fireAlt = inRange && (alt->damage > 0.0f || alt->designate > 0.0f) && random() < 0.3f;
+            break;
+        case sim::WeaponType::Shield:
+            input.fireAlt = best < 30.0f && health < 0.6f;
+            break;
+        case sim::WeaponType::Area:
+            input.fireAlt = health < 0.5f;
+            break;
+        }
+    }
+
+    // Active accessory: hold it in short bursts when it helps.
+    if (const sim::AccessoryDef* a = self->active) {
+        bot.activeTimer -= dt;
+        bool want = false;
+        switch (a->effect) {
+        case sim::AccessoryEffect::Turbo:
+            want = best > 40.0f;
+            break;
+        case sim::AccessoryEffect::Shield:
+            want = health < 0.5f && inRange;
+            break;
+        case sim::AccessoryEffect::Drone:
+            want = best < a->range;
+            break;
+        case sim::AccessoryEffect::JumpJets:
+            want = random() < 0.01f;
+            break;
+        default:
+            want = inRange;
+            break;
+        }
+        if (want && bot.activeTimer <= -1.0f)
+            bot.activeTimer = 1.0f + random();
+        input.active = bot.activeTimer > 0.0f && (a->effect != sim::AccessoryEffect::Drone || bot.activeTimer > 0.9f);
+    }
     return input;
 }
 

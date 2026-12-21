@@ -2,6 +2,8 @@
 
 #include "core/BinaryStream.h"
 
+#include <algorithm>
+
 namespace tg::net {
 
 namespace {
@@ -28,6 +30,32 @@ std::optional<T> finish(const BinaryReader& in, T&& value)
     return std::forward<T>(value);
 }
 
+void writeLoadout(BinaryWriter& out, const WireLoadout& l)
+{
+    out.writeString(l.chassis);
+    out.writeString(l.main);
+    out.writeString(l.alt);
+    out.writeU8(static_cast<std::uint8_t>(std::min(l.passives.size(), std::size_t{255})));
+    for (const std::string& p : l.passives)
+        out.writeString(p);
+    out.writeString(l.active);
+}
+
+bool readLoadout(BinaryReader& in, WireLoadout& l)
+{
+    l.chassis = in.readString(kMaxIdLength);
+    l.main = in.readString(kMaxIdLength);
+    l.alt = in.readString(kMaxIdLength);
+    const std::uint8_t count = in.readU8();
+    if (count > kMaxPassives)
+        return false;
+    l.passives.resize(count);
+    for (std::string& p : l.passives)
+        p = in.readString(kMaxIdLength);
+    l.active = in.readString(kMaxIdLength);
+    return in.ok();
+}
+
 } // namespace
 
 std::optional<MessageType> peekType(std::span<const std::uint8_t> packet)
@@ -42,8 +70,7 @@ std::vector<std::uint8_t> encode(const Hello& msg)
     BinaryWriter out = begin(MessageType::Hello);
     out.writeU32(msg.protocolVersion);
     out.writeString(msg.playerName);
-    out.writeString(msg.chassis);
-    out.writeString(msg.weapon);
+    writeLoadout(out, msg.loadout);
     return out.data();
 }
 
@@ -57,6 +84,8 @@ std::vector<std::uint8_t> encode(const Welcome& msg)
     out.writeU32(msg.serverTick);
     out.writeString(msg.mapName);
     out.writeBytes(msg.contentHash.bytes);
+    out.writeU8(msg.teams);
+    out.writeBool(msg.friendlyFire);
     return out.data();
 }
 
@@ -84,6 +113,46 @@ std::vector<std::uint8_t> encode(const InputMessage& msg)
     return out.data();
 }
 
+std::vector<std::uint8_t> encode(const LoadoutRequest& msg)
+{
+    BinaryWriter out = begin(MessageType::LoadoutRequest);
+    writeLoadout(out, msg.loadout);
+    return out.data();
+}
+
+std::vector<std::uint8_t> encode(const LoadoutResult& msg)
+{
+    BinaryWriter out = begin(MessageType::LoadoutResult);
+    out.writeU8(static_cast<std::uint8_t>(msg.status));
+    out.writeString(msg.reason);
+    return out.data();
+}
+
+std::optional<LoadoutRequest> decodeLoadoutRequest(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::LoadoutRequest))
+        return std::nullopt;
+    LoadoutRequest msg;
+    if (!readLoadout(in, msg.loadout))
+        return std::nullopt;
+    return finish(in, std::move(msg));
+}
+
+std::optional<LoadoutResult> decodeLoadoutResult(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::LoadoutResult))
+        return std::nullopt;
+    LoadoutResult msg;
+    const std::uint8_t status = in.readU8();
+    if (status > static_cast<std::uint8_t>(LoadoutResult::Status::Refused))
+        return std::nullopt;
+    msg.status = static_cast<LoadoutResult::Status>(status);
+    msg.reason = in.readString(512);
+    return finish(in, std::move(msg));
+}
+
 std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet)
 {
     BinaryReader in(packet);
@@ -92,8 +161,8 @@ std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet)
     Hello msg;
     msg.protocolVersion = in.readU32();
     msg.playerName = in.readString(kMaxPlayerNameLength);
-    msg.chassis = in.readString(kMaxIdLength);
-    msg.weapon = in.readString(kMaxIdLength);
+    if (!readLoadout(in, msg.loadout))
+        return std::nullopt;
     return finish(in, std::move(msg));
 }
 
@@ -110,6 +179,8 @@ std::optional<Welcome> decodeWelcome(std::span<const std::uint8_t> packet)
     msg.serverTick = in.readU32();
     msg.mapName = in.readString(256);
     in.readBytes(msg.contentHash.bytes);
+    msg.teams = in.readU8();
+    msg.friendlyFire = in.readBool();
     return finish(in, std::move(msg));
 }
 

@@ -14,6 +14,8 @@ namespace {
 constexpr float kMinPitch = glm::radians(-10.0f);
 constexpr float kMaxPitch = glm::radians(30.0f);
 constexpr int kCollisionIterations = 4;
+constexpr glm::vec3 kDroneSize{1.2f, 1.2f, 1.2f};
+constexpr float kDroneMuzzleHeight = 1.0f;
 
 float wrapAngle(float a)
 {
@@ -23,10 +25,32 @@ float wrapAngle(float a)
     return a - glm::pi<float>();
 }
 
+// Closest point of a (yaw-rotated) box to p.
+glm::vec3 closestPointOnBox(const CollisionBox& box, const glm::vec3& p)
+{
+    const glm::vec3 c = box.center();
+    const glm::vec3 local = glm::clamp(rotateY(p - c, -box.yaw), -box.half, box.half);
+    return c + rotateY(local, box.yaw);
+}
+
+// Rotates unit vector `from` towards unit vector `to` by at most maxAngle radians.
+glm::vec3 turnTowards(const glm::vec3& from, const glm::vec3& to, float maxAngle)
+{
+    const float cosAngle = std::clamp(glm::dot(from, to), -1.0f, 1.0f);
+    const float angle = std::acos(cosAngle);
+    if (angle <= maxAngle)
+        return to;
+    glm::vec3 axis = glm::cross(from, to);
+    if (glm::dot(axis, axis) < 1e-8f)
+        axis = std::abs(from.y) < 0.9f ? glm::cross(from, glm::vec3(0, 1, 0)) : glm::cross(from, glm::vec3(1, 0, 0));
+    axis = glm::normalize(axis);
+    return glm::normalize(from * std::cos(maxAngle) + glm::cross(axis, from) * std::sin(maxAngle));
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
-// Tank helpers
+// Tank, drone helpers
 // ---------------------------------------------------------------------------
 
 glm::vec3 Tank::turretPivot() const
@@ -49,11 +73,66 @@ CollisionBox Tank::hitbox() const
     return CollisionBox::fromSize(position, chassis->hitbox, hullYaw);
 }
 
+CollisionBox Drone::hitbox() const
+{
+    return CollisionBox::fromSize(position, kDroneSize, 0.0f);
+}
+
+glm::vec3 Drone::muzzle() const
+{
+    return position + glm::vec3(0.0f, kDroneMuzzleHeight, 0.0f) + forwardFromYaw(aimYaw) * 0.9f;
+}
+
+bool applyLoadout(const Defs& defs, const Loadout& loadout, Tank& tank)
+{
+    const ChassisDef* chassis = defs.findChassis(loadout.chassis);
+    const WeaponDef* main = defs.findWeapon(loadout.main);
+    const WeaponDef* alt = loadout.alt.empty() ? nullptr : defs.findWeapon(loadout.alt);
+    const AccessoryDef* active = loadout.active.empty() ? nullptr : defs.findAccessory(loadout.active);
+    if (!chassis || !main || (!loadout.alt.empty() && !alt) || (!loadout.active.empty() && !active))
+        return false;
+    std::vector<const AccessoryDef*> passives;
+    for (const std::string& id : loadout.passives) {
+        const AccessoryDef* a = defs.findAccessory(id);
+        if (!a)
+            return false;
+        passives.push_back(a);
+    }
+
+    tank.loadout = loadout;
+    tank.chassis = chassis;
+    tank.weapons = {main, alt};
+    tank.active = active;
+    tank.passives = std::move(passives);
+
+    TankStats s;
+    s.maxHitPoints = chassis->hitPoints;
+    s.capacitor = chassis->capacitor;
+    s.recharge = chassis->recharge;
+    float ammoMultiplier = 1.0f;
+    float pickupMultiplier = 1.0f;
+    for (const AccessoryDef* p : tank.passives) {
+        s.maxHitPoints *= p->hitPointsMultiplier;
+        s.capacitor *= p->capacitorMultiplier;
+        s.recharge *= p->rechargeMultiplier;
+        s.speedMultiplier *= p->speedMultiplier;
+        ammoMultiplier *= p->ammoMultiplier;
+        pickupMultiplier *= p->pickupRadiusMultiplier;
+    }
+    s.pickupRadius = defs.pickups.radius * pickupMultiplier;
+    for (int slot = 0; slot < kWeaponSlots; ++slot) {
+        const WeaponDef* w = tank.weapons[slot];
+        s.maxAmmo[slot] = w && w->usesAmmo() ? static_cast<int>(std::lround(w->specialAmmo * ammoMultiplier)) : 0;
+    }
+    tank.stats = s;
+    return true;
+}
+
 // ---------------------------------------------------------------------------
-// World
+// World setup and tank management
 // ---------------------------------------------------------------------------
 
-World::World(const Defs& defs, const Map& map) : m_defs(defs), m_map(map)
+World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs), m_map(map), m_rules(rules)
 {
     for (std::size_t i = 0; i < m_map.entities.size(); ++i) {
         const MapEntity& e = m_map.entities[i];
@@ -72,7 +151,15 @@ World::World(const Defs& defs, const Map& map) : m_defs(defs), m_map(map)
             }
         }
         if (e.spawn)
-            m_spawns.push_back(SpawnPoint{e.transform.position, yaw, e.spawn->team});
+            m_spawns.push_back(SpawnPoint{e.transform.position, yaw, e.spawn->team, e.spawn->radius});
+        if (e.pickup) {
+            PickupSpawner s;
+            s.position = e.transform.position;
+            s.type = e.pickup->type;
+            s.respawnTime = e.pickup->respawnTime;
+            m_spawners.push_back(s);
+            addPickup(s.type, s.position, -1.0f, static_cast<int>(m_spawners.size() - 1));
+        }
     }
     if (m_spawns.empty())
         m_spawns.push_back(SpawnPoint{});
@@ -88,22 +175,25 @@ void World::forEachBlocker(Fn&& fn) const
             fn(t.box);
 }
 
-std::uint32_t World::addTank(const std::string& chassisId, const std::string& weaponId, int team)
+std::uint32_t World::addTank(const Loadout& loadout, int team)
 {
-    const ChassisDef* chassis = m_defs.findChassis(chassisId);
-    const WeaponDef* weapon = m_defs.findWeapon(weaponId);
-    if (!chassis || !weapon)
-        return 0;
-
     Tank tank;
+    if (!applyLoadout(m_defs, loadout, tank))
+        return 0;
     tank.id = m_nextTankId++;
-    tank.chassis = chassis;
-    tank.mainWeapon = weapon;
     tank.team = team;
     spawnTank(tank);
-    m_tanks.push_back(tank);
+    m_tanks.push_back(std::move(tank));
     m_inputs.emplace_back();
-    return tank.id;
+    return m_tanks.back().id;
+}
+
+std::uint32_t World::addTank(const std::string& chassisId, const std::string& mainWeaponId, int team)
+{
+    Loadout l;
+    l.chassis = chassisId;
+    l.main = mainWeaponId;
+    return addTank(l, team);
 }
 
 void World::removeTank(std::uint32_t id)
@@ -112,9 +202,10 @@ void World::removeTank(std::uint32_t id)
         if (m_tanks[i].id == id) {
             m_tanks.erase(m_tanks.begin() + static_cast<std::ptrdiff_t>(i));
             m_inputs.erase(m_inputs.begin() + static_cast<std::ptrdiff_t>(i));
-            return;
+            break;
         }
     }
+    std::erase_if(m_drones, [&](const Drone& d) { return d.owner == id; });
 }
 
 void World::setInput(std::uint32_t tankId, const TankInput& input)
@@ -140,8 +231,53 @@ Tank* World::findTankMutable(std::uint32_t id)
     return nullptr;
 }
 
+bool World::inSpawnZone(const Tank& tank) const
+{
+    for (const SpawnPoint& sp : m_spawns) {
+        if (m_rules.teams > 1 && sp.team != tank.team)
+            continue;
+        const glm::vec2 d{tank.position.x - sp.position.x, tank.position.z - sp.position.z};
+        if (glm::dot(d, d) <= sp.radius * sp.radius)
+            return true;
+    }
+    return false;
+}
+
+LoadoutChange World::requestLoadout(std::uint32_t tankId, const Loadout& loadout)
+{
+    Tank* tank = findTankMutable(tankId);
+    Tank probe;
+    if (!tank || !applyLoadout(m_defs, loadout, probe))
+        return LoadoutChange::Invalid;
+    if (tank->alive && inSpawnZone(*tank)) {
+        applyLoadout(m_defs, loadout, *tank);
+        tank->pendingLoadout.reset();
+        refit(*tank);
+        m_events.push_back({SimEvent::Type::LoadoutChanged, tank->id, 0, 0, 0.0f, tank->position});
+        return LoadoutChange::Applied;
+    }
+    tank->pendingLoadout = loadout;
+    return LoadoutChange::Pending;
+}
+
+void World::refit(Tank& tank)
+{
+    tank.hitPoints = tank.stats.maxHitPoints;
+    tank.charge = tank.stats.capacitor;
+    tank.ammo = tank.stats.maxAmmo;
+    tank.cooldown = {0.0f, 0.0f};
+    tank.activeOn = false;
+    tank.activeCooldown = 0.0f;
+    tank.shieldUp = false;
+}
+
 void World::spawnTank(Tank& tank)
 {
+    if (tank.pendingLoadout) {
+        applyLoadout(m_defs, *tank.pendingLoadout, tank);
+        tank.pendingLoadout.reset();
+    }
+
     // Prefer spawn points on the tank's team; rotate through them.
     std::size_t chosen = m_nextSpawn % m_spawns.size();
     for (std::size_t i = 0; i < m_spawns.size(); ++i) {
@@ -160,23 +296,86 @@ void World::spawnTank(Tank& tank)
     tank.aimYaw = sp.yaw;
     tank.aimPitch = 0.0f;
     tank.grounded = false;
-    tank.hitPoints = tank.chassis->hitPoints;
-    tank.charge = tank.chassis->capacitor;
-    tank.fireCooldown = 0.0f;
+    refit(tank);
+    tank.activeHeld = false;
+    tank.markedTimer = 0.0f;
+    tank.markedByTeam = -1;
+    tank.markedBy = 0;
     tank.alive = true;
     tank.respawnTimer = 0.0f;
     m_events.push_back({SimEvent::Type::TankSpawned, tank.id, 0, 0, 0.0f, tank.position});
 }
 
+void World::setTankState(std::uint32_t id, const glm::vec3& position, float hullYaw)
+{
+    if (Tank* t = findTankMutable(id)) {
+        t->position = position;
+        t->hullYaw = hullYaw;
+        t->aimYaw = hullYaw;
+        t->velocity = glm::vec3(0.0f);
+    }
+}
+
+void World::spawnPickup(PickupType type, const glm::vec3& position)
+{
+    addPickup(type, position, m_defs.pickups.dropLifetime, -1);
+}
+
+bool World::isEnemy(int teamA, std::uint32_t idA, int teamB, std::uint32_t idB) const
+{
+    if (idA == idB)
+        return false;
+    return m_rules.teams <= 1 || teamA != teamB;
+}
+
+bool World::canDamage(std::uint32_t owner, int team, const Tank& victim) const
+{
+    if (owner == victim.id)
+        return false; // no self damage
+    return isEnemy(team, owner, victim.team, victim.id) || m_rules.friendlyFire;
+}
+
+float World::random01()
+{
+    m_rng ^= m_rng << 13;
+    m_rng ^= m_rng >> 17;
+    m_rng ^= m_rng << 5;
+    return static_cast<float>(m_rng >> 8) / static_cast<float>(1u << 24);
+}
+
+// ---------------------------------------------------------------------------
+// Stepping
+// ---------------------------------------------------------------------------
+
 void World::step(float dt)
 {
     m_events.clear();
+    updateJamming();
     for (std::size_t i = 0; i < m_tanks.size(); ++i)
         stepTank(m_tanks[i], m_inputs[i], dt);
+    stepDrones(dt);
     stepProjectiles(dt);
+    stepPickups(dt);
     stepTargets(dt);
     ++m_tick;
     recordHitboxHistory();
+}
+
+void World::updateJamming()
+{
+    for (Tank& t : m_tanks) {
+        t.jammed = false;
+        if (!t.alive)
+            continue;
+        for (const Tank& j : m_tanks) {
+            if (!j.alive || !j.effectOn(AccessoryEffect::Jamming) || !isEnemy(j.team, j.id, t.team, t.id))
+                continue;
+            if (glm::distance(j.position, t.position) <= j.active->radius) {
+                t.jammed = true;
+                break;
+            }
+        }
+    }
 }
 
 void World::stepTank(Tank& tank, const TankInput& input, float dt)
@@ -187,75 +386,90 @@ void World::stepTank(Tank& tank, const TankInput& input, float dt)
             spawnTank(tank);
         return;
     }
-    if (!advanceTank(tank, input, dt))
-        return;
-
-    const WeaponDef& w = *tank.mainWeapon;
-    Projectile p;
-    p.id = m_nextProjectileId++;
-    p.owner = tank.id;
-    p.position = tank.muzzle();
-    p.velocity = tank.aimDirection() * w.projectileSpeed;
-    p.timeLeft = w.lifetime;
-    p.damage = w.damage;
-    p.radius = w.projectileRadius;
-    p.rewindTicks = std::min(input.rewindTicks, kMaxRewindTicks);
-    m_projectiles.push_back(p);
-    m_events.push_back({SimEvent::Type::ShotFired, tank.id, 0, 0, 0.0f, p.position});
+    const unsigned fired = advanceTank(tank, input, dt);
+    if (fired & kFiredMain)
+        fireWeapon(tank, 0, input);
+    if (fired & kFiredAlt)
+        fireWeapon(tank, 1, input);
+    if (fired & kDeployDrone)
+        deployDrone(tank);
 }
 
-bool World::advanceTank(Tank& tank, const TankInput& input, float dt) const
+unsigned World::advanceTank(Tank& tank, const TankInput& input, float dt) const
 {
     if (!tank.alive)
-        return false;
+        return 0;
     const ChassisDef& c = *tank.chassis;
     const float forward = std::clamp(input.forward, -1.0f, 1.0f);
     const float turn = std::clamp(input.turn, -1.0f, 1.0f);
+    unsigned result = 0;
 
     tank.hullYaw = wrapAngle(tank.hullYaw + turn * glm::radians(c.turnRate) * dt);
     tank.aimYaw = wrapAngle(input.aimYaw);
     tank.aimPitch = std::clamp(input.aimPitch, kMinPitch, kMaxPitch);
 
+    // Active accessory: held ones drain charge while running; the drone
+    // deploys on the key press.
+    tank.activeOn = false;
+    if (const AccessoryDef* a = tank.active) {
+        if (a->effect == AccessoryEffect::Drone) {
+            if (input.active && !tank.activeHeld && tank.activeCooldown <= 0.0f && tank.charge >= a->activationCost) {
+                tank.charge -= a->activationCost;
+                tank.activeCooldown = a->cooldown;
+                result |= kDeployDrone;
+            }
+        } else if (input.active && tank.charge > 0.0f) {
+            tank.charge = std::max(0.0f, tank.charge - a->drain * dt);
+            tank.activeOn = true;
+        }
+    }
+    tank.activeHeld = input.active;
+    tank.activeCooldown = std::max(0.0f, tank.activeCooldown - dt);
+
     // Arcade movement: horizontal velocity follows input instantly.
-    const float speed = forward * c.topSpeed * (forward < 0.0f ? c.reverseFactor : 1.0f);
+    float speedScale = tank.stats.speedMultiplier;
+    if (tank.effectOn(AccessoryEffect::Turbo))
+        speedScale *= tank.active->speedMultiplier;
+    const float speed = forward * c.topSpeed * speedScale * (forward < 0.0f ? c.reverseFactor : 1.0f);
     const glm::vec3 fwd = forwardFromYaw(tank.hullYaw);
     tank.velocity.x = fwd.x * speed;
     tank.velocity.z = fwd.z * speed;
-    if (input.jump && tank.grounded) {
-        tank.velocity.y = m_defs.movement.jumpSpeed;
+    if (tank.effectOn(AccessoryEffect::JumpJets)) {
+        tank.velocity.y = std::min(tank.velocity.y + tank.active->thrust * dt, tank.active->maxRiseSpeed);
         tank.grounded = false;
     }
     moveTank(tank, dt);
 
-    // Capacitor and weapon.
-    tank.charge = std::min(c.capacitor, tank.charge + c.recharge * dt);
-    tank.fireCooldown = std::max(0.0f, tank.fireCooldown - dt);
-    const WeaponDef& w = *tank.mainWeapon;
-    if (input.fire && tank.fireCooldown <= 0.0f && tank.charge >= w.chargeCost) {
-        tank.charge -= w.chargeCost;
-        tank.fireCooldown = w.cooldown;
-        return true;
+    // Capacitor and weapons.
+    tank.charge = std::min(tank.stats.capacitor, tank.charge + tank.stats.recharge * dt);
+    tank.shieldUp = false;
+    for (int slot = 0; slot < kWeaponSlots; ++slot) {
+        const WeaponDef* w = tank.weapons[slot];
+        if (!w)
+            continue;
+        tank.cooldown[slot] = std::max(0.0f, tank.cooldown[slot] - dt);
+        const bool held = slot == 0 ? input.fire : input.fireAlt;
+        if (!held)
+            continue;
+        if (w->type == WeaponType::Shield) {
+            if (tank.charge > 0.0f) {
+                tank.charge = std::max(0.0f, tank.charge - w->chargeCost * dt);
+                tank.shieldUp = true;
+            }
+            continue;
+        }
+        if (tank.cooldown[slot] > 0.0f || tank.charge < w->chargeCost || (w->usesAmmo() && tank.ammo[slot] <= 0))
+            continue;
+        tank.charge -= w->chargeCost;
+        if (w->usesAmmo())
+            --tank.ammo[slot];
+        tank.cooldown[slot] = w->cooldown;
+        result |= slot == 0 ? kFiredMain : kFiredAlt;
     }
-    return false;
-}
-
-void World::setTargetState(std::size_t index, bool alive, float hitPoints)
-{
-    if (index < m_targets.size()) {
-        m_targets[index].alive = alive;
-        m_targets[index].hitPoints = hitPoints;
-    }
-}
-
-void World::recordHitboxHistory()
-{
-    std::vector<HitboxRecord> records;
-    records.reserve(m_tanks.size());
-    for (const Tank& t : m_tanks)
-        records.push_back({t.id, t.hitbox(), t.alive});
-    m_hitboxHistory.emplace_back(m_tick, std::move(records));
-    if (m_hitboxHistory.size() > kMaxRewindTicks + 4)
-        m_hitboxHistory.erase(m_hitboxHistory.begin());
+    tank.markedTimer = std::max(0.0f, tank.markedTimer - dt);
+    if (tank.markedTimer <= 0.0f)
+        tank.markedByTeam = -1;
+    return result;
 }
 
 void World::moveTank(Tank& tank, float dt) const
@@ -316,16 +530,317 @@ void World::moveTank(Tank& tank, float dt) const
     tank.position.y = y;
 }
 
+// ---------------------------------------------------------------------------
+// Weapons
+// ---------------------------------------------------------------------------
+
+std::uint32_t World::findLockTarget(const Tank& shooter, const WeaponDef& weapon) const
+{
+    if (weapon.lock == LockMode::None || shooter.jammed)
+        return 0;
+    const glm::vec3 origin = shooter.muzzle();
+    const glm::vec3 aim = shooter.aimDirection();
+    const float cone = glm::radians(weapon.lockCone);
+    std::uint32_t best = 0;
+    float bestScore = std::numeric_limits<float>::max();
+    for (const Tank& t : m_tanks) {
+        if (!t.alive || !isEnemy(shooter.team, shooter.id, t.team, t.id))
+            continue;
+        const bool marked = t.markedTimer > 0.0f &&
+                            (m_rules.teams <= 1 ? t.markedBy == shooter.id : t.markedByTeam == shooter.team);
+        if (weapon.lock == LockMode::Designated && !marked)
+            continue;
+        const glm::vec3 to = t.hitbox().center() - origin;
+        const float dist = glm::length(to);
+        if (dist > weapon.lockRange || dist < 1e-3f)
+            continue;
+        // A designated target can be locked from any bearing; others must be in the cone.
+        const float angle = std::acos(std::clamp(glm::dot(to / dist, aim), -1.0f, 1.0f));
+        if ((!marked && angle > cone) || !lineOfSight(origin, t.hitbox().center()))
+            continue;
+        const float score = angle - (marked ? 10.0f : 0.0f); // marked targets first
+        if (score < bestScore) {
+            bestScore = score;
+            best = t.id;
+        }
+    }
+    return best;
+}
+
+void World::fireWeapon(Tank& tank, int slot, const TankInput& input)
+{
+    const WeaponDef& w = *tank.weapons[slot];
+    const float damageScale = tank.effectOn(AccessoryEffect::Zoom) ? tank.active->damageMultiplier : 1.0f;
+    const glm::vec3 muzzle = tank.muzzle();
+    const glm::vec3 aim = tank.aimDirection();
+    const std::uint32_t rewind = std::min(input.rewindTicks, kMaxRewindTicks);
+
+    SimEvent shot{SimEvent::Type::ShotFired, tank.id, 0, static_cast<std::size_t>(slot), 0.0f, muzzle};
+    shot.weapon = w.index;
+    m_events.push_back(shot);
+
+    switch (w.type) {
+    case WeaponType::Projectile: {
+        const std::uint32_t lock = findLockTarget(tank, w);
+        // Basis for spread around the aim direction.
+        const glm::vec3 right = glm::normalize(glm::cross(aim, glm::vec3(0, 1, 0)));
+        const glm::vec3 up = glm::cross(right, aim);
+        for (int i = 0; i < w.pellets; ++i) {
+            glm::vec3 dir = aim;
+            if (w.spread > 0.0f) {
+                const float angle = std::tan(glm::radians(w.spread)) * std::sqrt(random01());
+                const float around = glm::two_pi<float>() * random01();
+                dir = glm::normalize(aim + right * (angle * std::cos(around)) + up * (angle * std::sin(around)));
+            }
+            Projectile p;
+            p.id = m_nextProjectileId++;
+            p.owner = tank.id;
+            p.team = tank.team;
+            p.weapon = &w;
+            p.position = muzzle;
+            p.velocity = dir * w.speed;
+            p.timeLeft = w.lifetime;
+            p.damage = w.damage * damageScale;
+            p.splashDamage = w.splashDamage * damageScale;
+            p.radius = w.radius;
+            p.rewindTicks = rewind;
+            p.homingTarget = lock;
+            m_projectiles.push_back(p);
+        }
+        break;
+    }
+    case WeaponType::Hitscan: {
+        const RayHit hit = castRay(muzzle, aim, w.range, tank.id, rewind);
+        const glm::vec3 end = muzzle + aim * hit.distance;
+        SimEvent beam{SimEvent::Type::Beam, tank.id, 0, static_cast<std::size_t>(slot), 0.0f, muzzle};
+        beam.end = end;
+        beam.weapon = w.index;
+        m_events.push_back(beam);
+
+        if (hit.kind == RayHit::Kind::Tank) {
+            Tank& target = m_tanks[hit.index];
+            const bool enemy = isEnemy(tank.team, tank.id, target.team, target.id);
+            if (w.designate > 0.0f && enemy) {
+                target.markedTimer = w.designate;
+                target.markedByTeam = tank.team;
+                target.markedBy = tank.id;
+                m_events.push_back({SimEvent::Type::TankMarked, target.id, tank.id, 0, w.designate, end});
+            }
+            if (w.heal > 0.0f && !enemy)
+                heal(target, w.heal, tank.id);
+            if (w.damage > 0.0f)
+                applyDamage(target, w.damage * damageScale, tank.id, tank.team, muzzle);
+        } else if (hit.kind == RayHit::Kind::Target && w.damage > 0.0f) {
+            damageTarget(hit.index, w.damage * damageScale, tank.id, end);
+        } else if (hit.kind == RayHit::Kind::Drone && w.damage > 0.0f) {
+            damageDrone(hit.index, w.damage * damageScale, tank.id, tank.team);
+        }
+        break;
+    }
+    case WeaponType::Area: {
+        SimEvent area{SimEvent::Type::AreaEffect, tank.id, 0, 0, w.areaRadius, tank.position};
+        area.weapon = w.index;
+        m_events.push_back(area);
+        for (Tank& t : m_tanks) {
+            if (!t.alive || isEnemy(tank.team, tank.id, t.team, t.id))
+                continue; // self and allies only
+            if (glm::distance(t.position, tank.position) <= w.areaRadius)
+                heal(t, w.heal, tank.id);
+        }
+        break;
+    }
+    case WeaponType::Shield:
+        break; // handled in advanceTank
+    }
+}
+
+void World::deployDrone(Tank& tank)
+{
+    const AccessoryDef& a = *tank.active;
+    // One drone per tank: a new deployment replaces the old one.
+    for (std::size_t i = 0; i < m_drones.size(); ++i) {
+        if (m_drones[i].owner == tank.id) {
+            m_events.push_back({SimEvent::Type::DroneDestroyed, tank.id, 0, 0, 0.0f, m_drones[i].position});
+            m_drones.erase(m_drones.begin() + static_cast<std::ptrdiff_t>(i));
+            break;
+        }
+    }
+    Drone d;
+    d.id = m_nextDroneId++;
+    d.owner = tank.id;
+    d.team = tank.team;
+    d.def = &a;
+    d.weapon = m_defs.findWeapon(a.weapon);
+    d.position = tank.position + rotateY({0.0f, 0.0f, -(tank.chassis->hitbox.z * 0.5f + 1.5f)}, tank.hullYaw);
+    const glm::vec2 limit = m_map.size * 0.5f - glm::vec2(1.0f);
+    d.position.x = std::clamp(d.position.x, -limit.x, limit.x);
+    d.position.z = std::clamp(d.position.z, -limit.y, limit.y);
+    d.aimYaw = tank.aimYaw;
+    d.hitPoints = a.hitPoints;
+    d.timeLeft = a.lifetime;
+    m_drones.push_back(d);
+    m_events.push_back({SimEvent::Type::DroneDeployed, tank.id, 0, 0, 0.0f, d.position});
+}
+
+void World::stepDrones(float dt)
+{
+    for (std::size_t i = 0; i < m_drones.size();) {
+        Drone& d = m_drones[i];
+        d.timeLeft -= dt;
+        if (d.timeLeft <= 0.0f || !d.weapon) {
+            m_events.push_back({SimEvent::Type::DroneDestroyed, d.owner, 0, 0, 0.0f, d.position});
+            m_drones.erase(m_drones.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        d.cooldown = std::max(0.0f, d.cooldown - dt);
+
+        const glm::vec3 eye = d.position + glm::vec3(0.0f, kDroneMuzzleHeight, 0.0f);
+        const Tank* target = nullptr;
+        float best = d.def->range;
+        for (const Tank& t : m_tanks) {
+            if (!t.alive || !isEnemy(d.team, d.owner, t.team, t.id))
+                continue;
+            const float dist = glm::distance(eye, t.hitbox().center());
+            if (dist < best && lineOfSight(eye, t.hitbox().center())) {
+                best = dist;
+                target = &t;
+            }
+        }
+        if (target) {
+            const glm::vec3 to = target->hitbox().center() - eye;
+            d.aimYaw = std::atan2(to.x, to.z);
+            if (d.cooldown <= 0.0f) {
+                const glm::vec3 muzzle = d.muzzle();
+                const glm::vec3 dir = glm::normalize(target->hitbox().center() - muzzle);
+                Projectile p;
+                p.id = m_nextProjectileId++;
+                p.owner = d.owner;
+                p.team = d.team;
+                p.weapon = d.weapon;
+                p.position = muzzle;
+                p.velocity = dir * d.weapon->speed;
+                p.timeLeft = d.weapon->lifetime;
+                p.damage = d.weapon->damage;
+                p.splashDamage = d.weapon->splashDamage;
+                p.radius = d.weapon->radius;
+                m_projectiles.push_back(p);
+                d.cooldown = d.weapon->cooldown * 2.0f; // drones fire at half rate
+                SimEvent shot{SimEvent::Type::ShotFired, 0, d.id, 0, 0.0f, muzzle};
+                shot.weapon = d.weapon->index;
+                m_events.push_back(shot);
+            }
+        }
+        ++i;
+    }
+}
+
+void World::recordHitboxHistory()
+{
+    std::vector<HitboxRecord> records;
+    records.reserve(m_tanks.size());
+    for (const Tank& t : m_tanks)
+        records.push_back({t.id, t.hitbox(), t.alive});
+    m_hitboxHistory.emplace_back(m_tick, std::move(records));
+    if (m_hitboxHistory.size() > kMaxRewindTicks + 4)
+        m_hitboxHistory.erase(m_hitboxHistory.begin());
+}
+
+const std::vector<World::HitboxRecord>* World::rewoundHitboxes(std::uint32_t rewindTicks) const
+{
+    if (rewindTicks == 0 || m_tick < rewindTicks)
+        return nullptr;
+    const std::uint64_t wanted = m_tick - rewindTicks;
+    for (const auto& [tick, records] : m_hitboxHistory)
+        if (tick == wanted)
+            return &records;
+    return nullptr;
+}
+
+World::RayHit World::castRay(const glm::vec3& origin, const glm::vec3& dir, float maxDistance,
+                             std::uint32_t ignoreTank, std::uint32_t rewindTicks) const
+{
+    RayHit hit;
+    hit.distance = maxDistance;
+    const glm::vec3 end = origin + dir * maxDistance;
+    float best = 1.0f;
+    if (end.y < 0.0f && origin.y >= 0.0f) {
+        best = origin.y / (origin.y - end.y);
+        hit.kind = RayHit::Kind::Ground;
+    }
+    for (const SolidBox& s : m_solids) {
+        if (const auto t = sweepSphereBox(origin, end, 0.0f, s.box); t && *t < best) {
+            best = *t;
+            hit.kind = RayHit::Kind::Solid;
+        }
+    }
+    for (std::size_t i = 0; i < m_targets.size(); ++i) {
+        if (!m_targets[i].alive)
+            continue;
+        if (const auto t = sweepSphereBox(origin, end, 0.0f, m_targets[i].box); t && *t < best) {
+            best = *t;
+            hit.kind = RayHit::Kind::Target;
+            hit.index = i;
+        }
+    }
+    for (std::size_t i = 0; i < m_drones.size(); ++i) {
+        if (m_drones[i].owner == ignoreTank)
+            continue;
+        if (const auto t = sweepSphereBox(origin, end, 0.0f, m_drones[i].hitbox()); t && *t < best) {
+            best = *t;
+            hit.kind = RayHit::Kind::Drone;
+            hit.index = i;
+        }
+    }
+    const auto* rewound = rewoundHitboxes(rewindTicks);
+    for (std::size_t i = 0; i < m_tanks.size(); ++i) {
+        const Tank& t = m_tanks[i];
+        if (!t.alive || t.id == ignoreTank)
+            continue;
+        CollisionBox box = t.hitbox();
+        if (rewound) {
+            const auto it = std::find_if(rewound->begin(), rewound->end(),
+                                         [&](const HitboxRecord& r) { return r.id == t.id; });
+            if (it == rewound->end() || !it->alive)
+                continue;
+            box = it->box;
+        }
+        if (const auto tHit = sweepSphereBox(origin, end, 0.0f, box); tHit && *tHit < best) {
+            best = *tHit;
+            hit.kind = RayHit::Kind::Tank;
+            hit.index = i;
+        }
+    }
+    hit.distance = best * maxDistance;
+    return hit;
+}
+
 void World::stepProjectiles(float dt)
 {
+    const float gravity = m_defs.movement.gravity;
     for (std::size_t i = 0; i < m_projectiles.size();) {
         Projectile& p = m_projectiles[i];
+        const WeaponDef* w = p.weapon;
+
+        // Flight: gravity for lobbed shots, steering for homing ones.
+        if (w && w->gravity > 0.0f)
+            p.velocity.y -= gravity * w->gravity * dt;
+        if (p.homingTarget != 0 && w) {
+            const Tank* target = findTank(p.homingTarget);
+            if (!target || !target->alive) {
+                p.homingTarget = 0;
+            } else {
+                const float speed = glm::length(p.velocity);
+                const glm::vec3 desired = glm::normalize(target->hitbox().center() - p.position);
+                p.velocity = turnTowards(p.velocity / speed, desired, glm::radians(w->homing) * dt) * speed;
+            }
+        }
+
         const glm::vec3 from = p.position;
         const glm::vec3 to = from + p.velocity * dt;
 
         // Find the earliest hit along this tick's path.
         float bestT = std::numeric_limits<float>::max();
-        enum class HitKind { None, Ground, Solid, Target, Tank } kind = HitKind::None;
+        enum class HitKind { None, Ground, Solid, Target, Tank, Drone } kind = HitKind::None;
         std::size_t hitIndex = 0;
 
         if (to.y < 0.0f && from.y >= 0.0f) {
@@ -347,14 +862,17 @@ void World::stepProjectiles(float dt)
                 hitIndex = ti;
             }
         }
-        // Tanks: test against where the shooter saw them (lag compensation).
-        const std::vector<HitboxRecord>* rewound = nullptr;
-        if (p.rewindTicks > 0 && m_tick >= p.rewindTicks) {
-            const std::uint64_t wanted = m_tick - p.rewindTicks;
-            for (const auto& [tick, records] : m_hitboxHistory)
-                if (tick == wanted)
-                    rewound = &records;
+        for (std::size_t di = 0; di < m_drones.size(); ++di) {
+            if (m_drones[di].owner == p.owner)
+                continue;
+            if (const auto t = sweepSphereBox(from, to, p.radius, m_drones[di].hitbox()); t && *t < bestT) {
+                bestT = *t;
+                kind = HitKind::Drone;
+                hitIndex = di;
+            }
         }
+        // Tanks: test against where the shooter saw them (lag compensation).
+        const auto* rewound = rewoundHitboxes(p.rewindTicks);
         for (std::size_t ti = 0; ti < m_tanks.size(); ++ti) {
             const Tank& t = m_tanks[ti];
             if (!t.alive || t.id == p.owner)
@@ -375,43 +893,268 @@ void World::stepProjectiles(float dt)
         }
 
         if (kind != HitKind::None) {
-            const glm::vec3 impact = from + (to - from) * bestT;
-            m_events.push_back({SimEvent::Type::ProjectileHit, p.owner, 0, 0, 0.0f, impact});
-            if (kind == HitKind::Target) {
-                Target& t = m_targets[hitIndex];
-                t.hitPoints -= p.damage;
-                m_events.push_back({SimEvent::Type::TargetDamaged, 0, p.owner, hitIndex, p.damage, impact});
-                if (t.hitPoints <= 0.0f) {
-                    t.alive = false;
-                    t.respawnTimer = t.respawnTime;
-                    m_events.push_back({SimEvent::Type::TargetDestroyed, 0, p.owner, hitIndex, 0.0f, t.box.center()});
-                }
-            } else if (kind == HitKind::Tank) {
-                damageTank(m_tanks[hitIndex], p.damage, p.owner);
-            }
+            const Projectile shot = p; // p is invalidated by the erase below
             m_projectiles.erase(m_projectiles.begin() + static_cast<std::ptrdiff_t>(i));
+            const glm::vec3 impact = from + (to - from) * bestT;
+            SimEvent hitEvent{SimEvent::Type::ProjectileHit, shot.owner, 0, 0, 0.0f, impact};
+            hitEvent.weapon = w ? w->index : SimEvent::kNoWeapon;
+            m_events.push_back(hitEvent);
+
+            std::uint32_t directTank = 0;
+            if (kind == HitKind::Target && shot.damage > 0.0f) {
+                damageTarget(hitIndex, shot.damage, shot.owner, impact);
+            } else if (kind == HitKind::Tank) {
+                directTank = m_tanks[hitIndex].id;
+                if (shot.damage > 0.0f)
+                    applyDamage(m_tanks[hitIndex], shot.damage, shot.owner, shot.team, from);
+            } else if (kind == HitKind::Drone && shot.damage > 0.0f) {
+                damageDrone(hitIndex, shot.damage, shot.owner, shot.team);
+            }
+            if (w && w->splashRadius > 0.0f)
+                explode(impact - glm::normalize(shot.velocity) * 0.05f, w->splashRadius, shot.splashDamage, shot.owner,
+                        shot.team, w, directTank);
             continue;
         }
 
         p.position = to;
         p.timeLeft -= dt;
         if (p.timeLeft <= 0.0f) {
+            const Projectile shot = p;
             m_projectiles.erase(m_projectiles.begin() + static_cast<std::ptrdiff_t>(i));
+            if (w && w->explodeOnExpire && w->splashRadius > 0.0f)
+                explode(shot.position, w->splashRadius, shot.splashDamage, shot.owner, shot.team, w, 0);
             continue;
         }
         ++i;
     }
 }
 
-void World::damageTank(Tank& victim, float amount, std::uint32_t attacker)
+bool World::lineOfSight(const glm::vec3& a, const glm::vec3& b) const
 {
+    bool clear = true;
+    forEachBlocker([&](const CollisionBox& box) {
+        if (clear)
+            if (const auto t = sweepSphereBox(a, b, 0.0f, box); t && *t < 0.98f)
+                clear = false;
+    });
+    return clear;
+}
+
+void World::explode(const glm::vec3& center, float radius, float damage, std::uint32_t owner, int team,
+                    const WeaponDef* weapon, std::uint32_t excludeTank)
+{
+    SimEvent ev{SimEvent::Type::Explosion, owner, 0, 0, radius, center};
+    ev.weapon = weapon ? weapon->index : SimEvent::kNoWeapon;
+    m_events.push_back(ev);
+    if (damage <= 0.0f)
+        return;
+
+    // Linear falloff from the closest point of each box; walls block the blast.
+    auto falloff = [&](const CollisionBox& box) -> float {
+        const glm::vec3 closest = closestPointOnBox(box, center);
+        const float d = glm::distance(center, closest);
+        if (d >= radius)
+            return 0.0f;
+        // Aim the line of sight slightly into the box so its own surface doesn't block.
+        const glm::vec3 probe = glm::mix(closest, box.center(), 0.05f);
+        if (!lineOfSight(center, probe))
+            return 0.0f;
+        return damage * (1.0f - d / radius);
+    };
+
+    for (Tank& t : m_tanks) {
+        if (!t.alive || t.id == excludeTank)
+            continue;
+        if (const float amount = falloff(t.hitbox()); amount > 0.0f)
+            applyDamage(t, amount, owner, team, center);
+    }
+    for (std::size_t i = 0; i < m_targets.size(); ++i) {
+        if (!m_targets[i].alive)
+            continue;
+        // A target's own box would block the probe; test against other blockers only.
+        const glm::vec3 closest = closestPointOnBox(m_targets[i].box, center);
+        const float d = glm::distance(center, closest);
+        if (d < radius)
+            damageTarget(i, damage * (1.0f - d / radius), owner, closest);
+    }
+    for (std::size_t i = 0; i < m_drones.size();) {
+        const float amount = falloff(m_drones[i].hitbox());
+        const std::size_t before = m_drones.size();
+        if (amount > 0.0f)
+            damageDrone(i, amount, owner, team);
+        if (m_drones.size() == before)
+            ++i;
+    }
+}
+
+void World::applyDamage(Tank& victim, float amount, std::uint32_t owner, int team, const glm::vec3& source)
+{
+    if (!victim.alive || !canDamage(owner, team, victim))
+        return;
+
+    // Shield Projector: a bubble that stops everything.
+    bool blocked = victim.effectOn(AccessoryEffect::Shield);
+    // Directional Shield: stops damage arriving within its frontal arc.
+    if (!blocked && victim.shieldUp) {
+        const WeaponDef* shield = nullptr;
+        for (const WeaponDef* w : victim.weapons)
+            if (w && w->type == WeaponType::Shield)
+                shield = w;
+        glm::vec3 toSource = source - victim.turretPivot();
+        toSource.y = 0.0f;
+        if (shield && glm::dot(toSource, toSource) > 1e-6f) {
+            const float cosHalfArc = std::cos(glm::radians(shield->arc * 0.5f));
+            blocked = glm::dot(glm::normalize(toSource), forwardFromYaw(victim.aimYaw)) >= cosHalfArc;
+        }
+    }
+    if (blocked) {
+        m_events.push_back({SimEvent::Type::ShieldBlocked, victim.id, owner, 0, amount, victim.turretPivot()});
+        return;
+    }
+
     victim.hitPoints -= amount;
-    m_events.push_back({SimEvent::Type::TankDamaged, victim.id, attacker, 0, amount, victim.position});
-    if (victim.hitPoints <= 0.0f) {
-        victim.hitPoints = 0.0f;
-        victim.alive = false;
-        victim.respawnTimer = victim.chassis->respawnTime;
-        m_events.push_back({SimEvent::Type::TankDestroyed, victim.id, attacker, 0, 0.0f, victim.position});
+    m_events.push_back({SimEvent::Type::TankDamaged, victim.id, owner, 0, amount, victim.position});
+    if (victim.hitPoints <= 0.0f)
+        killTank(victim, owner);
+}
+
+void World::killTank(Tank& victim, std::uint32_t attacker)
+{
+    victim.hitPoints = 0.0f;
+    victim.alive = false;
+    victim.activeOn = false;
+    victim.shieldUp = false;
+    victim.markedTimer = 0.0f;
+    victim.markedByTeam = -1;
+    victim.respawnTimer = victim.chassis->respawnTime;
+    m_events.push_back({SimEvent::Type::TankDestroyed, victim.id, attacker, 0, 0.0f, victim.position});
+
+    // Combat drops.
+    const PickupRules& rules = m_defs.pickups;
+    auto scatter = [&] {
+        const float angle = glm::two_pi<float>() * random01();
+        return victim.position + glm::vec3(std::sin(angle), 0.0f, std::cos(angle)) * 1.5f;
+    };
+    if (random01() < rules.armorDropChance)
+        addPickup(PickupType::Armor, scatter(), rules.dropLifetime, -1);
+    if (random01() < rules.ammoDropChance)
+        addPickup(PickupType::Ammo, scatter(), rules.dropLifetime, -1);
+}
+
+void World::heal(Tank& tank, float amount, std::uint32_t healer)
+{
+    if (!tank.alive || tank.hitPoints >= tank.stats.maxHitPoints)
+        return;
+    const float before = tank.hitPoints;
+    tank.hitPoints = std::min(tank.stats.maxHitPoints, tank.hitPoints + amount);
+    m_events.push_back({SimEvent::Type::Healed, tank.id, healer, 0, tank.hitPoints - before, tank.position});
+}
+
+void World::damageTarget(std::size_t index, float amount, std::uint32_t owner, const glm::vec3& at)
+{
+    Target& t = m_targets[index];
+    if (!t.alive)
+        return;
+    t.hitPoints -= amount;
+    m_events.push_back({SimEvent::Type::TargetDamaged, 0, owner, index, amount, at});
+    if (t.hitPoints <= 0.0f) {
+        t.alive = false;
+        t.respawnTimer = t.respawnTime;
+        m_events.push_back({SimEvent::Type::TargetDestroyed, 0, owner, index, 0.0f, t.box.center()});
+    }
+}
+
+void World::damageDrone(std::size_t index, float amount, std::uint32_t owner, int team)
+{
+    Drone& d = m_drones[index];
+    if (owner == d.owner || !(isEnemy(team, owner, d.team, d.owner) || m_rules.friendlyFire))
+        return;
+    d.hitPoints -= amount;
+    if (d.hitPoints <= 0.0f) {
+        m_events.push_back({SimEvent::Type::DroneDestroyed, d.owner, owner, 0, 0.0f, d.position});
+        m_drones.erase(m_drones.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pickups and targets
+// ---------------------------------------------------------------------------
+
+void World::addPickup(PickupType type, const glm::vec3& position, float timeLeft, int spawner)
+{
+    Pickup p;
+    p.id = m_nextPickupId++;
+    p.type = type;
+    p.position = position;
+    p.timeLeft = timeLeft;
+    p.spawner = spawner;
+    m_pickups.push_back(p);
+}
+
+bool World::collect(Tank& tank, PickupType type)
+{
+    const PickupRules& rules = m_defs.pickups;
+    if (type == PickupType::Armor) {
+        if (tank.hitPoints >= tank.stats.maxHitPoints)
+            return false;
+        tank.hitPoints = std::min(tank.stats.maxHitPoints, tank.hitPoints + rules.armorAmount);
+        return true;
+    }
+    bool useful = false;
+    for (int slot = 0; slot < kWeaponSlots; ++slot) {
+        const int max = tank.stats.maxAmmo[slot];
+        if (max <= 0 || tank.ammo[slot] >= max)
+            continue;
+        const int amount = std::max(1, static_cast<int>(std::ceil(max * rules.ammoAmount)));
+        tank.ammo[slot] = std::min(max, tank.ammo[slot] + amount);
+        useful = true;
+    }
+    return useful;
+}
+
+void World::stepPickups(float dt)
+{
+    for (std::size_t i = 0; i < m_spawners.size(); ++i) {
+        PickupSpawner& s = m_spawners[i];
+        if (s.present)
+            continue;
+        s.timer -= dt;
+        if (s.timer <= 0.0f) {
+            s.present = true;
+            addPickup(s.type, s.position, -1.0f, static_cast<int>(i));
+        }
+    }
+
+    for (std::size_t i = 0; i < m_pickups.size();) {
+        Pickup& p = m_pickups[i];
+        bool remove = false;
+        if (p.timeLeft >= 0.0f) {
+            p.timeLeft -= dt;
+            remove = p.timeLeft <= 0.0f;
+        }
+        for (Tank& t : m_tanks) {
+            if (remove || !t.alive)
+                continue;
+            const glm::vec2 d{t.position.x - p.position.x, t.position.z - p.position.z};
+            const float dy = t.position.y - p.position.y;
+            if (glm::dot(d, d) > t.stats.pickupRadius * t.stats.pickupRadius || dy < -1.0f || dy > 3.0f)
+                continue;
+            if (collect(t, p.type)) {
+                m_events.push_back({SimEvent::Type::PickupCollected, t.id, 0, static_cast<std::size_t>(p.type), 0.0f,
+                                    p.position});
+                remove = true;
+            }
+        }
+        if (remove) {
+            if (p.spawner >= 0) {
+                PickupSpawner& s = m_spawners[static_cast<std::size_t>(p.spawner)];
+                s.present = false;
+                s.timer = s.respawnTime;
+            }
+            m_pickups.erase(m_pickups.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        ++i;
     }
 }
 
@@ -430,7 +1173,20 @@ void World::stepTargets(float dt)
     }
 }
 
+void World::setTargetState(std::size_t index, bool alive, float hitPoints)
+{
+    if (index < m_targets.size()) {
+        m_targets[index].alive = alive;
+        m_targets[index].hitPoints = hitPoints;
+    }
+}
+
 float World::raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDistance, std::uint32_t ignoreTank) const
+{
+    return castRay(origin, dir, maxDistance, ignoreTank, 0).distance;
+}
+
+float World::raycastStatic(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const
 {
     const glm::vec3 end = origin + dir * maxDistance;
     float best = 1.0f;
@@ -440,12 +1196,6 @@ float World::raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDis
         if (const auto t = sweepSphereBox(origin, end, 0.0f, box); t && *t < best)
             best = *t;
     });
-    for (const Tank& t : m_tanks) {
-        if (!t.alive || t.id == ignoreTank)
-            continue;
-        if (const auto hit = sweepSphereBox(origin, end, 0.0f, t.hitbox()); hit && *hit < best)
-            best = *hit;
-    }
     return best * maxDistance;
 }
 

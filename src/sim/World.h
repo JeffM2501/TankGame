@@ -1,8 +1,8 @@
 #pragma once
 
-// The authoritative game simulation: tanks, projectiles and map targets,
-// stepped at a fixed rate. No rendering or platform code lives here, so the
-// same code runs on the server and (for prediction) on the client.
+// The authoritative game simulation: tanks, projectiles, drones, pickups and map
+// targets, stepped at a fixed rate. No rendering or platform code lives here, so
+// the same code runs on the server and (for prediction) on the client.
 
 #include "core/Guid.h"
 #include "sim/Collision.h"
@@ -11,6 +11,7 @@
 
 #include <glm/vec3.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -25,8 +26,9 @@ struct TankInput {
     float turn = 0.0f;    // -1 (right) .. 1 (left)
     float aimYaw = 0.0f;  // radians, world space
     float aimPitch = 0.0f;
-    bool fire = false;
-    bool jump = false;
+    bool fire = false;    // main weapon
+    bool fireAlt = false; // alternate weapon
+    bool active = false;  // active accessory (held)
 
     // Server-only lag compensation: how many ticks behind the server the
     // shooter was viewing the world. Shots fired with this input test tank
@@ -36,12 +38,35 @@ struct TankInput {
 
 // Longest lag compensation the server will apply (about 333 ms at 60 Hz).
 inline constexpr std::uint32_t kMaxRewindTicks = 20;
+inline constexpr int kWeaponSlots = 2; // main, alternate
+
+// Room rules that change how the simulation treats tanks.
+struct WorldRules {
+    int teams = 2;             // 1 = free-for-all (everyone is an enemy)
+    bool friendlyFire = false; // teammates can damage each other
+};
+
+// Stats derived from the loadout (chassis + passive accessories).
+struct TankStats {
+    float maxHitPoints = 100.0f;
+    float capacitor = 100.0f;
+    float recharge = 15.0f;
+    float speedMultiplier = 1.0f;
+    float pickupRadius = 2.5f;
+    std::array<int, kWeaponSlots> maxAmmo{0, 0};
+};
 
 struct Tank {
     std::uint32_t id = 0;
-    const ChassisDef* chassis = nullptr;
-    const WeaponDef* mainWeapon = nullptr;
     int team = 0;
+
+    // Build. The pointers and stats are derived from `loadout` (see applyLoadout).
+    Loadout loadout;
+    const ChassisDef* chassis = nullptr;
+    std::array<const WeaponDef*, kWeaponSlots> weapons{nullptr, nullptr};
+    std::vector<const AccessoryDef*> passives;
+    const AccessoryDef* active = nullptr;
+    TankStats stats;
 
     glm::vec3 position{0.0f}; // bottom centre of the hull
     glm::vec3 velocity{0.0f};
@@ -52,25 +77,70 @@ struct Tank {
 
     float hitPoints = 0.0f;
     float charge = 0.0f;
-    float fireCooldown = 0.0f;
+    std::array<float, kWeaponSlots> cooldown{0.0f, 0.0f};
+    std::array<int, kWeaponSlots> ammo{0, 0};
+    bool activeOn = false;        // active accessory running this tick
+    bool activeHeld = false;      // the key was held last tick (edge detection)
+    float activeCooldown = 0.0f;  // Drone Turret
+    bool shieldUp = false;        // Directional Shield raised this tick
+    bool jammed = false;          // inside an enemy jammer: no sensors or lock-ons
+    float markedTimer = 0.0f;     // Target Designator mark
+    int markedByTeam = -1;
+    std::uint32_t markedBy = 0;
     bool alive = false;
     float respawnTimer = 0.0f;
+
+    std::optional<Loadout> pendingLoadout; // server only: applied at the next spawn
 
     [[nodiscard]] glm::vec3 turretPivot() const;
     [[nodiscard]] glm::vec3 muzzle() const;
     [[nodiscard]] glm::vec3 aimDirection() const;
     [[nodiscard]] CollisionBox hitbox() const;
+    [[nodiscard]] bool effectOn(AccessoryEffect effect) const { return activeOn && active && active->effect == effect; }
 };
+
+// Sets the tank's loadout and everything derived from it. Returns false if an
+// id is unknown (slot rules are not checked: see validateLoadout).
+bool applyLoadout(const Defs& defs, const Loadout& loadout, Tank& tank);
 
 struct Projectile {
     std::uint32_t id = 0;
-    std::uint32_t owner = 0;
+    std::uint32_t owner = 0; // tank credited with hits
+    int team = 0;
+    const WeaponDef* weapon = nullptr;
     glm::vec3 position{0.0f};
     glm::vec3 velocity{0.0f};
     float timeLeft = 0.0f;
-    float damage = 0.0f;
+    float damage = 0.0f;       // direct hit
+    float splashDamage = 0.0f;
     float radius = 0.1f;
-    std::uint32_t rewindTicks = 0; // lag compensation, see TankInput
+    std::uint32_t rewindTicks = 0;  // lag compensation, see TankInput
+    std::uint32_t homingTarget = 0; // tank id, 0 = none
+};
+
+// Drone Turret: a stationary gun that shoots at enemies until it expires.
+struct Drone {
+    std::uint32_t id = 0;
+    std::uint32_t owner = 0;
+    int team = 0;
+    const AccessoryDef* def = nullptr;
+    const WeaponDef* weapon = nullptr;
+    glm::vec3 position{0.0f}; // bottom centre
+    float aimYaw = 0.0f;
+    float hitPoints = 0.0f;
+    float timeLeft = 0.0f;
+    float cooldown = 0.0f;
+
+    [[nodiscard]] CollisionBox hitbox() const;
+    [[nodiscard]] glm::vec3 muzzle() const;
+};
+
+struct Pickup {
+    std::uint32_t id = 0;
+    PickupType type = PickupType::Armor;
+    glm::vec3 position{0.0f};
+    float timeLeft = 0.0f; // drops expire; < 0 = never (spawners)
+    int spawner = -1;      // index into the world's spawners, -1 for drops
 };
 
 struct Target {
@@ -87,6 +157,15 @@ struct SpawnPoint {
     glm::vec3 position{0.0f};
     float yaw = 0.0f;
     int team = 0;
+    float radius = 10.0f;
+};
+
+struct PickupSpawner {
+    glm::vec3 position{0.0f};
+    PickupType type = PickupType::Armor;
+    float respawnTime = 20.0f;
+    float timer = 0.0f; // counts down while the pickup is gone
+    bool present = true;
 };
 
 struct SolidBox {
@@ -96,42 +175,66 @@ struct SolidBox {
 };
 
 struct SimEvent {
-    enum class Type {
-        ShotFired,      // a = tank
-        ProjectileHit,  // a = projectile owner, position = impact
-        TankDamaged,    // a = victim, b = attacker, amount
-        TankDestroyed,  // a = victim, b = attacker
-        TankSpawned,    // a = tank
-        TargetDamaged,  // index = target, b = attacker, amount
-        TargetDestroyed,
-        TargetRespawned,
+    enum class Type : std::uint8_t {
+        ShotFired,       // a = tank, weapon, position = muzzle
+        ProjectileHit,   // a = projectile owner, weapon, position = impact
+        TankDamaged,     // a = victim, b = attacker, amount
+        TankDestroyed,   // a = victim, b = attacker
+        TankSpawned,     // a = tank
+        TargetDamaged,   // index = target, b = attacker, amount
+        TargetDestroyed, // index = target, b = attacker
+        TargetRespawned, // index = target
+        Explosion,       // a = owner, weapon, position, amount = radius
+        Beam,            // a = shooter, weapon, position -> end
+        ShieldBlocked,   // a = protected tank, position
+        Healed,          // a = healed tank, b = healer, amount
+        TankMarked,      // a = marked tank, b = designator's tank
+        PickupCollected, // a = tank, index = PickupType, position
+        DroneDeployed,   // a = owner, position
+        DroneDestroyed,  // a = owner, position
+        AreaEffect,      // a = tank, weapon, position, amount = radius (Repair Field)
+        LoadoutChanged,  // a = tank
+        Last = LoadoutChanged,
     };
+    static constexpr std::uint16_t kNoWeapon = 0xFFFF;
+
     Type type{};
     std::uint32_t a = 0;
     std::uint32_t b = 0;
     std::size_t index = 0;
     float amount = 0.0f;
     glm::vec3 position{0.0f};
+    glm::vec3 end{0.0f};
+    std::uint16_t weapon = kNoWeapon;
 };
+
+enum class LoadoutChange { Applied, Pending, Invalid };
 
 class World {
 public:
-    World(const Defs& defs, const Map& map);
+    World(const Defs& defs, const Map& map, WorldRules rules = {});
 
     // Adds a tank and spawns it immediately. Returns its id, or 0 if the
-    // chassis/weapon ids are unknown.
-    std::uint32_t addTank(const std::string& chassisId, const std::string& weaponId, int team = 0);
+    // loadout names unknown parts (slot rules are the caller's job).
+    std::uint32_t addTank(const Loadout& loadout, int team = 0);
+    // Convenience: the chassis with just a main weapon (tests, tools).
+    std::uint32_t addTank(const std::string& chassisId, const std::string& mainWeaponId, int team = 0);
     void removeTank(std::uint32_t id);
     void setInput(std::uint32_t tankId, const TankInput& input);
+    // Applied at once if the tank is alive inside its spawn zone (a full refit),
+    // otherwise at its next respawn.
+    LoadoutChange requestLoadout(std::uint32_t tankId, const Loadout& loadout);
+    [[nodiscard]] bool inSpawnZone(const Tank& tank) const;
 
     // Advances the simulation by `dt` seconds (call at a fixed rate).
     void step(float dt);
 
-    // Applies one tick of input to a live tank: aim, movement and collisions,
-    // capacitor and cooldown. Returns true if the tank fires this tick (charge
-    // is spent; the caller spawns the projectile). Reads only map geometry and
-    // targets, so clients use it to predict their own tank.
-    bool advanceTank(Tank& tank, const TankInput& input, float dt) const;
+    enum FireFlags : unsigned { kFiredMain = 1, kFiredAlt = 2, kDeployDrone = 4 };
+    // Applies one tick of input to a live tank: aim, active accessory, movement
+    // and collisions, capacitor, cooldowns and ammo. Returns FireFlags for the
+    // shots and deployments it paid for (the caller creates them). Reads only
+    // map geometry and targets, so clients use it to predict their own tank.
+    unsigned advanceTank(Tank& tank, const TankInput& input, float dt) const;
 
     // Client side: mirror server-authoritative target state (blocks movement).
     void setTargetState(std::size_t index, bool alive, float hitPoints);
@@ -140,28 +243,74 @@ public:
     // tanks other than `ignoreTank`, the ground), capped at maxDistance.
     [[nodiscard]] float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDistance,
                                 std::uint32_t ignoreTank = 0) const;
+    // Like raycast but against map geometry only.
+    [[nodiscard]] float raycastStatic(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const;
+
+    [[nodiscard]] bool isEnemy(int teamA, std::uint32_t idA, int teamB, std::uint32_t idB) const;
 
     [[nodiscard]] const std::vector<Tank>& tanks() const { return m_tanks; }
     [[nodiscard]] const Tank* findTank(std::uint32_t id) const;
     [[nodiscard]] const std::vector<Projectile>& projectiles() const { return m_projectiles; }
+    [[nodiscard]] const std::vector<Drone>& drones() const { return m_drones; }
+    [[nodiscard]] const std::vector<Pickup>& pickups() const { return m_pickups; }
     [[nodiscard]] const std::vector<Target>& targets() const { return m_targets; }
     [[nodiscard]] const std::vector<SolidBox>& solids() const { return m_solids; }
     [[nodiscard]] const std::vector<SpawnPoint>& spawnPoints() const { return m_spawns; }
     [[nodiscard]] const Map& map() const { return m_map; }
+    [[nodiscard]] const Defs& defs() const { return m_defs; }
+    [[nodiscard]] const WorldRules& rules() const { return m_rules; }
     [[nodiscard]] std::uint64_t tickCount() const { return m_tick; }
 
     // Events produced by the most recent step().
     [[nodiscard]] const std::vector<SimEvent>& events() const { return m_events; }
 
+    // Test hooks.
+    void setTankState(std::uint32_t id, const glm::vec3& position, float hullYaw);
+    void spawnPickup(PickupType type, const glm::vec3& position);
+
 private:
+    struct HitboxRecord {
+        std::uint32_t id;
+        CollisionBox box;
+        bool alive;
+    };
+    struct RayHit {
+        enum class Kind { None, Ground, Solid, Target, Tank, Drone } kind = Kind::None;
+        std::size_t index = 0;
+        float distance = 0.0f;
+    };
+
     Tank* findTankMutable(std::uint32_t id);
     void spawnTank(Tank& tank);
+    void refit(Tank& tank);
     void stepTank(Tank& tank, const TankInput& input, float dt);
     void moveTank(Tank& tank, float dt) const;
+    void fireWeapon(Tank& tank, int slot, const TankInput& input);
+    void deployDrone(Tank& tank);
+    std::uint32_t findLockTarget(const Tank& shooter, const WeaponDef& weapon) const;
     void recordHitboxHistory();
+    const std::vector<HitboxRecord>* rewoundHitboxes(std::uint32_t rewindTicks) const;
+    RayHit castRay(const glm::vec3& origin, const glm::vec3& dir, float maxDistance, std::uint32_t ignoreTank,
+                   std::uint32_t rewindTicks) const;
     void stepProjectiles(float dt);
+    void stepDrones(float dt);
+    void stepPickups(float dt);
     void stepTargets(float dt);
-    void damageTank(Tank& victim, float amount, std::uint32_t attacker);
+    void updateJamming();
+    void explode(const glm::vec3& center, float radius, float damage, std::uint32_t owner, int team,
+                 const WeaponDef* weapon, std::uint32_t excludeTank);
+    // Damage from `owner` (team `team`) arriving from `source`. Handles friendly
+    // fire, shields and death.
+    void applyDamage(Tank& victim, float amount, std::uint32_t owner, int team, const glm::vec3& source);
+    void damageTarget(std::size_t index, float amount, std::uint32_t owner, const glm::vec3& at);
+    void damageDrone(std::size_t index, float amount, std::uint32_t owner, int team);
+    void killTank(Tank& victim, std::uint32_t attacker);
+    void heal(Tank& tank, float amount, std::uint32_t healer);
+    bool canDamage(std::uint32_t owner, int team, const Tank& victim) const;
+    bool lineOfSight(const glm::vec3& a, const glm::vec3& b) const;
+    float random01();
+    void addPickup(PickupType type, const glm::vec3& position, float timeLeft, int spawner);
+    bool collect(Tank& tank, PickupType type);
 
     // Calls fn(const CollisionBox&) for every box that blocks movement and shots.
     template <class Fn>
@@ -169,25 +318,27 @@ private:
 
     const Defs& m_defs;
     Map m_map;
+    WorldRules m_rules;
     std::vector<SolidBox> m_solids;
     std::vector<Target> m_targets;
     std::vector<SpawnPoint> m_spawns;
+    std::vector<PickupSpawner> m_spawners;
     std::vector<Tank> m_tanks;
     std::vector<TankInput> m_inputs; // parallel to m_tanks
     std::vector<Projectile> m_projectiles;
+    std::vector<Drone> m_drones;
+    std::vector<Pickup> m_pickups;
     std::vector<SimEvent> m_events;
 
-    struct HitboxRecord {
-        std::uint32_t id;
-        CollisionBox box;
-        bool alive;
-    };
     // Tank hitboxes after each recent tick, newest last (key = tick count).
     std::vector<std::pair<std::uint64_t, std::vector<HitboxRecord>>> m_hitboxHistory;
     std::uint32_t m_nextTankId = 1;
     std::uint32_t m_nextProjectileId = 1;
+    std::uint32_t m_nextDroneId = 1;
+    std::uint32_t m_nextPickupId = 1;
     std::size_t m_nextSpawn = 0;
     std::uint64_t m_tick = 0;
+    std::uint32_t m_rng = 0x2545F491u;
 };
 
 } // namespace tg::sim

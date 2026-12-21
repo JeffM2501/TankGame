@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@ struct SDL_GPUDevice;
 struct SDL_GPUBuffer;
 struct SDL_GPUGraphicsPipeline;
 struct SDL_GPUTexture;
+struct SDL_GPUCommandBuffer;
 
 namespace tg::render {
 
@@ -46,6 +48,8 @@ struct MeshData {
 MeshData makeCube();
 // Square in the XZ plane, centred, facing +Y.
 MeshData makeGroundPlane(float halfSize);
+// Unit-diameter UV sphere centred on the origin.
+MeshData makeSphere(int segments = 16, int rings = 10);
 
 class Renderer {
 public:
@@ -63,7 +67,8 @@ public:
     // Drawable size in pixels.
     [[nodiscard]] glm::ivec2 pixelSize() const;
 
-    // Queue draws for this frame.
+    // Queue draws for this frame. Colours with alpha < 1 are drawn after the
+    // opaque ones, blended, back to front, without writing depth.
     void drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& color, Material material = Material::Lit,
                   float gridCellSize = 2.0f);
     // Screen-space rectangle in pixels (origin top-left).
@@ -71,6 +76,15 @@ public:
 
     // Renders queued draws and presents. Returns false on a fatal GPU error.
     bool render(const glm::mat4& viewProj, const glm::vec3& cameraPos);
+
+    // Called each frame after the scene and HUD pass has ended, before submit,
+    // to draw a UI layer on top (it records its own passes, loading the target).
+    using LayerCallback = std::function<void(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target,
+                                             std::uint32_t width, std::uint32_t height)>;
+    void setUiLayer(LayerCallback callback) { m_uiLayer = std::move(callback); }
+
+    [[nodiscard]] SDL_GPUDevice* device() const { return m_device; }
+    [[nodiscard]] SDL_Window* window() const { return m_window; }
 
     glm::vec3 skyColor{0.55f, 0.68f, 0.82f};
     glm::vec3 lightDirection{-0.4f, -0.8f, -0.45f};
@@ -98,8 +112,10 @@ private:
 
     SDL_Window* m_window = nullptr;
     SDL_GPUDevice* m_device = nullptr;
+    LayerCallback m_uiLayer;
     SDL_GPUGraphicsPipeline* m_worldPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_overlayPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_transparentPipeline = nullptr;
     SDL_GPUTexture* m_depth = nullptr;
     std::uint32_t m_depthWidth = 0;
     std::uint32_t m_depthHeight = 0;
@@ -107,6 +123,7 @@ private:
     std::vector<GpuMesh> m_meshes;
     MeshId m_quad = kInvalidMesh;
     std::vector<DrawItem> m_draws;
+    std::vector<DrawItem> m_transparent;
     std::vector<RectItem> m_rects;
 };
 

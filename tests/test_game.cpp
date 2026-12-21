@@ -62,7 +62,10 @@ void checkSameTanks(const std::vector<sim::Tank>& a, const std::vector<sim::Tank
     for (std::size_t i = 0; i < a.size(); ++i) {
         CHECK(a[i].id == b[i].id);
         CHECK(a[i].chassis == b[i].chassis);
-        CHECK(a[i].mainWeapon == b[i].mainWeapon);
+        CHECK(a[i].loadout == b[i].loadout);
+        CHECK(a[i].weapons == b[i].weapons);
+        CHECK(a[i].active == b[i].active);
+        CHECK(a[i].stats.maxHitPoints == b[i].stats.maxHitPoints);
         CHECK(a[i].team == b[i].team);
         CHECK(a[i].position == b[i].position);
         CHECK(a[i].velocity == b[i].velocity);
@@ -73,7 +76,11 @@ void checkSameTanks(const std::vector<sim::Tank>& a, const std::vector<sim::Tank
         CHECK(a[i].alive == b[i].alive);
         CHECK(a[i].hitPoints == b[i].hitPoints);
         CHECK(a[i].charge == b[i].charge);
-        CHECK(a[i].fireCooldown == b[i].fireCooldown);
+        CHECK(a[i].cooldown == b[i].cooldown);
+        CHECK(a[i].ammo == b[i].ammo);
+        CHECK(a[i].activeOn == b[i].activeOn);
+        CHECK(a[i].shieldUp == b[i].shieldUp);
+        CHECK(a[i].markedTimer == b[i].markedTimer);
         CHECK(a[i].respawnTimer == b[i].respawnTimer);
     }
 }
@@ -87,7 +94,7 @@ void checkSameProjectiles(const std::vector<sim::Projectile>& a, const std::vect
         CHECK(a[i].position == b[i].position);
         CHECK(a[i].velocity == b[i].velocity);
         CHECK(a[i].timeLeft == b[i].timeLeft);
-        CHECK(a[i].damage == b[i].damage);
+        CHECK(a[i].weapon == b[i].weapon);
         CHECK(a[i].radius == b[i].radius);
     }
 }
@@ -128,7 +135,12 @@ private:
 
 net::Hello makeHello(const std::string& chassis = "medium")
 {
-    return {net::kProtocolVersion, "tester", chassis, "blaster"};
+    net::Hello hello;
+    hello.protocolVersion = net::kProtocolVersion;
+    hello.playerName = "tester";
+    hello.loadout.chassis = chassis;
+    hello.loadout.main = "blaster";
+    return hello;
 }
 
 } // namespace
@@ -148,7 +160,8 @@ TEST_CASE("Input quantization is stable")
     CHECK(back.turn == -1.0f);
     CHECK(back.aimYaw == 1.25f);
     CHECK(back.fire);
-    CHECK_FALSE(back.jump);
+    CHECK_FALSE(back.fireAlt);
+    CHECK_FALSE(back.active);
     // Quantizing what the server will see gives the same frame again.
     CHECK(quantize(back) == q);
 
@@ -315,11 +328,90 @@ TEST_CASE("Server rejects bad hellos")
     room.tick();
 }
 
+TEST_CASE("Server validates loadouts in hellos and loadout requests")
+{
+    const GameData& d = gameData();
+    ServerRoom room(d.defs, d.map, {"proving_ground", d.hash});
+
+    room.onConnect(1);
+    net::Hello illegal = makeHello("light");
+    illegal.loadout.main = "laser"; // not available on light
+    room.onPacket(1, net::encode(illegal));
+    auto out = room.takeOutgoing();
+    REQUIRE(out.size() == 1);
+    const auto reject = net::decodeReject(out[0].bytes);
+    REQUIRE(reject);
+    CHECK(reject->reason.find("invalid loadout") != std::string::npos);
+
+    room.onConnect(2);
+    room.onPacket(2, net::encode(makeHello("medium")));
+    out = room.takeOutgoing();
+    const auto welcome = net::decodeWelcome(out.at(0).bytes);
+    REQUIRE(welcome);
+    CHECK(welcome->teams == 2);
+    room.tick(); // spawns in its zone
+
+    auto request = [&](const sim::Loadout& l) {
+        room.onPacket(2, net::encode(net::LoadoutRequest{toWire(l)}));
+        for (const auto& packet : room.takeOutgoing())
+            if (net::peekType(packet.bytes) == net::MessageType::LoadoutResult)
+                return net::decodeLoadoutResult(packet.bytes);
+        return std::optional<net::LoadoutResult>{};
+    };
+    auto result = request(d.defs.presets.at("sniper").loadout);
+    REQUIRE(result);
+    CHECK(result->status == net::LoadoutResult::Status::Applied);
+    const sim::Tank* t = room.world().findTank(welcome->tankId);
+    REQUIRE(t);
+    CHECK(t->weapons[0]->id == "laser");
+
+    result = request({"light", "laser", "", {}, ""});
+    REQUIRE(result);
+    CHECK(result->status == net::LoadoutResult::Status::Refused);
+    CHECK(t->weapons[0]->id == "laser");
+}
+
+TEST_CASE("Snapshots carry drones, pickups and combat state")
+{
+    const GameData& d = gameData();
+    sim::World world(d.defs, d.map);
+    const std::uint32_t a = world.addTank({"heavy", "rockets", "repairfield", {"armor"}, "droneturret"}, 0);
+    const std::uint32_t b = world.addTank({"medium", "machinegun", "designator", {}, "jamming"}, 1);
+    world.step(kDt);
+    const WorldSnapshot first = captureSnapshot(world, {});
+
+    sim::TankInput press;
+    press.active = true;
+    press.fire = true;
+    world.setInput(a, press);
+    world.setInput(b, press);
+    world.step(kDt);
+    world.spawnPickup(sim::PickupType::Ammo, {10, 0, 10});
+    world.step(kDt);
+    const WorldSnapshot second = captureSnapshot(world, world.events());
+    REQUIRE(second.drones.size() == 1);
+    REQUIRE_FALSE(second.pickups.empty());
+
+    for (const WorldSnapshot* baseline : {static_cast<const WorldSnapshot*>(nullptr), &first}) {
+        const auto bytes = encodeSnapshot({second.tick, baseline ? baseline->tick : 0, 0}, second, baseline);
+        const auto back = decodeSnapshot(bytes, baseline, d.defs);
+        REQUIRE(back);
+        checkSameTanks(back->tanks, second.tanks);
+        REQUIRE(back->drones.size() == 1);
+        CHECK(back->drones[0].id == second.drones[0].id);
+        CHECK(back->drones[0].owner == a);
+        CHECK(back->drones[0].position == second.drones[0].position);
+        REQUIRE(back->pickups.size() == second.pickups.size());
+        CHECK(back->pickups[0].type == second.pickups[0].type);
+        CHECK(back->pickups[0].position == second.pickups[0].position);
+    }
+}
+
 TEST_CASE("Client prediction converges with the server over a lossy link")
 {
     const GameData& d = gameData();
     ServerRoom room(d.defs, d.map, {"proving_ground", d.hash});
-    room.addBot("heavy", "blaster");
+    room.addBot("heavy");
     ClientSession client(d.defs, makeHello());
 
     FakeLink up(5, 10);   // client -> server: ~83 ms, 10% loss
@@ -384,9 +476,10 @@ TEST_CASE("Bots drive and shoot without a human")
 {
     const GameData& d = gameData();
     ServerRoom room(d.defs, d.map, {"proving_ground", d.hash, 2});
-    for (const char* chassis : {"light", "medium", "heavy", "medium"})
-        REQUIRE(room.addBot(chassis, "blaster") != 0);
-    CHECK(room.addBot("hovercraft", "blaster") == 0);
+    // Every role preset and starter build.
+    for (const char* build : {"scout", "support", "sniper", "tank", "light", "medium", "heavy", "medium"})
+        REQUIRE(room.addBot(build) != 0);
+    CHECK(room.addBot("hovercraft") == 0);
 
     int shots = 0;
     for (int i = 0; i < 60 * 20; ++i) {
@@ -394,11 +487,11 @@ TEST_CASE("Bots drive and shoot without a human")
         for (const sim::SimEvent& e : room.world().events())
             shots += e.type == sim::SimEvent::Type::ShotFired;
     }
-    CHECK(room.world().tanks().size() == 4);
+    CHECK(room.world().tanks().size() == 8);
     CHECK(shots > 0);
     int teams[2] = {0, 0};
     for (const sim::Tank& t : room.world().tanks())
         ++teams[t.team];
-    CHECK(teams[0] == 2);
-    CHECK(teams[1] == 2);
+    CHECK(teams[0] == 4);
+    CHECK(teams[1] == 4);
 }

@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -33,7 +34,9 @@ struct Options {
     std::uint64_t maxTicks = 0; // 0 = run until Ctrl+C
     std::string map = "proving_ground";
     int bots = 0;
-    std::string botChassis = "medium";
+    std::string botLoadout; // preset or chassis id; empty = cycle through all
+    int teams = 2;
+    bool friendlyFire = false;
     tg::net::LinkSimulation link;
     bool verbose = false;
 };
@@ -61,8 +64,13 @@ bool parseOptions(int argc, char** argv, Options& opt)
         } else if (arg == "--bots" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.bots))
                 return false;
-        } else if (arg == "--bot-chassis" && hasValue) {
-            opt.botChassis = argv[++i];
+        } else if (arg == "--bot-loadout" && hasValue) {
+            opt.botLoadout = argv[++i];
+        } else if (arg == "--teams" && hasValue) {
+            if (!parseNumber(std::string_view(argv[++i]), opt.teams) || opt.teams < 1 || opt.teams > 4)
+                return false;
+        } else if (arg == "--friendly-fire") {
+            opt.friendlyFire = true;
         } else if (arg == "--sim-latency" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.link.latencyMs))
                 return false;
@@ -87,7 +95,8 @@ int main(int argc, char** argv)
 {
     Options opt;
     if (!parseOptions(argc, argv, opt)) {
-        std::fputs("usage: server [--port N] [--map NAME|FILE] [--bots N] [--bot-chassis ID] [--ticks N]\n"
+        std::fputs("usage: server [--port N] [--map NAME|FILE] [--teams 1-4] [--friendly-fire]\n"
+                   "              [--bots N] [--bot-loadout PRESET|CHASSIS] [--ticks N]\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT] [-v]\n",
                    stderr);
         return 2;
@@ -116,12 +125,28 @@ int main(int argc, char** argv)
     tg::game::RoomConfig config;
     config.mapName = mapPath.stem().string();
     config.contentHash = *contentHash;
+    config.teams = opt.teams;
+    config.friendlyFire = opt.friendlyFire;
     tg::game::ServerRoom room(*defs, *map, config);
-    for (int i = 0; i < opt.bots; ++i)
-        if (room.addBot(opt.botChassis, "blaster") == 0)
-            TG_WARN("could not add bot with chassis '{}'", opt.botChassis);
-    TG_INFO("map '{}' by {} ({}): {} solids, {} targets, {} bots", map->name, map->author, map->license,
-            room.world().solids().size(), room.world().targets().size(), opt.bots);
+
+    // Bots cycle through the role presets and starter builds unless told otherwise.
+    std::vector<std::string> botBuilds;
+    if (!opt.botLoadout.empty())
+        botBuilds.push_back(opt.botLoadout);
+    else {
+        for (const auto& [id, preset] : defs->presets)
+            botBuilds.push_back(id);
+        for (const auto& [id, chassis] : defs->chassis)
+            botBuilds.push_back(id);
+    }
+    for (int i = 0; i < opt.bots; ++i) {
+        const std::string& build = botBuilds[static_cast<std::size_t>(i) % botBuilds.size()];
+        if (room.addBot(build) == 0)
+            TG_WARN("could not add bot with loadout '{}'", build);
+    }
+    TG_INFO("map '{}' by {} ({}): {} solids, {} targets, {} pickups, {} bots; {} teams{}", map->name, map->author,
+            map->license, room.world().solids().size(), room.world().targets().size(), room.world().pickups().size(),
+            opt.bots, opt.teams, opt.friendlyFire ? ", friendly fire" : "");
 
     tg::net::EnetLibrary enet;
     tg::net::EnetServerTransport transport;
