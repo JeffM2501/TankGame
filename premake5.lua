@@ -180,6 +180,13 @@ project "render"
         buildaction "None"
     filter {}
 
+-- Positional sound effects: a software mixer on an SDL3 audio stream.
+project "audio"
+    kind "StaticLib"
+    warnings "Extra"
+    includedirs { "src", "vendor/glm", SDL_INSTALL .. "/include" }
+    files { "src/audio/**.h", "src/audio/**.cpp" }
+
 -- RmlUi integration: context, documents, input routing and drawing.
 project "ui"
     kind "StaticLib"
@@ -228,7 +235,7 @@ project "client"
     files { "src/client/**.h", "src/client/**.cpp" }
     defines { "RMLUI_STATIC_LIB" }
     includedirs { "vendor/RmlUi/Include" }
-    links { "game", "ui", "render", "net", "sim", "rmlui", "freetype" }
+    links { "game", "ui", "audio", "render", "net", "sim", "rmlui", "freetype" }
     -- Compiles src/render/shaders/*.hlsl to DXIL/SPIR-V next to the executable (skips up-to-date files).
     filter "system:windows"
         prebuildcommands { 'python "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }

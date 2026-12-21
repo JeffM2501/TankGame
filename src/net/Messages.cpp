@@ -86,6 +86,9 @@ std::vector<std::uint8_t> encode(const Welcome& msg)
     out.writeBytes(msg.contentHash.bytes);
     out.writeU8(msg.teams);
     out.writeBool(msg.friendlyFire);
+    out.writeU8(msg.mode);
+    out.writeU16(msg.scoreLimit);
+    out.writeF32(msg.timeLimit);
     return out.data();
 }
 
@@ -181,6 +184,9 @@ std::optional<Welcome> decodeWelcome(std::span<const std::uint8_t> packet)
     in.readBytes(msg.contentHash.bytes);
     msg.teams = in.readU8();
     msg.friendlyFire = in.readBool();
+    msg.mode = in.readU8();
+    msg.scoreLimit = in.readU16();
+    msg.timeLimit = in.readF32();
     return finish(in, std::move(msg));
 }
 

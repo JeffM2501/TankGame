@@ -40,10 +40,40 @@ struct TankInput {
 inline constexpr std::uint32_t kMaxRewindTicks = 20;
 inline constexpr int kWeaponSlots = 2; // main, alternate
 
-// Room rules that change how the simulation treats tanks.
+// Room rules that change how the simulation treats tanks. The World makes
+// them consistent: free-for-all always has 1 team, and 1 team means free-for-all.
 struct WorldRules {
     int teams = 2;             // 1 = free-for-all (everyone is an enemy)
     bool friendlyFire = false; // teammates can damage each other
+    GameMode mode = GameMode::TeamDeathmatch;
+    int scoreLimit = 0;        // see ModeLimits; 0 = none
+    float timeLimit = 0.0f;    // seconds; 0 = none
+};
+
+enum class MatchPhase : std::uint8_t { Playing = 0, Intermission = 1 };
+
+struct MatchState {
+    MatchPhase phase = MatchPhase::Playing;
+    float elapsed = 0.0f;          // seconds played in this match
+    float intermissionLeft = 0.0f; // seconds until the next match starts
+    std::array<int, kMaxTeams> teamScores{};
+    int winnerTeam = -1;           // last match's winning team, -1 = none or draw
+    std::uint32_t winnerTank = 0;  // last free-for-all match's winner, 0 = draw
+    std::uint32_t number = 1;      // counts matches played in this room
+
+    bool operator==(const MatchState&) const = default;
+};
+
+struct Flag {
+    enum class State : std::uint8_t { Home = 0, Carried = 1, Dropped = 2 };
+    int team = 0;
+    glm::vec3 home{0.0f};     // base: where it returns to and where its team captures
+    glm::vec3 position{0.0f}; // bottom of the pole
+    State state = State::Home;
+    std::uint32_t carrier = 0;
+    float returnTimer = 0.0f; // while dropped
+
+    bool operator==(const Flag&) const = default;
 };
 
 // Stats derived from the loadout (chassis + passive accessories).
@@ -59,6 +89,13 @@ struct TankStats {
 struct Tank {
     std::uint32_t id = 0;
     int team = 0;
+    std::string name; // player or bot name (set by the server)
+
+    // Match statistics.
+    int score = 0;
+    int kills = 0;
+    int deaths = 0;
+    int captures = 0;
 
     // Build. The pointers and stats are derived from `loadout` (see applyLoadout).
     Loadout loadout;
@@ -194,7 +231,13 @@ struct SimEvent {
         DroneDestroyed,  // a = owner, position
         AreaEffect,      // a = tank, weapon, position, amount = radius (Repair Field)
         LoadoutChanged,  // a = tank
-        Last = LoadoutChanged,
+        FlagTaken,       // a = tank, index = flag's team, position
+        FlagDropped,     // a = tank that dropped it, index = flag's team, position
+        FlagReturned,    // a = tank that returned it (0 = timed out), index = flag's team
+        FlagCaptured,    // a = tank, index = captured flag's team, b = capturing team
+        MatchEnded,      // a = winning tank (free-for-all), index = winning team + 1 (0 = none/draw)
+        MatchStarted,    // index = match number
+        Last = MatchStarted,
     };
     static constexpr std::uint16_t kNoWeapon = 0xFFFF;
 
@@ -239,6 +282,8 @@ public:
     // Client side: mirror server-authoritative target state (blocks movement).
     void setTargetState(std::size_t index, bool alive, float hitPoints);
 
+    void setTankName(std::uint32_t id, std::string name);
+
     // Distance along the ray to the first solid hit (map boxes, live targets,
     // tanks other than `ignoreTank`, the ground), capped at maxDistance.
     [[nodiscard]] float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDistance,
@@ -259,6 +304,11 @@ public:
     [[nodiscard]] const Map& map() const { return m_map; }
     [[nodiscard]] const Defs& defs() const { return m_defs; }
     [[nodiscard]] const WorldRules& rules() const { return m_rules; }
+    [[nodiscard]] const MatchState& match() const { return m_match; }
+    [[nodiscard]] const std::vector<Flag>& flags() const { return m_flags; }
+    [[nodiscard]] bool playing() const { return m_match.phase == MatchPhase::Playing; }
+    // Flag carried by this tank, or nullptr.
+    [[nodiscard]] const Flag* carriedFlag(std::uint32_t tankId) const;
     [[nodiscard]] std::uint64_t tickCount() const { return m_tick; }
 
     // Events produced by the most recent step().
@@ -266,6 +316,8 @@ public:
 
     // Test hooks.
     void setTankState(std::uint32_t id, const glm::vec3& position, float hullYaw);
+    void setTeamScore(int team, int score);
+    void endMatchNow(); // as if the time limit ran out
     void spawnPickup(PickupType type, const glm::vec3& position);
 
 private:
@@ -312,6 +364,16 @@ private:
     void addPickup(PickupType type, const glm::vec3& position, float timeLeft, int spawner);
     bool collect(Tank& tank, PickupType type);
 
+    // Match flow.
+    void stepMatch(float dt);
+    void stepFlags(float dt);
+    void dropFlag(const Tank& tank);
+    void returnFlag(Flag& flag, std::uint32_t by);
+    void scoreKill(Tank& victim, std::uint32_t attacker);
+    void checkMatchEnd();
+    void endMatch();
+    void startMatch();
+
     // Calls fn(const CollisionBox&) for every box that blocks movement and shots.
     template <class Fn>
     void forEachBlocker(Fn&& fn) const;
@@ -329,6 +391,8 @@ private:
     std::vector<Drone> m_drones;
     std::vector<Pickup> m_pickups;
     std::vector<SimEvent> m_events;
+    MatchState m_match;
+    std::vector<Flag> m_flags;
 
     // Tank hitboxes after each recent tick, newest last (key = tick count).
     std::vector<std::pair<std::uint64_t, std::vector<HitboxRecord>>> m_hitboxHistory;

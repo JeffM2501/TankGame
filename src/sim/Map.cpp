@@ -59,6 +59,12 @@ bool parseEntity(const Json& j, std::size_t index, MapEntity& e, std::string* er
             pickup.respawnTime = jsonGetOr(*p, "respawn", pickup.respawnTime);
             e.pickup = pickup;
         }
+        if (const auto f = j.find("flag"); f != j.end()) {
+            FlagComponent flag{jsonGetOr(*f, "team", 0)};
+            if (flag.team < 0 || flag.team >= 4)
+                return fail(error, label + ": flag team must be 0-3");
+            e.flag = flag;
+        }
         if (const auto t = j.find("target"); t != j.end()) {
             if (!e.box)
                 return fail(error, label + ": target needs a box");

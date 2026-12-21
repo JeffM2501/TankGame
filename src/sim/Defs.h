@@ -5,6 +5,7 @@
 
 #include <glm/vec3.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -124,6 +125,35 @@ struct MovementDef {
     float stepHeight = 0.35f;  // ledges this high are climbed without jumping
 };
 
+// Game modes. Free-for-all has one "team" (everyone is an enemy); the others
+// have 2 to kMaxTeams teams.
+enum class GameMode : std::uint8_t { FreeForAll = 0, TeamDeathmatch = 1, CaptureTheFlag = 2 };
+inline constexpr int kGameModeCount = 3;
+inline constexpr int kMaxTeams = 4;
+
+// "ffa", "tdm", "ctf" and back.
+[[nodiscard]] const char* modeId(GameMode mode);
+[[nodiscard]] const char* modeName(GameMode mode); // "Free-for-all"...
+[[nodiscard]] std::optional<GameMode> parseMode(const std::string& id);
+[[nodiscard]] const char* teamName(int team); // "Red", "Blue", "Green", "Yellow"
+
+struct ModeLimits {
+    int scoreLimit = 0;      // kills (FFA, TDM) or captures (CTF); 0 = none
+    float timeLimit = 0.0f;  // seconds; 0 = none
+};
+
+// Match flow and capture-the-flag tuning (defs/modes.json).
+struct MatchRules {
+    float intermission = 10.0f;   // seconds between matches
+    float flagRadius = 3.0f;      // how close a tank must get to take, return or capture a flag
+    float flagReturnTime = 30.0f; // a dropped flag goes home after this long
+    int captureScore = 5;         // personal score for a capture (kills are 1)
+    int returnScore = 1;          // personal score for returning your own flag
+    ModeLimits limits[kGameModeCount] = {{20, 600.0f}, {50, 600.0f}, {3, 900.0f}};
+
+    [[nodiscard]] const ModeLimits& defaultsFor(GameMode mode) const { return limits[static_cast<int>(mode)]; }
+};
+
 // A tank build: chassis, two weapons and accessories (by id).
 struct Loadout {
     std::string chassis;
@@ -151,6 +181,7 @@ struct Defs {
     std::map<std::string, LoadoutPreset> presets;
     MovementDef movement;
     PickupRules pickups;
+    MatchRules match;
 
     Defs() = default;
     Defs(const Defs& other) { *this = other; }
@@ -173,7 +204,7 @@ struct Defs {
 // slots, no duplicates. Returns an empty string if valid, else the reason.
 std::string validateLoadout(const Defs& defs, const Loadout& loadout);
 
-// Loads defs/{chassis,weapons,accessories,loadouts,movement}.json from dataDir.
+// Loads defs/{chassis,weapons,accessories,loadouts,movement,modes}.json from dataDir.
 std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* error = nullptr);
 
 // The files loadDefs reads, relative to dataDir (for content hashing).

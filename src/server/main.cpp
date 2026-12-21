@@ -35,8 +35,11 @@ struct Options {
     std::string map = "proving_ground";
     int bots = 0;
     std::string botLoadout; // preset or chassis id; empty = cycle through all
-    int teams = 2;
+    int teams = 0; // 0 = the mode's default (2 for team modes)
     bool friendlyFire = false;
+    std::string mode;       // ffa, tdm, ctf; empty = tdm (ffa with --teams 1)
+    int scoreLimit = -1;    // -1 = defs/modes.json default, 0 = none
+    double timeLimitMinutes = -1.0;
     tg::net::LinkSimulation link;
     bool verbose = false;
 };
@@ -69,6 +72,14 @@ bool parseOptions(int argc, char** argv, Options& opt)
         } else if (arg == "--teams" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.teams) || opt.teams < 1 || opt.teams > 4)
                 return false;
+        } else if (arg == "--mode" && hasValue) {
+            opt.mode = argv[++i];
+        } else if (arg == "--score-limit" && hasValue) {
+            if (!parseNumber(std::string_view(argv[++i]), opt.scoreLimit) || opt.scoreLimit < 0)
+                return false;
+        } else if (arg == "--time-limit" && hasValue) {
+            if (!parseNumber(std::string_view(argv[++i]), opt.timeLimitMinutes) || opt.timeLimitMinutes < 0.0)
+                return false;
         } else if (arg == "--friendly-fire") {
             opt.friendlyFire = true;
         } else if (arg == "--sim-latency" && hasValue) {
@@ -95,7 +106,8 @@ int main(int argc, char** argv)
 {
     Options opt;
     if (!parseOptions(argc, argv, opt)) {
-        std::fputs("usage: server [--port N] [--map NAME|FILE] [--teams 1-4] [--friendly-fire]\n"
+        std::fputs("usage: server [--port N] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]\n"
+                   "              [--score-limit N] [--time-limit MINUTES]   (0 = no limit)\n"
                    "              [--bots N] [--bot-loadout PRESET|CHASSIS] [--ticks N]\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT] [-v]\n",
                    stderr);
@@ -122,11 +134,35 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    // Mode and teams: free-for-all has one team, the team modes 2-4.
+    tg::sim::GameMode mode = opt.teams == 1 ? tg::sim::GameMode::FreeForAll : tg::sim::GameMode::TeamDeathmatch;
+    if (!opt.mode.empty()) {
+        const auto parsed = tg::sim::parseMode(opt.mode);
+        if (!parsed) {
+            TG_ERROR("unknown mode '{}' (ffa, tdm or ctf)", opt.mode);
+            return 2;
+        }
+        mode = *parsed;
+    }
+    int teams = mode == tg::sim::GameMode::FreeForAll ? 1 : (opt.teams == 0 ? 2 : opt.teams);
+    if (mode != tg::sim::GameMode::FreeForAll && teams < 2) {
+        TG_ERROR("{} needs 2-4 teams", tg::sim::modeName(mode));
+        return 2;
+    }
+    if (const std::string why = tg::game::checkMapForMode(*map, mode, teams); !why.empty()) {
+        TG_ERROR("{}", why);
+        return 1;
+    }
+    const tg::sim::ModeLimits& limits = defs->match.defaultsFor(mode);
+
     tg::game::RoomConfig config;
     config.mapName = mapPath.stem().string();
     config.contentHash = *contentHash;
-    config.teams = opt.teams;
+    config.teams = teams;
     config.friendlyFire = opt.friendlyFire;
+    config.mode = mode;
+    config.scoreLimit = opt.scoreLimit >= 0 ? opt.scoreLimit : limits.scoreLimit;
+    config.timeLimit = opt.timeLimitMinutes >= 0.0 ? static_cast<float>(opt.timeLimitMinutes * 60.0) : limits.timeLimit;
     tg::game::ServerRoom room(*defs, *map, config);
 
     // Bots cycle through the role presets and starter builds unless told otherwise.
@@ -144,9 +180,12 @@ int main(int argc, char** argv)
         if (room.addBot(build) == 0)
             TG_WARN("could not add bot with loadout '{}'", build);
     }
-    TG_INFO("map '{}' by {} ({}): {} solids, {} targets, {} pickups, {} bots; {} teams{}", map->name, map->author,
+    TG_INFO("map '{}' by {} ({}): {} solids, {} targets, {} pickups, {} flags, {} bots", map->name, map->author,
             map->license, room.world().solids().size(), room.world().targets().size(), room.world().pickups().size(),
-            opt.bots, opt.teams, opt.friendlyFire ? ", friendly fire" : "");
+            room.world().flags().size(), opt.bots);
+    TG_INFO("{}, {} team{}{}; score limit {}, time limit {}", tg::sim::modeName(mode), teams, teams == 1 ? "" : "s",
+            opt.friendlyFire ? ", friendly fire" : "", config.scoreLimit == 0 ? std::string("none") : std::to_string(config.scoreLimit),
+            config.timeLimit == 0.0f ? std::string("none") : std::to_string(static_cast<int>(config.timeLimit / 60.0f + 0.5f)) + " min");
 
     tg::net::EnetLibrary enet;
     tg::net::EnetServerTransport transport;

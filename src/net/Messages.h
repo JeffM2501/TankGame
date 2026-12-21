@@ -60,6 +60,9 @@ struct Welcome {
     ContentHash contentHash; // defs + map; client must have identical data
     std::uint8_t teams = 2;  // 1 = free-for-all
     bool friendlyFire = false;
+    std::uint8_t mode = 1;   // sim::GameMode
+    std::uint16_t scoreLimit = 0; // 0 = none
+    float timeLimit = 0.0f;       // seconds, 0 = none
 };
 
 struct Reject {

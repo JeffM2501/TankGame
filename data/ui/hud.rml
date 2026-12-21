@@ -28,6 +28,40 @@
             font-size: 22dp; font-weight: bold; color: #ffffff;
         }
         #hint { position: absolute; right: 20dp; bottom: 20dp; font-size: 13dp; color: #c7d0d6cc; text-align: right; }
+
+        /* Match bar: top centre. */
+        #matchbar { position: absolute; left: 0; right: 0; top: 14dp; text-align: center; }
+        #matchbar .mode { font-size: 12dp; color: #b9c6cf; letter-spacing: 1dp; }
+        #scores { display: inline-block; margin-top: 4dp; }
+        .team {
+            display: inline-block; margin: 0 4dp; padding: 3dp 12dp; min-width: 64dp;
+            background-color: #0d141a99; border-radius: 4dp; border-bottom: 3dp #ffffff;
+        }
+        .team.mine { background-color: #1e2c38cc; }
+        .tname { font-size: 12dp; font-weight: bold; }
+        .tscore { font-size: 22dp; font-weight: bold; color: #ffffff; margin-left: 6dp; }
+        .tflag { display: block; font-size: 11dp; color: #ffcf5a; }
+        #clock { font-size: 18dp; font-weight: bold; color: #ffffff; margin-top: 3dp; }
+        #standing { font-size: 14dp; color: #dfe7ec; margin-top: 2dp; }
+
+        /* Match result. */
+        #banner { position: absolute; left: 0; right: 0; top: 22%; text-align: center; }
+        #banner h1 { font-size: 40dp; color: #ffffff; }
+        #banner .sub { font-size: 16dp; color: #c7d0d6; margin-top: 6dp; }
+
+        /* Scoreboard: held key, or between matches. */
+        #board {
+            position: absolute; left: 50%; top: 34%; width: 620dp; margin-left: -310dp;
+            padding: 12dp 16dp; background-color: #0d141ae6; border-radius: 6dp;
+        }
+        .brow { display: flex; height: 22dp; align-items: center; font-size: 14dp; }
+        .brow.head { color: #93a0aa; font-size: 12dp; font-weight: bold; border-bottom: 1dp #2c3d4a; margin-bottom: 4dp; }
+        .brow.me { background-color: #24415c; }
+        .brow.dead .bname { color: #8b98a2; }
+        .cname { flex: 1; padding-left: 8dp; white-space: nowrap; overflow: hidden; }
+        .cteam { width: 70dp; font-weight: bold; }
+        .cnum { width: 64dp; text-align: right; padding-right: 8dp; }
+        .carrier { color: #ffcf5a; font-weight: bold; }
     </style>
 </head>
 <body data-model="hud">
@@ -60,5 +94,41 @@
         </div>
     </div>
     <div id="hint">{{ hint }}</div>
+
+    <div id="matchbar" data-if="mode_name != ''">
+        <div class="mode">{{ mode_name }} - {{ goal }}</div>
+        <div id="scores" data-if="show_teams">
+            <div data-for="t : teams" class="team" data-class-mine="t.mine" data-style-border-bottom-color="t.color">
+                <span class="tname" data-style-color="t.color">{{ t.name }}</span><span class="tscore">{{ t.score }}</span>
+                <span class="tflag" data-if="t.flag != ''">{{ t.flag }}</span>
+            </div>
+        </div>
+        <div id="clock" data-if="clock != ''">{{ clock }}</div>
+        <div id="standing" data-if="standing != ''">{{ standing }}</div>
+    </div>
+
+    <div id="banner" data-if="banner != ''">
+        <h1>{{ banner }}</h1>
+        <div class="sub">{{ banner_sub }}</div>
+    </div>
+
+    <div id="board" data-if="board_visible">
+        <div class="brow head">
+            <div class="cname">Player</div>
+            <div class="cteam" data-if="show_teams">Team</div>
+            <div class="cnum">Score</div>
+            <div class="cnum">Kills</div>
+            <div class="cnum">Deaths</div>
+            <div class="cnum" data-if="show_captures">Caps</div>
+        </div>
+        <div data-for="r : board" class="brow" data-class-me="r.me" data-class-dead="!r.alive">
+            <div class="cname bname">{{ r.name }}<span class="carrier" data-if="r.carrier"> (flag)</span></div>
+            <div class="cteam" data-if="show_teams" data-style-color="r.color">{{ r.team }}</div>
+            <div class="cnum">{{ r.score }}</div>
+            <div class="cnum">{{ r.kills }}</div>
+            <div class="cnum">{{ r.deaths }}</div>
+            <div class="cnum" data-if="show_captures">{{ r.captures }}</div>
+        </div>
+    </div>
 </body>
 </rml>

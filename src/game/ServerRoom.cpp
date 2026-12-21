@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <limits>
+#include <optional>
 
 namespace tg::game {
 
@@ -29,12 +31,50 @@ float wrapAngle(float a)
     return a - glm::pi<float>();
 }
 
+sim::WorldRules rulesFor(const RoomConfig& c)
+{
+    sim::WorldRules r;
+    r.teams = std::max(1, c.teams);
+    r.friendlyFire = c.friendlyFire;
+    r.mode = c.mode;
+    r.scoreLimit = c.scoreLimit;
+    r.timeLimit = c.timeLimit;
+    return r;
+}
+
+float horizontalDistance(const glm::vec3& a, const glm::vec3& b)
+{
+    return glm::length(glm::vec2(a.x - b.x, a.z - b.z));
+}
+
 } // namespace
 
-ServerRoom::ServerRoom(const sim::Defs& defs, const sim::Map& map, RoomConfig config)
-    : m_defs(defs), m_config(std::move(config)),
-      m_world(defs, map, sim::WorldRules{std::max(1, m_config.teams), m_config.friendlyFire})
+std::string checkMapForMode(const sim::Map& map, sim::GameMode mode, int teams)
 {
+    if (mode != sim::GameMode::CaptureTheFlag)
+        return {};
+    for (int team = 0; team < teams; ++team) {
+        const bool found = std::any_of(map.entities.begin(), map.entities.end(),
+                                       [&](const sim::MapEntity& e) { return e.flag && e.flag->team == team; });
+        if (!found)
+            return "map '" + map.name + "' has no flag base for team " + std::to_string(team) + " (" +
+                   sim::teamName(team) + ")";
+    }
+    return {};
+}
+
+ServerRoom::ServerRoom(const sim::Defs& defs, const sim::Map& map, RoomConfig config)
+    : m_defs(defs), m_config(std::move(config)), m_world(defs, map, rulesFor(m_config))
+{
+    // The world settles the rules (free-for-all has exactly one team).
+    m_config.teams = m_world.rules().teams;
+    m_config.mode = m_world.rules().mode;
+}
+
+std::string ServerRoom::tankName(std::uint32_t tankId) const
+{
+    const sim::Tank* t = m_world.findTank(tankId);
+    return t && !t->name.empty() ? t->name : "tank " + std::to_string(tankId);
 }
 
 std::size_t ServerRoom::playerCount() const
@@ -134,6 +174,7 @@ void ServerRoom::handleHello(Client& client, std::span<const std::uint8_t> bytes
     client.tankId = m_world.addTank(loadout, pickTeam());
     client.joined = true;
     client.name = hello->playerName;
+    m_world.setTankName(client.tankId, client.name);
     client.viewTick = static_cast<std::uint32_t>(m_world.tickCount());
 
     net::Welcome welcome;
@@ -146,6 +187,9 @@ void ServerRoom::handleHello(Client& client, std::span<const std::uint8_t> bytes
     welcome.contentHash = m_config.contentHash;
     welcome.teams = static_cast<std::uint8_t>(std::clamp(m_config.teams, 1, 255));
     welcome.friendlyFire = m_config.friendlyFire;
+    welcome.mode = static_cast<std::uint8_t>(m_config.mode);
+    welcome.scoreLimit = static_cast<std::uint16_t>(std::clamp(m_config.scoreLimit, 0, 65535));
+    welcome.timeLimit = m_config.timeLimit;
     send(client.id, net::encode(welcome), true);
     TG_INFO("'{}' joined as tank {} ({}: {} / {}), client {}", client.name, client.tankId, loadout.chassis,
             loadout.main, loadout.alt.empty() ? "-" : loadout.alt, client.id);
@@ -218,15 +262,29 @@ void ServerRoom::handleLoadoutRequest(Client& client, std::span<const std::uint8
 std::uint32_t ServerRoom::addBot(const std::string& presetOrChassis)
 {
     sim::Loadout loadout;
-    if (const auto preset = m_defs.presets.find(presetOrChassis); preset != m_defs.presets.end())
+    std::string role = presetOrChassis;
+    if (const auto preset = m_defs.presets.find(presetOrChassis); preset != m_defs.presets.end()) {
         loadout = preset->second.loadout;
-    else if (m_defs.findChassis(presetOrChassis))
+        role = preset->second.name;
+    } else if (m_defs.findChassis(presetOrChassis)) {
         loadout = m_defs.defaultLoadout(presetOrChassis);
-    else
+    } else {
         return 0;
+    }
     const std::uint32_t id = m_world.addTank(loadout, pickTeam());
-    if (id != 0)
-        m_bots.push_back(Bot{id});
+    if (id == 0)
+        return 0;
+    ++m_botCount;
+    m_world.setTankName(id, "Bot " + std::to_string(m_botCount) + " (" + role + ")");
+    // In each team, every third bot guards the base; the rest go for the flag.
+    Bot bot{id};
+    const sim::Tank* tank = m_world.findTank(id);
+    const auto teammates = std::count_if(m_bots.begin(), m_bots.end(), [&](const Bot& b) {
+        const sim::Tank* t = m_world.findTank(b.tankId);
+        return t && tank && t->team == tank->team;
+    });
+    bot.defender = teammates % 3 == 1;
+    m_bots.push_back(bot);
     return id;
 }
 
@@ -262,9 +320,65 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
         bot.wanderTurn = random() * 2.0f - 1.0f;
     }
 
+    // Where to drive: capture-the-flag objectives first, else the nearest enemy.
+    std::optional<glm::vec3> goal;
+    if (m_world.rules().mode == sim::GameMode::CaptureTheFlag)
+        goal = botObjective(bot, *self);
+    if (goal) {
+        const glm::vec3 to = *goal - self->position;
+        const float distance = horizontalDistance(*goal, self->position);
+        float desired = std::atan2(to.x, to.z);
+        // Steer round walls: two feelers a tank's width apart.
+        const float lookAhead = std::min(distance, 10.0f);
+        auto clear = [&](float yaw) {
+            const glm::vec3 dir = sim::forwardFromYaw(yaw);
+            const glm::vec3 side{dir.z, 0.0f, -dir.x};
+            const glm::vec3 eye = self->position + glm::vec3(0.0f, 1.0f, 0.0f);
+            const float half = self->chassis->collisionRadius;
+            return m_world.raycastStatic(eye + side * half, dir, lookAhead) >= lookAhead - 0.01f &&
+                   m_world.raycastStatic(eye - side * half, dir, lookAhead) >= lookAhead - 0.01f;
+        };
+        if (!clear(desired)) {
+            bool found = false;
+            for (float offset : {0.4f, 0.8f, 1.2f, 1.6f}) {
+                for (int sign : {bot.side, -bot.side}) {
+                    if (clear(desired + offset * static_cast<float>(sign))) {
+                        desired += offset * static_cast<float>(sign);
+                        bot.side = sign;
+                        found = true;
+                        break;
+                    }
+                }
+                if (found)
+                    break;
+            }
+        }
+        const float hullError = wrapAngle(desired - self->hullYaw);
+        input.turn = std::clamp(hullError * 2.5f, -1.0f, 1.0f) * 0.9f + bot.wanderTurn * 0.1f;
+        input.forward = distance > 2.0f ? (std::abs(hullError) > 1.2f ? 0.3f : 1.0f) : 0.2f;
+
+        // No progress for a second: back off and turn the other way.
+        bot.stuckCheck -= dt;
+        if (bot.stuckCheck <= 0.0f) {
+            bot.stuckCheck = 1.0f;
+            if (input.forward > 0.5f && horizontalDistance(self->position, bot.lastPosition) < 1.5f) {
+                bot.reverseTimer = 0.8f;
+                bot.side = -bot.side;
+            }
+            bot.lastPosition = self->position;
+        }
+        if (bot.reverseTimer > 0.0f) {
+            bot.reverseTimer -= dt;
+            input.forward = -1.0f;
+            input.turn = static_cast<float>(bot.side);
+        }
+    }
+
     if (!target) {
-        input.forward = 0.6f;
-        input.turn = bot.wanderTurn;
+        if (!goal) {
+            input.forward = 0.6f;
+            input.turn = bot.wanderTurn;
+        }
         input.aimYaw = self->hullYaw;
         return input;
     }
@@ -281,9 +395,11 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
         const float s = std::clamp(g * horizontal / (main->speed * main->speed), 0.0f, 1.0f);
         input.aimPitch = 0.5f * std::asin(s);
     }
-    const float hullError = wrapAngle(yawToTarget - self->hullYaw);
-    input.turn = std::clamp(hullError * 2.0f, -1.0f, 1.0f) * 0.7f + bot.wanderTurn * 0.3f;
-    input.forward = best > 25.0f ? 0.8f : 0.2f;
+    if (!goal) {
+        const float hullError = wrapAngle(yawToTarget - self->hullYaw);
+        input.turn = std::clamp(hullError * 2.0f, -1.0f, 1.0f) * 0.7f + bot.wanderTurn * 0.3f;
+        input.forward = best > 25.0f ? 0.8f : 0.2f;
+    }
     const bool inRange = best < kBotFireRange;
     input.fire = inRange && random() < 0.5f;
 
@@ -307,15 +423,16 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
     }
 
     // Active accessory: hold it in short bursts when it helps.
+    const bool carrying = m_world.carriedFlag(self->id) != nullptr;
     if (const sim::AccessoryDef* a = self->active) {
         bot.activeTimer -= dt;
         bool want = false;
         switch (a->effect) {
         case sim::AccessoryEffect::Turbo:
-            want = best > 40.0f;
+            want = best > 40.0f || carrying; // a flag carrier runs for home
             break;
         case sim::AccessoryEffect::Shield:
-            want = health < 0.5f && inRange;
+            want = (health < 0.5f || carrying) && inRange;
             break;
         case sim::AccessoryEffect::Drone:
             want = best < a->range;
@@ -334,6 +451,98 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
     return input;
 }
 
+std::optional<glm::vec3> ServerRoom::botObjective(const Bot& bot, const sim::Tank& self) const
+{
+    const auto& flags = m_world.flags();
+    const sim::Flag* own = nullptr;
+    for (const sim::Flag& f : flags)
+        if (f.team == self.team)
+            own = &f;
+
+    // Approach a base through its opening (it faces the middle of the map),
+    // not through its walls.
+    auto approach = [&](const glm::vec3& home) {
+        const glm::vec2 out = glm::length(glm::vec2(home.x, home.z)) > 1.0f
+                                  ? -glm::normalize(glm::vec2(home.x, home.z))
+                                  : glm::vec2(0.0f, 1.0f);
+        const glm::vec2 from{self.position.x - home.x, self.position.z - home.z};
+        const float distance = glm::length(from);
+        if (distance < 9.0f || glm::dot(from / std::max(distance, 1e-3f), out) > 0.75f)
+            return home;
+        return home + glm::vec3(out.x, 0.0f, out.y) * 12.0f;
+    };
+
+    // Carrying a flag: take it home.
+    if (m_world.carriedFlag(self.id))
+        return own ? std::optional(approach(own->home)) : std::nullopt;
+
+    // Our flag is out: recover it (chase the carrier, or touch it where it fell).
+    if (own && own->state != sim::Flag::State::Home && (bot.defender || horizontalDistance(own->position, self.position) < 40.0f))
+        return own->position;
+
+    if (bot.defender) {
+        if (own && horizontalDistance(own->home, self.position) > 15.0f)
+            return approach(own->home);
+        return std::nullopt; // on guard: fight whatever comes
+    }
+
+    // Raid the nearest enemy flag that a teammate isn't already carrying.
+    const sim::Flag* best = nullptr;
+    for (const sim::Flag& f : flags) {
+        if (f.team == self.team)
+            continue;
+        if (f.state == sim::Flag::State::Carried) {
+            const sim::Tank* carrier = m_world.findTank(f.carrier);
+            if (carrier && carrier->team == self.team)
+                continue;
+        }
+        if (!best || horizontalDistance(f.position, self.position) < horizontalDistance(best->position, self.position))
+            best = &f;
+    }
+    if (!best)
+        return std::nullopt;
+    return best->state == sim::Flag::State::Home ? approach(best->home) : best->position;
+}
+
+void ServerRoom::logMatchEvents(const std::vector<sim::SimEvent>& events)
+{
+    using Type = sim::SimEvent::Type;
+    for (const sim::SimEvent& e : events) {
+        switch (e.type) {
+        case Type::FlagCaptured:
+            TG_INFO("{} captured the {} flag for {}", tankName(e.a), sim::teamName(static_cast<int>(e.index)),
+                    sim::teamName(static_cast<int>(e.b)));
+            break;
+        case Type::MatchStarted:
+            TG_INFO("match {} started ({})", e.index, sim::modeName(m_world.rules().mode));
+            break;
+        case Type::MatchEnded: {
+            const sim::MatchState& m = m_world.match();
+            std::string result;
+            if (m_world.rules().teams > 1) {
+                result = e.index == 0 ? "draw" : std::string(sim::teamName(static_cast<int>(e.index) - 1)) + " wins";
+                for (int team = 0; team < m_world.rules().teams; ++team)
+                    result += std::format(", {} {}", sim::teamName(team), m.teamScores[static_cast<std::size_t>(team)]);
+            } else {
+                result = e.a == 0 ? "draw" : tankName(e.a) + " wins";
+            }
+            TG_INFO("match {} over after {:.0f} s: {}", m.number, m.elapsed, result);
+            std::vector<const sim::Tank*> board;
+            for (const sim::Tank& t : m_world.tanks())
+                board.push_back(&t);
+            std::sort(board.begin(), board.end(), [](const auto* a, const auto* b) { return a->score > b->score; });
+            for (const sim::Tank* t : board)
+                TG_INFO("  {:<24} {:<6} score {:>3}  kills {:>3}  deaths {:>3}  captures {}", tankName(t->id),
+                        m_world.rules().teams > 1 ? sim::teamName(t->team) : "", t->score, t->kills, t->deaths,
+                        t->captures);
+            break;
+        }
+        default:
+            break;
+        }
+    }
+}
+
 void ServerRoom::tick()
 {
     for (auto& [id, client] : m_clients)
@@ -344,6 +553,7 @@ void ServerRoom::tick()
 
     m_world.step(static_cast<float>(1.0 / sim::kTickRate));
     const auto& events = m_world.events();
+    logMatchEvents(events);
     m_pendingEvents.insert(m_pendingEvents.end(), events.begin(), events.end());
 
     if (m_world.tickCount() % kSnapshotInterval == 0)

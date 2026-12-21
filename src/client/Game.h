@@ -4,6 +4,7 @@
 // (a ClientSession predicting against an authoritative server). Both produce a
 // ClientView that is drawn the same way.
 
+#include "audio/Audio.h"
 #include "core/FixedTimestep.h"
 #include "game/ClientSession.h"
 #include "net/Transport.h"
@@ -37,6 +38,8 @@ struct GameOptions {
     std::optional<std::vector<std::string>> passives;
 
     std::string map = "proving_ground"; // offline only; online the server picks
+    std::string mode;                   // offline: ffa, tdm or ctf; empty = practice (no match rules)
+    bool sound = true;
     bool autopilot = false;             // drives and fires on its own (smoke tests, demos)
     bool openLoadoutScreen = false;     // show the loadout screen once spawned (UI work)
 
@@ -92,12 +95,19 @@ private:
     sim::TankInput sampleInput();
     void setMouseCaptured(bool captured);
     void consumeEvents(const std::vector<sim::SimEvent>& events);
+    void playSound(const sim::SimEvent& e);
     bool stepOnline(double elapsedSeconds);
     void stepOffline(double elapsedSeconds);
     game::ClientView offlineView(float alpha) const;
     void draw(const game::ClientView& view);
     void drawTank(const sim::Tank& t);
     void drawHud(const game::ClientView& view, const sim::Tank& player, glm::vec3 aimPoint);
+    void drawFlags(const game::ClientView& view);
+    void fillMatchHud(const game::ClientView& view, const sim::Tank& player);
+    [[nodiscard]] bool matchPlaying() const;
+    [[nodiscard]] bool practice() const { return !m_session && m_options.mode.empty(); }
+    // Player or bot name for messages ("tank 7" if unknown).
+    [[nodiscard]] std::string tankName(std::uint32_t id) const;
     [[nodiscard]] std::optional<glm::vec2> project(const glm::vec3& world) const;
     [[nodiscard]] glm::vec3 weaponColor(std::uint16_t weaponIndex) const;
 
@@ -107,6 +117,7 @@ private:
     render::Renderer m_renderer;
     ui::Ui m_ui; // after the renderer: shuts down first
     ui::HudState m_hud;
+    audio::Audio m_audio;
     render::MeshId m_cube = render::kInvalidMesh;
     render::MeshId m_sphere = render::kInvalidMesh;
     render::MeshId m_ground = render::kInvalidMesh;
@@ -125,6 +136,11 @@ private:
     std::unique_ptr<net::EnetClientTransport> m_transport;
     std::unique_ptr<game::ClientSession> m_session;
     std::vector<net::TransportEvent> m_netEvents;
+
+    // Match state as last drawn (online it comes from snapshots).
+    sim::MatchState m_match;
+    std::vector<sim::Flag> m_flags;
+    std::vector<sim::Tank> m_viewTanks;
 
     glm::mat4 m_lastViewProj{1.0f};
     glm::vec3 m_lastCameraPos{0.0f};

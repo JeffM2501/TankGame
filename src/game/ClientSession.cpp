@@ -88,8 +88,13 @@ void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
 
 void ClientSession::start(const sim::Map& map)
 {
-    m_world = std::make_unique<sim::World>(m_defs, map,
-                                           sim::WorldRules{std::max(1, int{m_welcome.teams}), m_welcome.friendlyFire});
+    sim::WorldRules rules;
+    rules.teams = std::max(1, int{m_welcome.teams});
+    rules.friendlyFire = m_welcome.friendlyFire;
+    rules.mode = static_cast<sim::GameMode>(std::min<int>(m_welcome.mode, sim::kGameModeCount - 1));
+    rules.scoreLimit = m_welcome.scoreLimit;
+    rules.timeLimit = m_welcome.timeLimit;
+    m_world = std::make_unique<sim::World>(m_defs, map, rules);
     m_state = State::Playing;
 }
 
@@ -312,6 +317,14 @@ ClientView ClientSession::view(float alpha) const
     }
     v.drones = b->drones;
     v.pickups = b->pickups;
+    v.match = b->match;
+    v.flags = b->flags;
+    // A carried flag rides on its carrier as drawn (the local tank is predicted).
+    for (sim::Flag& f : v.flags)
+        if (f.state == sim::Flag::State::Carried)
+            for (const sim::Tank& carrier : v.tanks)
+                if (carrier.id == f.carrier)
+                    f.position = carrier.position;
     for (const sim::Projectile& pa : a->projectiles) {
         if (b->findProjectile(pa.id) || a == b)
             continue;

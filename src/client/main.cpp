@@ -75,6 +75,10 @@ bool parseOptions(int argc, char** argv, Options& opt)
                 opt.game.passives->push_back(argv[i]);
         } else if (arg == "--map" && hasValue) {
             opt.game.map = argv[++i];
+        } else if (arg == "--mode" && hasValue) {
+            opt.game.mode = argv[++i];
+        } else if (arg == "--no-sound") {
+            opt.game.sound = false;
         } else if (arg == "--autopilot") {
             opt.game.autopilot = true;
         } else if (arg == "--frames" && hasValue) {
@@ -97,7 +101,7 @@ int main(int argc, char** argv)
     if (!parseOptions(argc, argv, opt)) {
         std::fputs("usage: client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]\n"
                    "              [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...\n"
-                   "              [--map NAME|FILE] [--autopilot] [--loadout-screen]\n"
+                   "              [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound]\n"
                    "              [--connect host[:port]] [--name NAME] [--frames N] [-v]\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",
                    stderr);

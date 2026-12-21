@@ -12,7 +12,8 @@
 //       "box": { "size": [w, h, d], "material": "wall" },  // solid; position = bottom centre
 //       "spawn": { "team": 0, "radius": 10 },              // radius: spawn zone for loadout changes
 //       "target": { "hp": 100, "respawn": 3 },             // destructible practice target (needs box)
-//       "pickup": { "type": "armor"|"ammo", "respawn": 20 } } // pickup spawner
+//       "pickup": { "type": "armor"|"ammo", "respawn": 20 },  // pickup spawner
+//       "flag": { "team": 0 } }                              // capture-the-flag base (flag + capture zone)
 //   ]
 // }
 
@@ -57,6 +58,10 @@ struct TargetComponent {
     float respawnTime = 3.0f;
 };
 
+struct FlagComponent {
+    int team = 0;
+};
+
 struct MapEntity {
     Guid id;
     std::string name;
@@ -65,6 +70,7 @@ struct MapEntity {
     std::optional<SpawnComponent> spawn;
     std::optional<TargetComponent> target;
     std::optional<PickupComponent> pickup;
+    std::optional<FlagComponent> flag;
 };
 
 struct Map {

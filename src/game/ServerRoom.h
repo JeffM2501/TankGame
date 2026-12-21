@@ -16,6 +16,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -34,7 +35,14 @@ struct RoomConfig {
     ContentHash contentHash;
     int teams = 2; // 1 = free-for-all
     bool friendlyFire = false;
+    sim::GameMode mode = sim::GameMode::TeamDeathmatch;
+    int scoreLimit = 0;     // 0 = none
+    float timeLimit = 0.0f; // seconds, 0 = none
 };
+
+// Why a map can't host this mode (capture the flag needs a flag base for
+// every team), or an empty string.
+std::string checkMapForMode(const sim::Map& map, sim::GameMode mode, int teams);
 
 class ServerRoom {
 public:
@@ -72,9 +80,15 @@ private:
     };
     struct Bot {
         std::uint32_t tankId = 0;
+        bool defender = false; // capture the flag: guards the base instead of raiding
         float wanderTurn = 0.0f;
         float wanderTimer = 0.0f;
         float activeTimer = 0.0f; // > 0 while the bot holds its active accessory
+        // Getting around walls.
+        int side = 1;              // preferred way round an obstacle
+        float stuckCheck = 1.0f;   // seconds to the next progress check
+        glm::vec3 lastPosition{0.0f};
+        float reverseTimer = 0.0f; // > 0 while backing away from a wall
     };
 
     void handleHello(Client& client, std::span<const std::uint8_t> bytes);
@@ -82,8 +96,11 @@ private:
     void handleLoadoutRequest(Client& client, std::span<const std::uint8_t> bytes);
     sim::TankInput nextInput(Client& client);
     sim::TankInput botInput(Bot& bot);
+    [[nodiscard]] std::optional<glm::vec3> botObjective(const Bot& bot, const sim::Tank& self) const;
     void sendSnapshots();
     int pickTeam() const;
+    void logMatchEvents(const std::vector<sim::SimEvent>& events);
+    [[nodiscard]] std::string tankName(std::uint32_t tankId) const;
     void send(std::uint32_t clientId, std::vector<std::uint8_t> bytes, bool reliable, bool disconnect = false);
 
     const sim::Defs& m_defs;
@@ -95,6 +112,7 @@ private:
     std::deque<std::shared_ptr<const WorldSnapshot>> m_history; // recent snapshots, oldest first
     std::vector<OutgoingPacket> m_outgoing;
     std::uint32_t m_rng = 12345;
+    int m_botCount = 0;
 };
 
 } // namespace tg::game

@@ -134,6 +134,11 @@ bool applyLoadout(const Defs& defs, const Loadout& loadout, Tank& tank)
 
 World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs), m_map(map), m_rules(rules)
 {
+    m_rules.teams = std::clamp(m_rules.teams, 1, kMaxTeams);
+    if (m_rules.mode == GameMode::FreeForAll || m_rules.teams == 1) {
+        m_rules.mode = GameMode::FreeForAll;
+        m_rules.teams = 1;
+    }
     for (std::size_t i = 0; i < m_map.entities.size(); ++i) {
         const MapEntity& e = m_map.entities[i];
         const float yaw = glm::radians(e.transform.yawDegrees);
@@ -159,6 +164,13 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
             s.respawnTime = e.pickup->respawnTime;
             m_spawners.push_back(s);
             addPickup(s.type, s.position, -1.0f, static_cast<int>(m_spawners.size() - 1));
+        }
+        // Flags only exist in capture the flag, and only for teams in play.
+        if (e.flag && m_rules.mode == GameMode::CaptureTheFlag && e.flag->team < m_rules.teams) {
+            Flag f;
+            f.team = e.flag->team;
+            f.home = f.position = e.transform.position;
+            m_flags.push_back(f);
         }
     }
     if (m_spawns.empty())
@@ -198,6 +210,8 @@ std::uint32_t World::addTank(const std::string& chassisId, const std::string& ma
 
 void World::removeTank(std::uint32_t id)
 {
+    if (const Tank* t = findTank(id))
+        dropFlag(*t);
     for (std::size_t i = 0; i < m_tanks.size(); ++i) {
         if (m_tanks[i].id == id) {
             m_tanks.erase(m_tanks.begin() + static_cast<std::ptrdiff_t>(i));
@@ -278,19 +292,65 @@ void World::spawnTank(Tank& tank)
         tank.pendingLoadout.reset();
     }
 
-    // Prefer spawn points on the tank's team; rotate through them.
     std::size_t chosen = m_nextSpawn % m_spawns.size();
-    for (std::size_t i = 0; i < m_spawns.size(); ++i) {
-        const std::size_t idx = (m_nextSpawn + i) % m_spawns.size();
-        if (m_spawns[idx].team == tank.team) {
-            chosen = idx;
-            break;
+    if (m_rules.teams <= 1) {
+        // Free-for-all: any spawn point, the one furthest from the nearest live tank.
+        float bestDistance = -1.0f;
+        for (std::size_t i = 0; i < m_spawns.size(); ++i) {
+            const std::size_t idx = (m_nextSpawn + i) % m_spawns.size();
+            float nearest = std::numeric_limits<float>::max();
+            for (const Tank& other : m_tanks)
+                if (other.alive && other.id != tank.id)
+                    nearest = std::min(nearest, glm::distance(other.position, m_spawns[idx].position));
+            if (nearest > bestDistance) {
+                bestDistance = nearest;
+                chosen = idx;
+            }
+        }
+    } else {
+        // Team modes: the team's own spawn points, in rotation.
+        for (std::size_t i = 0; i < m_spawns.size(); ++i) {
+            const std::size_t idx = (m_nextSpawn + i) % m_spawns.size();
+            if (m_spawns[idx].team == tank.team) {
+                chosen = idx;
+                break;
+            }
         }
     }
     m_nextSpawn = chosen + 1;
 
     const SpawnPoint& sp = m_spawns[chosen];
     tank.position = sp.position;
+    // Someone already on the spot: try nearby places inside the spawn zone.
+    auto crowded = [&](const glm::vec3& p) {
+        for (const Tank& other : m_tanks)
+            if (other.alive && other.id != tank.id && glm::distance(other.position, p) < 4.0f)
+                return true;
+        return false;
+    };
+    auto occupied = [&](const glm::vec3& p) {
+        if (crowded(p))
+            return true;
+        bool blocked = false;
+        forEachBlocker([&](const CollisionBox& box) {
+            blocked = blocked || (box.top() > p.y + m_defs.movement.stepHeight &&
+                                  circleOverlapsBox({p.x, p.z}, tank.chassis->collisionRadius, box));
+        });
+        return blocked;
+    };
+    if (crowded(tank.position)) {
+        const float reach = std::clamp(sp.radius * 0.6f, 4.0f, 10.0f);
+        for (int attempt = 0; attempt < 12; ++attempt) {
+            const float angle = glm::two_pi<float>() * random01();
+            const float r = reach * (0.5f + 0.5f * random01());
+            const glm::vec3 p = sp.position + glm::vec3(std::sin(angle) * r, 0.0f, std::cos(angle) * r);
+            const glm::vec2 limit = m_map.size * 0.5f - glm::vec2(tank.chassis->collisionRadius);
+            if (std::abs(p.x) < limit.x && std::abs(p.z) < limit.y && !occupied(p)) {
+                tank.position = p;
+                break;
+            }
+        }
+    }
     tank.velocity = glm::vec3(0.0f);
     tank.hullYaw = sp.yaw;
     tank.aimYaw = sp.yaw;
@@ -350,6 +410,13 @@ float World::random01()
 void World::step(float dt)
 {
     m_events.clear();
+    if (!playing()) {
+        // Intermission: everything is frozen until the next match starts.
+        stepMatch(dt);
+        ++m_tick;
+        recordHitboxHistory();
+        return;
+    }
     updateJamming();
     for (std::size_t i = 0; i < m_tanks.size(); ++i)
         stepTank(m_tanks[i], m_inputs[i], dt);
@@ -357,6 +424,8 @@ void World::step(float dt)
     stepProjectiles(dt);
     stepPickups(dt);
     stepTargets(dt);
+    stepFlags(dt);
+    stepMatch(dt);
     ++m_tick;
     recordHitboxHistory();
 }
@@ -1028,6 +1097,8 @@ void World::killTank(Tank& victim, std::uint32_t attacker)
     victim.markedByTeam = -1;
     victim.respawnTimer = victim.chassis->respawnTime;
     m_events.push_back({SimEvent::Type::TankDestroyed, victim.id, attacker, 0, 0.0f, victim.position});
+    dropFlag(victim);
+    scoreKill(victim, attacker);
 
     // Combat drops.
     const PickupRules& rules = m_defs.pickups;
@@ -1178,6 +1249,250 @@ void World::setTargetState(std::size_t index, bool alive, float hitPoints)
     if (index < m_targets.size()) {
         m_targets[index].alive = alive;
         m_targets[index].hitPoints = hitPoints;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Match flow: scoring, flags, match end and restart
+// ---------------------------------------------------------------------------
+
+void World::setTankName(std::uint32_t id, std::string name)
+{
+    if (Tank* t = findTankMutable(id))
+        t->name = std::move(name);
+}
+
+const Flag* World::carriedFlag(std::uint32_t tankId) const
+{
+    for (const Flag& f : m_flags)
+        if (f.state == Flag::State::Carried && f.carrier == tankId)
+            return &f;
+    return nullptr;
+}
+
+void World::setTeamScore(int team, int score)
+{
+    if (team >= 0 && team < kMaxTeams)
+        m_match.teamScores[static_cast<std::size_t>(team)] = score;
+}
+
+void World::scoreKill(Tank& victim, std::uint32_t attacker)
+{
+    ++victim.deaths;
+    if (attacker == 0 || attacker == victim.id) {
+        --victim.score; // self-destruction
+        return;
+    }
+    Tank* killer = findTankMutable(attacker);
+    if (!killer)
+        return; // left the room (a drone outlived its owner)
+    const bool teamKills = m_rules.mode == GameMode::TeamDeathmatch;
+    int& teamScore = m_match.teamScores[static_cast<std::size_t>(std::clamp(killer->team, 0, kMaxTeams - 1))];
+    if (isEnemy(killer->team, killer->id, victim.team, victim.id)) {
+        ++killer->kills;
+        ++killer->score;
+        if (teamKills)
+            ++teamScore;
+    } else {
+        --killer->score; // friendly fire
+        if (teamKills)
+            --teamScore;
+    }
+}
+
+void World::returnFlag(Flag& flag, std::uint32_t by)
+{
+    flag.state = Flag::State::Home;
+    flag.position = flag.home;
+    flag.carrier = 0;
+    flag.returnTimer = 0.0f;
+    m_events.push_back({SimEvent::Type::FlagReturned, by, 0, static_cast<std::size_t>(flag.team), 0.0f, flag.home});
+}
+
+void World::dropFlag(const Tank& tank)
+{
+    for (Flag& f : m_flags) {
+        if (f.state != Flag::State::Carried || f.carrier != tank.id)
+            continue;
+        f.state = Flag::State::Dropped;
+        f.carrier = 0;
+        f.position = tank.position;
+        f.returnTimer = m_defs.match.flagReturnTime;
+        m_events.push_back({SimEvent::Type::FlagDropped, tank.id, 0, static_cast<std::size_t>(f.team), 0.0f, f.position});
+    }
+}
+
+void World::stepFlags(float dt)
+{
+    const MatchRules& rules = m_defs.match;
+    auto touching = [&](const Tank& t, const glm::vec3& p) {
+        const glm::vec2 d{t.position.x - p.x, t.position.z - p.z};
+        const float dy = t.position.y - p.y;
+        return glm::dot(d, d) <= rules.flagRadius * rules.flagRadius && dy > -2.0f && dy < 4.0f;
+    };
+    auto homeFlagOf = [&](int team) -> const Flag* {
+        for (const Flag& f : m_flags)
+            if (f.team == team)
+                return &f;
+        return nullptr;
+    };
+
+    for (Flag& f : m_flags) {
+        if (f.state == Flag::State::Carried) {
+            Tank* carrier = findTankMutable(f.carrier);
+            if (!carrier || !carrier->alive) {
+                returnFlag(f, 0); // shouldn't happen: kills and departures drop the flag
+                continue;
+            }
+            f.position = carrier->position;
+            // Capture: bring it to your own base while your flag is at home.
+            const Flag* own = homeFlagOf(carrier->team);
+            if (own && own->state == Flag::State::Home && touching(*carrier, own->home)) {
+                ++carrier->captures;
+                carrier->score += rules.captureScore;
+                ++m_match.teamScores[static_cast<std::size_t>(std::clamp(carrier->team, 0, kMaxTeams - 1))];
+                m_events.push_back({SimEvent::Type::FlagCaptured, carrier->id, static_cast<std::uint32_t>(carrier->team),
+                                    static_cast<std::size_t>(f.team), 0.0f, own->home});
+                f.state = Flag::State::Home;
+                f.position = f.home;
+                f.carrier = 0;
+            }
+            continue;
+        }
+        if (f.state == Flag::State::Dropped) {
+            f.returnTimer -= dt;
+            if (f.returnTimer <= 0.0f) {
+                returnFlag(f, 0);
+                continue;
+            }
+        }
+        for (Tank& t : m_tanks) {
+            if (!t.alive || !touching(t, f.position))
+                continue;
+            if (t.team == f.team) {
+                if (f.state == Flag::State::Dropped) {
+                    t.score += rules.returnScore;
+                    returnFlag(f, t.id);
+                    break;
+                }
+            } else if (!carriedFlag(t.id)) {
+                f.state = Flag::State::Carried;
+                f.carrier = t.id;
+                f.position = t.position;
+                m_events.push_back({SimEvent::Type::FlagTaken, t.id, 0, static_cast<std::size_t>(f.team), 0.0f, f.position});
+                break;
+            }
+        }
+    }
+}
+
+void World::stepMatch(float dt)
+{
+    if (m_match.phase == MatchPhase::Intermission) {
+        m_match.intermissionLeft -= dt;
+        if (m_match.intermissionLeft <= 0.0f)
+            startMatch();
+        return;
+    }
+    m_match.elapsed += dt;
+    checkMatchEnd();
+}
+
+void World::checkMatchEnd()
+{
+    const bool timeUp = m_rules.timeLimit > 0.0f && m_match.elapsed >= m_rules.timeLimit;
+    const int limit = m_rules.scoreLimit;
+    if (m_rules.teams <= 1) {
+        const Tank* best = nullptr;
+        bool tie = false;
+        for (const Tank& t : m_tanks) {
+            if (!best || t.score > best->score) {
+                best = &t;
+                tie = false;
+            } else if (t.score == best->score) {
+                tie = true;
+            }
+        }
+        const bool reached = limit > 0 && best && best->score >= limit;
+        if (!reached && !timeUp)
+            return;
+        m_match.winnerTeam = -1;
+        m_match.winnerTank = best && !tie ? best->id : 0;
+    } else {
+        int best = -1;
+        bool tie = false;
+        for (int team = 0; team < m_rules.teams; ++team) {
+            const int score = m_match.teamScores[static_cast<std::size_t>(team)];
+            if (best < 0 || score > m_match.teamScores[static_cast<std::size_t>(best)]) {
+                best = team;
+                tie = false;
+            } else if (score == m_match.teamScores[static_cast<std::size_t>(best)]) {
+                tie = true;
+            }
+        }
+        const bool reached = limit > 0 && best >= 0 && m_match.teamScores[static_cast<std::size_t>(best)] >= limit;
+        if (!reached && !timeUp)
+            return;
+        m_match.winnerTeam = tie ? -1 : best;
+        m_match.winnerTank = 0;
+    }
+    endMatch();
+}
+
+void World::endMatchNow()
+{
+    if (!playing())
+        return;
+    const float limit = m_rules.timeLimit;
+    m_rules.timeLimit = std::max(m_match.elapsed, 1e-3f);
+    m_match.elapsed = std::max(m_match.elapsed, m_rules.timeLimit);
+    checkMatchEnd();
+    m_rules.timeLimit = limit;
+}
+
+void World::endMatch()
+{
+    m_match.phase = MatchPhase::Intermission;
+    m_match.intermissionLeft = m_defs.match.intermission;
+    m_projectiles.clear();
+    m_drones.clear();
+    for (Tank& t : m_tanks) {
+        t.velocity = glm::vec3(0.0f);
+        t.activeOn = false;
+        t.shieldUp = false;
+    }
+    m_events.push_back({SimEvent::Type::MatchEnded, m_match.winnerTank, 0,
+                        static_cast<std::size_t>(m_match.winnerTeam + 1), 0.0f, glm::vec3(0.0f)});
+}
+
+void World::startMatch()
+{
+    ++m_match.number;
+    m_match.phase = MatchPhase::Playing;
+    m_match.elapsed = 0.0f;
+    m_match.intermissionLeft = 0.0f;
+    m_match.teamScores = {};
+    m_match.winnerTeam = -1;
+    m_match.winnerTank = 0;
+    m_projectiles.clear();
+    m_drones.clear();
+    for (Flag& f : m_flags) {
+        f.state = Flag::State::Home;
+        f.position = f.home;
+        f.carrier = 0;
+        f.returnTimer = 0.0f;
+    }
+    // Fresh pickups: spawners full, combat drops gone.
+    m_pickups.clear();
+    for (std::size_t i = 0; i < m_spawners.size(); ++i) {
+        m_spawners[i].present = true;
+        m_spawners[i].timer = 0.0f;
+        addPickup(m_spawners[i].type, m_spawners[i].position, -1.0f, static_cast<int>(i));
+    }
+    m_events.push_back({SimEvent::Type::MatchStarted, 0, 0, m_match.number, 0.0f, glm::vec3(0.0f)});
+    for (Tank& t : m_tanks) {
+        t.score = t.kills = t.deaths = t.captures = 0;
+        spawnTank(t);
     }
 }
 

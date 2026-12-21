@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "game/Protocol.h"
+#include "game/ServerRoom.h"
 #include "net/Net.h"
 
 #include <SDL3/SDL.h>
@@ -50,19 +51,83 @@ glm::vec4 materialColor(const std::string& material)
     return {0.66f, 0.55f, 0.40f, 1.0f};
 }
 
-// Team tints applied to tank models (team 0 keeps the model's own colours).
-glm::vec4 teamTint(int team)
+// Team colours (sim::teamName order: red, blue, green, yellow).
+glm::vec3 teamColor(int team)
 {
     switch (team) {
+    case 0:
+        return {0.92f, 0.33f, 0.26f};
+    case 1:
+        return {0.30f, 0.56f, 0.95f};
+    case 2:
+        return {0.36f, 0.80f, 0.38f};
+    case 3:
+        return {0.95f, 0.80f, 0.26f};
+    default:
+        return {0.85f, 0.85f, 0.85f};
+    }
+}
+
+// Tints applied to tank models in team modes (free-for-all keeps the model's colours).
+glm::vec4 teamTint(int team, int teams)
+{
+    if (teams <= 1)
+        return {1.0f, 1.0f, 1.0f, 1.0f};
+    switch (team) {
+    case 0:
+        return {1.35f, 0.75f, 0.70f, 1.0f};
     case 1:
         return {0.75f, 0.85f, 1.35f, 1.0f};
     case 2:
-        return {1.35f, 0.8f, 0.75f, 1.0f};
+        return {0.80f, 1.30f, 0.75f, 1.0f};
     case 3:
-        return {1.3f, 1.2f, 0.7f, 1.0f};
+        return {1.30f, 1.20f, 0.70f, 1.0f};
     default:
         return {1.0f, 1.0f, 1.0f, 1.0f};
     }
+}
+
+// Placeholder sound for a weapon, by how it behaves.
+std::pair<audio::Sound, float> weaponSound(const sim::WeaponDef* w)
+{
+    if (!w)
+        return {audio::Sound::Cannon, 1.0f};
+    switch (w->type) {
+    case sim::WeaponType::Hitscan:
+        if (w->heal > 0.0f)
+            return {audio::Sound::Heal, 1.3f};
+        return {audio::Sound::Laser, w->damage > 0.0f ? std::clamp(1.4f - w->damage / 100.0f, 0.7f, 1.4f) : 1.6f};
+    case sim::WeaponType::Area:
+        return {audio::Sound::Heal, 1.0f};
+    case sim::WeaponType::Shield:
+        return {audio::Sound::Deflect, 1.0f};
+    case sim::WeaponType::Projectile:
+        break;
+    }
+    if (w->homing > 0.0f || w->lock != sim::LockMode::None)
+        return {audio::Sound::Missile, 1.0f};
+    if (w->gravity > 0.0f)
+        return {audio::Sound::Mortar, 1.0f};
+    if (w->pellets > 1)
+        return {audio::Sound::Shotgun, 1.0f};
+    return {audio::Sound::Cannon, std::clamp(1.35f - w->damage / 100.0f, 0.75f, 1.4f)};
+}
+
+std::string ordinal(int n)
+{
+    const int mod100 = n % 100;
+    const char* suffix = (mod100 >= 11 && mod100 <= 13) ? "th"
+                         : n % 10 == 1                  ? "st"
+                         : n % 10 == 2                  ? "nd"
+                         : n % 10 == 3                  ? "rd"
+                                                        : "th";
+    return std::to_string(n) + suffix;
+}
+
+std::string clockText(float seconds)
+{
+    const int s = static_cast<int>(std::ceil(std::max(0.0f, seconds)));
+    return std::format("{}:{:02}", s / 60, s % 60);
 }
 
 glm::mat4 boxMatrix(const sim::CollisionBox& box)
@@ -179,6 +244,12 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
     if (!loadout)
         return false;
 
+    if (options.sound) {
+        std::string audioError;
+        if (!m_audio.init(&audioError))
+            TG_WARN("no sound: {}", audioError);
+    }
+
     const std::filesystem::path shaderDir = std::filesystem::path(SDL_GetBasePath()) / "shaders";
     if (!m_renderer.init(window, shaderDir, error))
         return false;
@@ -203,8 +274,25 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
         std::optional<sim::Map> map;
         if (!loadMap(options.map, map, nullptr, error))
             return false;
-        m_world = std::make_unique<sim::World>(m_defs, *map);
+        sim::WorldRules rules; // practice: no match rules
+        if (!options.mode.empty()) {
+            const auto mode = sim::parseMode(options.mode);
+            if (!mode) {
+                *error = "unknown mode '" + options.mode + "' (ffa, tdm or ctf)";
+                return false;
+            }
+            rules.mode = *mode;
+            rules.teams = *mode == sim::GameMode::FreeForAll ? 1 : 2;
+            rules.scoreLimit = m_defs.match.defaultsFor(*mode).scoreLimit;
+            rules.timeLimit = m_defs.match.defaultsFor(*mode).timeLimit;
+            if (std::string why = game::checkMapForMode(*map, *mode, rules.teams); !why.empty()) {
+                *error = why;
+                return false;
+            }
+        }
+        m_world = std::make_unique<sim::World>(m_defs, *map, rules);
         m_offlineTankId = m_world->addTank(*loadout);
+        m_world->setTankName(m_offlineTankId, options.playerName);
         m_prevTanks = m_world->tanks();
         m_prevProjectiles = m_world->projectiles();
     }
@@ -215,8 +303,11 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
     TG_INFO("map '{}' by {}: {} solids, {} targets", map.name, map.author, world().solids().size(),
             world().targets().size());
     TG_INFO("controls: WASD drive, mouse aim, left/right click main/alternate weapon, space active accessory, "
-            "Tab loadout screen, F1-F4 presets (scout, support, sniper, tank), F5-F7 light/medium/heavy, "
-            "Esc release mouse");
+            "Tab loadout screen, hold Q scoreboard, F1-F4 presets (scout, support, sniper, tank), "
+            "F5-F7 light/medium/heavy, Esc release mouse");
+    if (!practice())
+        TG_INFO("{} on '{}', {} team{}", sim::modeName(world().rules().mode), map.name, world().rules().teams,
+                world().rules().teams == 1 ? "" : "s");
 
     // Autopilot leaves the mouse alone so it can run while you use other windows.
     if (!options.autopilot)
@@ -308,6 +399,21 @@ int Game::teamCount() const
 bool Game::isEnemy(const sim::Tank& me, std::uint32_t otherId, int otherTeam) const
 {
     return world().isEnemy(me.team, me.id, otherTeam, otherId);
+}
+
+bool Game::matchPlaying() const
+{
+    return m_session ? m_match.phase == sim::MatchPhase::Playing : m_world->playing();
+}
+
+std::string Game::tankName(std::uint32_t id) const
+{
+    for (const sim::Tank& t : m_viewTanks)
+        if (t.id == id && !t.name.empty())
+            return t.name;
+    if (const sim::Tank* t = world().findTank(id); t && !t->name.empty())
+        return t->name;
+    return std::format("tank {}", id);
 }
 
 void Game::notify(ui::MessageKind kind, const std::string& text)
@@ -423,7 +529,7 @@ sim::TankInput Game::sampleInput()
     input.aimYaw = m_aimYaw;
     input.aimPitch = m_aimPitch;
 
-    if (m_options.autopilot) {
+    if (m_options.autopilot && matchPlaying()) {
         input.forward = 0.6f;
         input.turn = 0.25f;
         m_aimYaw = wrapAngle(m_aimYaw + 0.004f);
@@ -432,8 +538,8 @@ sim::TankInput Game::sampleInput()
         input.active = std::fmod(m_time, 5.0f) < 1.0f;
         return input;
     }
-    if (!m_mouseCaptured || m_ui.loadoutOpen())
-        return input;
+    if (!m_mouseCaptured || m_ui.loadoutOpen() || !matchPlaying())
+        return input; // also frozen between matches (the server ignores input then)
 
     const bool* keys = SDL_GetKeyboardState(nullptr);
     input.forward = (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP] ? 1.0f : 0.0f) -
@@ -458,6 +564,7 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
     using Type = sim::SimEvent::Type;
     const std::uint32_t me = localTankId();
     for (const sim::SimEvent& e : events) {
+        playSound(e);
         const glm::vec3 wc = weaponColor(e.weapon);
         switch (e.type) {
         case Type::ShotFired:
@@ -528,14 +635,128 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
             m_effects.push_back({Effect::Kind::Sphere, e.position + glm::vec3(0, 1, 0), {}, {1.0f, 0.4f, 0.1f, 0.6f},
                                  7.0f, 0.0f, 0.6f});
             if (e.b == me && e.a != me)
-                notify(ui::MessageKind::Good, std::format("You destroyed tank {}", e.a));
+                notify(ui::MessageKind::Good, "You destroyed " + tankName(e.a));
             else if (e.a == me)
                 notify(ui::MessageKind::Bad, e.b == me || e.b == 0 ? std::string("You were destroyed")
-                                                                   : std::format("Destroyed by tank {}", e.b));
+                                                                   : "Destroyed by " + tankName(e.b));
+            else if (e.b != 0)
+                notify(ui::MessageKind::Info, tankName(e.b) + " destroyed " + tankName(e.a));
+            break;
+        case Type::FlagTaken:
+        case Type::FlagDropped:
+        case Type::FlagReturned:
+        case Type::FlagCaptured: {
+            const int flagTeam = static_cast<int>(e.index);
+            const sim::Tank* self = localTank();
+            const bool ours = self && self->team == flagTeam;
+            const std::string flag = std::string("the ") + sim::teamName(flagTeam) + " flag";
+            const std::string who = e.a == me ? std::string("You") : tankName(e.a);
+            if (e.type == Type::FlagTaken)
+                notify(ours ? ui::MessageKind::Bad : ui::MessageKind::Good, who + " took " + flag);
+            else if (e.type == Type::FlagDropped)
+                notify(ours ? ui::MessageKind::Good : ui::MessageKind::Info, who + " dropped " + flag);
+            else if (e.type == Type::FlagReturned)
+                notify(ours ? ui::MessageKind::Good : ui::MessageKind::Info,
+                       e.a == 0 ? "The " + flag.substr(4) + " went home" : who + " returned " + flag);
+            else
+                notify(ours ? ui::MessageKind::Bad : ui::MessageKind::Good, who + " captured " + flag + "!");
+            m_effects.push_back({Effect::Kind::Flash, e.position + glm::vec3(0, 2, 0), {},
+                                 glm::vec4(teamColor(flagTeam), 1.0f), 2.0f, 0.0f, 0.4f});
+            break;
+        }
+        case Type::MatchEnded: {
+            const sim::Tank* self = localTank();
+            if (world().rules().teams <= 1)
+                notify(e.a == me ? ui::MessageKind::Good : ui::MessageKind::Info,
+                       e.a == 0 ? std::string("The match is a draw") : e.a == me ? std::string("You win the match!")
+                                                                             : tankName(e.a) + " wins the match");
+            else if (e.index == 0)
+                notify(ui::MessageKind::Info, "The match is a draw");
+            else
+                notify(self && self->team == static_cast<int>(e.index) - 1 ? ui::MessageKind::Good : ui::MessageKind::Bad,
+                       std::string(sim::teamName(static_cast<int>(e.index) - 1)) + " team wins the match");
+            break;
+        }
+        case Type::MatchStarted:
+            notify(ui::MessageKind::Info, std::format("Match {} - {}", e.index, sim::modeName(world().rules().mode)));
             break;
         default:
             break;
         }
+    }
+}
+
+void Game::playSound(const sim::SimEvent& e)
+{
+    if (!m_audio.active())
+        return;
+    using Type = sim::SimEvent::Type;
+    using audio::Sound;
+    const std::uint32_t me = localTankId();
+    switch (e.type) {
+    case Type::ShotFired: {
+        const auto [sound, pitch] = weaponSound(m_defs.weaponByIndex(e.weapon));
+        // e.a == 0: a drone turret firing (quieter, a little higher).
+        m_audio.play(sound, e.position, e.a == 0 ? 0.6f : 0.9f, e.a == 0 ? pitch * 1.15f : pitch);
+        break;
+    }
+    case Type::ProjectileHit: {
+        const sim::WeaponDef* w = m_defs.weaponByIndex(e.weapon);
+        if (!w || w->splashRadius <= 0.0f) // splash weapons play an explosion instead
+            m_audio.play(Sound::Impact, e.position, 0.6f);
+        break;
+    }
+    case Type::Explosion:
+        m_audio.play(Sound::Explosion, e.position, std::clamp(e.amount / 6.0f, 0.35f, 1.1f),
+                     std::clamp(1.4f - e.amount / 12.0f, 0.8f, 1.3f));
+        break;
+    case Type::TankDamaged:
+        if (e.b == me && e.a != me)
+            m_audio.play2D(Sound::Hit, 0.35f, 1.2f); // hit confirmation
+        else
+            m_audio.play(Sound::Hit, e.position, e.a == me ? 0.9f : 0.6f);
+        break;
+    case Type::TankDestroyed:
+        m_audio.play(Sound::Explosion, e.position, 1.3f, 0.75f);
+        break;
+    case Type::TargetDestroyed:
+    case Type::DroneDestroyed:
+        m_audio.play(Sound::Explosion, e.position, 0.7f, 1.2f);
+        break;
+    case Type::ShieldBlocked:
+        m_audio.play(Sound::Deflect, e.position, 0.8f);
+        break;
+    case Type::PickupCollected:
+        if (e.a == me)
+            m_audio.play2D(Sound::Pickup, 0.6f, e.index == 0 ? 1.0f : 1.2f);
+        else
+            m_audio.play(Sound::Pickup, e.position, 0.5f);
+        break;
+    case Type::DroneDeployed:
+        m_audio.play(Sound::Deploy, e.position, 0.7f);
+        break;
+    case Type::LoadoutChanged:
+        if (e.a == me)
+            m_audio.play2D(Sound::Deploy, 0.6f, 1.3f);
+        break;
+    case Type::FlagTaken:
+        m_audio.play2D(Sound::FlagTaken, 0.7f);
+        break;
+    case Type::FlagDropped:
+        m_audio.play2D(Sound::FlagReturned, 0.5f, 0.8f);
+        break;
+    case Type::FlagReturned:
+        m_audio.play2D(Sound::FlagReturned, 0.7f);
+        break;
+    case Type::FlagCaptured:
+    case Type::MatchEnded:
+        m_audio.play2D(Sound::FlagCaptured, 0.8f);
+        break;
+    case Type::MatchStarted:
+        m_audio.play2D(Sound::MatchStart, 0.7f);
+        break;
+    default:
+        break;
     }
 }
 
@@ -606,6 +827,12 @@ game::ClientView Game::offlineView(float alpha) const
     }
     view.drones = m_world->drones();
     view.pickups = m_world->pickups();
+    view.match = m_world->match();
+    view.flags = m_world->flags();
+    for (sim::Flag& f : view.flags) // ride on the interpolated carrier
+        if (f.state == sim::Flag::State::Carried)
+            if (const sim::Tank* carrier = findById(view.tanks, f.carrier))
+                f.position = carrier->position;
     return view;
 }
 
@@ -672,10 +899,18 @@ void Game::drawTank(const sim::Tank& t)
         {visual->second.turretNode, glm::rotate(glm::mat4(1.0f), t.aimYaw - t.hullYaw, glm::vec3(0, 1, 0))},
         {visual->second.barrelNode, glm::rotate(glm::mat4(1.0f), -t.aimPitch, glm::vec3(1, 0, 0))},
     };
-    render::drawModel(m_renderer, visual->second.model, root, poses, teamTint(t.team));
+    render::drawModel(m_renderer, visual->second.model, root, poses, teamTint(t.team, teamCount()));
 
     const glm::vec3 size = t.chassis->hitbox;
     const glm::vec3 center = t.hitbox().center();
+    // Team modes: a coloured marker above the turret, readable at any distance.
+    if (teamCount() > 1) {
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), t.position + glm::vec3(0.0f, size.y + 1.1f, 0.0f));
+        m = glm::rotate(m, glm::quarter_pi<float>(), glm::vec3(0, 0, 1));
+        m = glm::rotate(m, glm::quarter_pi<float>(), glm::vec3(1, 0, 0));
+        m_renderer.drawMesh(m_cube, glm::scale(m, glm::vec3(0.45f)), glm::vec4(teamColor(t.team), 1.0f),
+                            render::Material::Unlit);
+    }
     // Accessory and shield visuals.
     if (t.effectOn(sim::AccessoryEffect::Shield)) {
         const float d = std::max({size.x, size.y, size.z}) * 1.35f;
@@ -713,10 +948,14 @@ void Game::drawTank(const sim::Tank& t)
 
 void Game::draw(const game::ClientView& view)
 {
+    m_match = view.match;
+    m_flags = view.flags;
+    m_viewTanks = view.tanks;
     const std::uint32_t me = localTankId();
     const sim::Tank* found = findById(view.tanks, me);
     if (!found || !found->chassis) {
         m_hud = {};
+        m_audio.setEngine(false, 0.0f);
         return; // not spawned yet (waiting for the first snapshot)
     }
 
@@ -747,6 +986,10 @@ void Game::draw(const game::ClientView& view)
     const glm::mat4 viewMat = glm::lookAtRH(camPos, camPos + camDir, glm::vec3(0, 1, 0));
     m_lastViewProj = proj * viewMat;
     m_lastCameraPos = camPos;
+    m_audio.setListener(camPos, camDir);
+    const float topSpeed = player.chassis->topSpeed * player.stats.speedMultiplier;
+    m_audio.setEngine(player.alive && matchPlaying(),
+                      topSpeed > 0.0f ? glm::length(glm::vec2(player.velocity.x, player.velocity.z)) / topSpeed : 0.0f);
 
     // Ground and map geometry (auto-repeating grid material).
     m_renderer.drawMesh(m_ground, glm::mat4(1.0f), {0.47f, 0.50f, 0.42f, 1.0f}, render::Material::Grid, 4.0f);
@@ -772,7 +1015,7 @@ void Game::draw(const game::ClientView& view)
 
     // Drones: a base and a small turret.
     for (const sim::Drone& d : view.drones) {
-        const glm::vec4 tint = teamTint(d.team);
+        const glm::vec4 tint = teamTint(d.team, teamCount());
         m_renderer.drawMesh(m_cube, boxMatrix(d.hitbox()), glm::vec4(0.45f, 0.47f, 0.5f, 1.0f) * tint);
         glm::mat4 head = glm::translate(glm::mat4(1.0f), d.position + glm::vec3(0, 1.0f, 0));
         head = glm::rotate(head, d.aimYaw, glm::vec3(0, 1, 0));
@@ -791,6 +1034,8 @@ void Game::draw(const game::ClientView& view)
                                                              : glm::vec4(1.0f, 0.8f, 0.2f, 1.0f);
         m_renderer.drawMesh(m_cube, m, c, render::Material::Unlit);
     }
+
+    drawFlags(view);
 
     // Projectiles and effects (unlit).
     for (const sim::Projectile& p : view.projectiles) {
@@ -909,8 +1154,9 @@ void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::v
         else
             m_hud.activeState = player.charge >= std::max(a->activationCost, 1.0f) ? "ready" : "no charge";
     }
-    m_hud.hint = "Tab: loadout";
-    if (!player.alive)
+    m_hud.hint = practice() ? "Tab: loadout" : "Tab: loadout  |  Q: scores";
+    fillMatchHud(view, player);
+    if (!player.alive && matchPlaying())
         m_hud.notice = std::format("Destroyed. Respawning in {:.1f} s", std::max(0.0f, player.respawnTimer));
     const float barH = 12.0f * scale;
 
@@ -925,7 +1171,7 @@ void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::v
         m_renderer.drawRect({0, 0}, size, {0.8f, 0.1f, 0.05f, m_damageFlash * 0.6f});
 
     // Respawn countdown while destroyed.
-    if (!player.alive) {
+    if (!player.alive && matchPlaying()) {
         m_renderer.drawRect({0, 0}, size, {0.15f, 0.0f, 0.0f, 0.45f});
         const float fraction = 1.0f - player.respawnTimer / player.chassis->respawnTime;
         const glm::vec2 lo{size.x * 0.35f, size.y * 0.5f};
@@ -934,6 +1180,135 @@ void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::v
     }
     if (!m_mouseCaptured && !m_options.autopilot && !m_ui.loadoutOpen())
         m_renderer.drawRect({0, 0}, size, {0.0f, 0.0f, 0.0f, 0.35f}); // mouse released: click to resume
+}
+
+void Game::drawFlags(const game::ClientView& view)
+{
+    const float radius = m_defs.match.flagRadius;
+    for (const sim::Flag& f : view.flags) {
+        const glm::vec3 color = teamColor(f.team);
+        // Base pad: where the flag lives and where its team captures.
+        glm::mat4 pad = glm::translate(glm::mat4(1.0f), f.home + glm::vec3(0, 0.04f, 0));
+        m_renderer.drawMesh(m_cube, glm::scale(pad, glm::vec3(radius * 2.0f, 0.08f, radius * 2.0f)),
+                            glm::vec4(color, 0.35f), render::Material::Unlit);
+
+        // Pole and cloth; a carried flag rides on top of its carrier.
+        glm::vec3 base = f.position;
+        float pole = 4.0f;
+        if (f.state == sim::Flag::State::Carried) {
+            const sim::Tank* carrier = findById(view.tanks, f.carrier);
+            if (carrier && carrier->chassis)
+                base.y += carrier->chassis->hitbox.y;
+            pole = 2.6f;
+        }
+        m_renderer.drawMesh(m_cube,
+                            glm::scale(glm::translate(glm::mat4(1.0f), base + glm::vec3(0, pole * 0.5f, 0)),
+                                       glm::vec3(0.12f, pole, 0.12f)),
+                            {0.75f, 0.75f, 0.78f, 1.0f});
+        glm::mat4 cloth = glm::translate(glm::mat4(1.0f), base + glm::vec3(0, pole - 0.5f, 0));
+        cloth = glm::rotate(cloth, m_time * 1.5f + static_cast<float>(f.team), glm::vec3(0, 1, 0));
+        cloth = glm::rotate(cloth, 0.15f * std::sin(m_time * 6.0f), glm::vec3(0, 0, 1));
+        cloth = glm::translate(cloth, glm::vec3(0.75f, 0, 0));
+        const float blink = f.state == sim::Flag::State::Dropped ? 0.6f + 0.4f * std::sin(m_time * 8.0f) : 1.0f;
+        m_renderer.drawMesh(m_cube, glm::scale(cloth, glm::vec3(1.5f, 0.9f, 0.06f)), glm::vec4(color * blink, 1.0f),
+                            render::Material::Unlit);
+    }
+}
+
+void Game::fillMatchHud(const game::ClientView& view, const sim::Tank& player)
+{
+    ui::HudMatch& h = m_hud.match;
+    const sim::WorldRules& rules = world().rules();
+    const sim::MatchState& match = view.match;
+    const bool ffa = rules.teams <= 1;
+    const bool ctf = rules.mode == sim::GameMode::CaptureTheFlag;
+    auto carrying = [&](std::uint32_t id) {
+        return std::any_of(view.flags.begin(), view.flags.end(), [&](const sim::Flag& f) {
+            return f.state == sim::Flag::State::Carried && f.carrier == id;
+        });
+    };
+
+    if (!practice()) {
+        h.mode = sim::modeName(rules.mode);
+        const char* unit = ctf ? "captures" : ffa ? "points" : "kills";
+        h.goal = rules.scoreLimit > 0 ? std::format("first to {} {}", rules.scoreLimit, unit) : "no score limit";
+        if (rules.timeLimit > 0.0f && match.phase == sim::MatchPhase::Playing)
+            h.clock = clockText(rules.timeLimit - match.elapsed);
+        if (!ffa) {
+            for (int team = 0; team < rules.teams; ++team) {
+                ui::HudTeam t;
+                t.name = sim::teamName(team);
+                t.color = teamColor(team);
+                t.score = match.teamScores[static_cast<std::size_t>(team)];
+                t.mine = team == player.team;
+                for (const sim::Flag& f : view.flags) {
+                    if (f.team != team)
+                        continue;
+                    if (f.state == sim::Flag::State::Carried)
+                        t.flag = "flag taken";
+                    else if (f.state == sim::Flag::State::Dropped)
+                        t.flag = std::format("flag dropped ({:.0f} s)", std::ceil(f.returnTimer));
+                }
+                h.teams.push_back(std::move(t));
+            }
+        } else {
+            int rank = 1;
+            for (const sim::Tank& t : view.tanks)
+                if (t.id != player.id && t.score > player.score)
+                    ++rank;
+            h.standing = std::format("{} of {} - {} point{}", ordinal(rank), view.tanks.size(), player.score,
+                                     player.score == 1 ? "" : "s");
+        }
+        if (ctf && carrying(player.id))
+            h.standing = "You have the flag: bring it home!";
+    }
+
+    // Scoreboard: held Q, or between matches.
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    const bool intermission = match.phase == sim::MatchPhase::Intermission;
+    h.scoreboard = intermission || (keys[SDL_SCANCODE_Q] && !m_ui.loadoutOpen());
+    h.showCaptures = ctf;
+    if (h.scoreboard) {
+        std::vector<const sim::Tank*> sorted;
+        for (const sim::Tank& t : view.tanks)
+            sorted.push_back(&t);
+        std::sort(sorted.begin(), sorted.end(), [&](const sim::Tank* a, const sim::Tank* b) {
+            if (!ffa && a->team != b->team) {
+                const int sa = match.teamScores[static_cast<std::size_t>(std::clamp(a->team, 0, sim::kMaxTeams - 1))];
+                const int sb = match.teamScores[static_cast<std::size_t>(std::clamp(b->team, 0, sim::kMaxTeams - 1))];
+                return sa != sb ? sa > sb : a->team < b->team; // keep each team together
+            }
+            return a->score != b->score ? a->score > b->score : a->id < b->id;
+        });
+        for (const sim::Tank* t : sorted) {
+            ui::HudScoreRow row;
+            row.name = t->name.empty() ? std::format("tank {}", t->id) : t->name;
+            if (!ffa) {
+                row.team = sim::teamName(t->team);
+                row.color = teamColor(t->team);
+            }
+            row.score = t->score;
+            row.kills = t->kills;
+            row.deaths = t->deaths;
+            row.captures = t->captures;
+            row.me = t->id == player.id;
+            row.carrier = carrying(t->id);
+            row.alive = t->alive;
+            h.rows.push_back(std::move(row));
+        }
+    }
+
+    if (intermission) {
+        if (ffa)
+            h.banner = match.winnerTank == 0           ? std::string("Draw")
+                       : match.winnerTank == player.id ? std::string("You win!")
+                                                       : tankName(match.winnerTank) + " wins";
+        else
+            h.banner = match.winnerTeam < 0              ? std::string("Draw")
+                       : match.winnerTeam == player.team ? std::string("Your team wins!")
+                                                         : std::string(sim::teamName(match.winnerTeam)) + " team wins";
+        h.bannerSub = std::format("Next match in {:.0f} s", std::ceil(std::max(0.0f, match.intermissionLeft)));
+    }
 }
 
 } // namespace tg::client

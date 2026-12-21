@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <set>
+#include <stdexcept>
 
 namespace tg::sim {
 
@@ -17,6 +18,7 @@ Defs& Defs::operator=(const Defs& other)
         presets = other.presets;
         movement = other.movement;
         pickups = other.pickups;
+        match = other.match;
         reindex(); // the lists point into our own maps
     }
     return *this;
@@ -257,9 +259,50 @@ Loadout parseLoadout(const Json& j, std::string chassis)
 const std::vector<std::filesystem::path>& defsFiles()
 {
     static const std::vector<std::filesystem::path> files = {
-        "defs/chassis.json", "defs/weapons.json", "defs/accessories.json", "defs/loadouts.json", "defs/movement.json",
+        "defs/chassis.json", "defs/weapons.json",  "defs/accessories.json",
+        "defs/loadouts.json", "defs/movement.json", "defs/modes.json",
     };
     return files;
+}
+
+const char* modeId(GameMode mode)
+{
+    switch (mode) {
+    case GameMode::FreeForAll:
+        return "ffa";
+    case GameMode::TeamDeathmatch:
+        return "tdm";
+    case GameMode::CaptureTheFlag:
+        return "ctf";
+    }
+    return "?";
+}
+
+const char* modeName(GameMode mode)
+{
+    switch (mode) {
+    case GameMode::FreeForAll:
+        return "Free-for-all";
+    case GameMode::TeamDeathmatch:
+        return "Team deathmatch";
+    case GameMode::CaptureTheFlag:
+        return "Capture the flag";
+    }
+    return "?";
+}
+
+std::optional<GameMode> parseMode(const std::string& id)
+{
+    for (int i = 0; i < kGameModeCount; ++i)
+        if (id == modeId(static_cast<GameMode>(i)))
+            return static_cast<GameMode>(i);
+    return std::nullopt;
+}
+
+const char* teamName(int team)
+{
+    static const char* const names[kMaxTeams] = {"Red", "Blue", "Green", "Yellow"};
+    return team >= 0 && team < kMaxTeams ? names[team] : "?";
 }
 
 std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* error)
@@ -276,6 +319,7 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
     const Json& accessoriesJson = files[2];
     const Json& loadoutsJson = files[3];
     const Json& movementJson = files[4];
+    const Json& modesJson = files[5];
 
     Defs defs;
     std::string current;
@@ -308,6 +352,27 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
             if (const auto a = p->find("ammo"); a != p->end()) {
                 r.ammoDropChance = jsonGetOr(*a, "dropChance", r.ammoDropChance);
                 r.ammoAmount = jsonGetOr(*a, "amount", r.ammoAmount);
+            }
+        }
+
+        current = "modes";
+        MatchRules& m = defs.match;
+        m.intermission = jsonGetOr(modesJson, "intermission", m.intermission);
+        if (const auto c = modesJson.find("ctf"); c != modesJson.end()) {
+            m.flagRadius = jsonGetOr(*c, "flagRadius", m.flagRadius);
+            m.flagReturnTime = jsonGetOr(*c, "flagReturnTime", m.flagReturnTime);
+            m.captureScore = jsonGetOr(*c, "captureScore", m.captureScore);
+            m.returnScore = jsonGetOr(*c, "returnScore", m.returnScore);
+        }
+        if (const auto l = modesJson.find("limits"); l != modesJson.end()) {
+            for (const auto& [id, j] : l->items()) {
+                current = "modes: limits '" + id + "'";
+                const auto mode = parseMode(id);
+                if (!mode)
+                    throw std::runtime_error("unknown mode");
+                ModeLimits& limits = m.limits[static_cast<int>(*mode)];
+                limits.scoreLimit = jsonGetOr(j, "score", limits.scoreLimit);
+                limits.timeLimit = jsonGetOr(j, "minutes", limits.timeLimit / 60.0f) * 60.0f;
             }
         }
 

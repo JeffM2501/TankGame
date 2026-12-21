@@ -33,6 +33,36 @@ struct HudWeapon {
     int ammo = -1;       // -1 = unlimited
     int maxAmmo = 0;
 };
+// Match bar along the top (mode, team scores, clock) and the scoreboard.
+struct HudTeam {
+    std::string name;
+    glm::vec3 color{1.0f};
+    int score = 0;
+    bool mine = false;
+    std::string flag; // capture the flag: "", "flag taken", "flag dropped"
+};
+struct HudScoreRow {
+    std::string name;
+    std::string team;   // empty in free-for-all
+    glm::vec3 color{1.0f};
+    int score = 0, kills = 0, deaths = 0, captures = 0;
+    bool me = false;
+    bool carrier = false; // carrying a flag
+    bool alive = true;
+};
+struct HudMatch {
+    std::string mode;     // "Capture the flag"; empty hides the bar
+    std::string goal;     // "First to 3 captures"
+    std::string clock;    // "8:41", or "" with no time limit
+    std::string standing; // free-for-all: "2nd of 8 - 5 points"
+    std::vector<HudTeam> teams;
+    bool showCaptures = false;
+    bool scoreboard = false; // held key or intermission
+    std::vector<HudScoreRow> rows; // sorted
+    std::string banner;    // match result, during the intermission
+    std::string bannerSub; // "Next match in 7 s"
+};
+
 struct HudState {
     bool visible = false;
     float hitPoints = 0.0f, maxHitPoints = 1.0f;
@@ -43,6 +73,7 @@ struct HudState {
     bool activeOn = false;
     std::string notice;      // centre of the screen (respawn countdown)
     std::string hint;        // bottom right
+    HudMatch match;
 };
 
 enum class MessageKind { Info, Good, Bad };

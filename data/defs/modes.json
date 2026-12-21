@@ -1,0 +1,18 @@
+// Game modes and match flow. Servers can override the limits per room
+// (server --score-limit / --time-limit).
+{
+  "intermission": 10,      // seconds between matches (scoreboard shown, tanks frozen)
+
+  "limits": {
+    "ffa": { "score": 20, "minutes": 10 },  // personal kills
+    "tdm": { "score": 50, "minutes": 10 },  // team kills
+    "ctf": { "score": 3,  "minutes": 15 }   // team captures
+  },
+
+  "ctf": {
+    "flagRadius": 3,        // metres from a flag (or your base) to take, return or capture
+    "flagReturnTime": 30,   // seconds a dropped flag waits before going home
+    "captureScore": 5,      // personal score for a capture
+    "returnScore": 1        // personal score for returning your own flag
+  }
+}

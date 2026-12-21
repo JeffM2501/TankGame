@@ -20,11 +20,12 @@ Binaries go to `bin/<system>-<config>/`.
 
 ## Run
 ```
-server [--port 27650] [--map NAME|FILE] [--teams 1-4] [--friendly-fire]
+server [--port 27650] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]
+       [--score-limit N] [--time-limit MINUTES]
        [--bots N] [--bot-loadout PRESET|CHASSIS] [--ticks N] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
-       [--map NAME|FILE] [--autopilot] [--loadout-screen]
+       [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound]
        [--connect host[:port]] [--name NAME] [--frames N] [-v]
 
 # both accept a network-condition simulator (applied in each direction):
@@ -33,15 +34,36 @@ editor file.json ...               # placeholder: validates JSON files
 tests                              # doctest unit tests
 ```
 
-Without `--connect` the client plays offline against map targets. To play over the network:
+Without `--connect` the client plays offline against map targets (practice, no
+match rules), or alone under a mode's rules with `--mode`. To play over the network:
 ```
 server --bots 3
 client --connect 127.0.0.1 --preset sniper
+
+server --map twin_bases --mode ctf --bots 7     # capture the flag
 ```
 Without `--preset`, the client uses the chosen chassis' starter build, with any
 `--main/--alt/--active/--passive` overrides; the build must pass the slot rules
 (ids are the keys in `data/defs/weapons.json` and `accessories.json`). Bots cycle
-through the presets and starter builds. `--teams 1` makes a free-for-all.
+through the presets and starter builds.
+
+### Game modes
+| Mode | Teams | Score | Default limit |
+|---|---|---|---|
+| `ffa` Free-for-all | 1 (everyone is an enemy) | +1 per kill | 20 points or 10 min |
+| `tdm` Team deathmatch (default) | 2–4 | team +1 per kill, −1 per team kill | 50 kills or 10 min |
+| `ctf` Capture the flag | 2–4 | team +1 per capture | 3 captures or 15 min |
+
+Limits and capture-the-flag tuning live in `data/defs/modes.json`; `--score-limit`
+and `--time-limit` override them (0 = no limit), and `--teams 1` implies `ffa`.
+When a limit is reached (or time runs out: the leader wins, ties are draws) the
+match ends, everyone freezes and the scoreboard shows for a 10 s intermission,
+then a new match starts with fresh scores, flags and pickups.
+In capture the flag, drive over the enemy flag to take it and bring it to your own
+flag base (the coloured pad) while your flag is at home. A carrier who is destroyed
+drops the flag; touching your own dropped flag sends it home, and otherwise it goes
+home after 30 s. Capture the flag needs a map with a `flag` base per team, such as
+`twin_bases`. Bots raid, carry and defend (every third bot in a team guards the base).
 The server picks the map; the client loads its own copy and refuses to play if
 its data (defs + map) hashes differently. Online, the window title shows
 snapshot stats and the size of the last prediction correction.
@@ -56,6 +78,7 @@ snapshot stats and the size of the last prediction correction.
 | Right click | Fire alternate weapon (hold for Directional Shield) |
 | Space | Active accessory: hold for most, press for Drone Turret |
 | Tab | Loadout screen (Esc or Cancel closes it, Deploy applies) |
+| Q (hold) | Scoreboard |
 | F1–F4 | Switch to the Scout, Support, Sniper or Tank preset |
 | F5–F7 | Switch to the Light, Medium or Heavy starter build |
 | Esc | Release the mouse (click to recapture) |
@@ -69,24 +92,32 @@ loadout results) appear top left. An orange
 strip along the top means you are marked by a Target Designator; a purple one, that
 you are jammed. Orange squares mark enemies your team has designated; red frames are
 Enhanced Sensors contacts. Pickups: green cubes are armor, yellow cubes are ammo.
+In team modes, tanks are tinted and carry a diamond in their team colour (Red, Blue,
+Green, Yellow). The bar at the top centre shows the mode, team scores (and whose flag
+is out), the clock, and your rank in free-for-all.
+
+Sound effects are synthesized at start-up (placeholders: no sound files) and
+positioned from the camera: weapon sounds by weapon type, impacts, explosions,
+pickups, flag and match announcements, and your engine. `--no-sound` turns them off.
 
 Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 
 ## Data
 | Path | Contents |
 |---|---|
-| `data/defs/` | Chassis, weapons, accessories, loadouts (starter builds and presets), movement and pickup rules (JSON, comments allowed) |
+| `data/defs/` | Chassis, weapons, accessories, loadouts (starter builds and presets), movement and pickup rules, game modes (JSON, comments allowed) |
 | `data/ui/` | RmlUi documents and styles (HUD, loadout screen) and the Lato font (SIL OFL) |
-| `data/maps/` | Maps (format described in `src/sim/Map.h`) |
+| `data/maps/` | Maps (format described in `src/sim/Map.h`): `proving_ground` (targets, 2 spawns), `twin_bases` (two-base capture the flag) |
 | `data/models/` | Placeholder tank models, generated by `tools/make_placeholder_models.py` from `chassis.json` |
 
 ## Layout
 | Path | Contents |
 |---|---|
 | `src/core` | Logging, GUIDs, binary streams, JSON helpers, BLAKE3 content hashes, fixed timestep |
-| `src/sim` | Shared simulation: defs, map loading, collision, tanks, projectiles, targets |
+| `src/sim` | Shared simulation: defs, map loading, collision, tanks, projectiles, targets, game modes and flags |
 | `src/render` | SDL_GPU renderer, glTF model loading, HLSL shaders |
-| `src/ui` | RmlUi integration: HUD panel, message feed, loadout screen |
+| `src/ui` | RmlUi integration: HUD panel, message feed, match bar, scoreboard, loadout screen |
+| `src/audio` | Positional sound: software mixer on an SDL3 audio stream, synthesized placeholder sounds |
 | `src/net` | Protocol messages, ENet transports and the link simulator |
 | `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots, loadout editor rules |
 | `src/server`, `src/client`, `src/editor` | Applications |

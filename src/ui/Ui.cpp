@@ -35,6 +35,22 @@ struct WeaponRow {
     bool usable = true;
     bool held = false;
 };
+struct TeamRow {
+    Rml::String name;
+    Rml::String color;
+    int score = 0;
+    bool mine = false;
+    Rml::String flag;
+};
+struct ScoreRow {
+    Rml::String name;
+    Rml::String team;
+    Rml::String color;
+    int score = 0, kills = 0, deaths = 0, captures = 0;
+    bool me = false;
+    bool carrier = false;
+    bool alive = true;
+};
 struct MessageRow {
     Rml::String text;
     Rml::String kind; // info, good, bad
@@ -112,6 +128,10 @@ struct Ui::Impl {
     bool activeOn = false;
     Rml::String notice, hint;
     std::vector<MessageRow> messages;
+    Rml::String modeName, goal, clock, standing, banner, bannerSub;
+    std::vector<TeamRow> teams;
+    std::vector<ScoreRow> board;
+    bool boardVisible = false, showCaptures = false, showTeams = false;
 
     // Loadout model.
     Rml::DataModelHandle loadoutModel;
@@ -163,6 +183,38 @@ struct Ui::Impl {
             s.RegisterMember("opacity", &MessageRow::opacity);
         }
         c.RegisterArray<std::vector<MessageRow>>();
+        if (auto s = c.RegisterStruct<TeamRow>()) {
+            s.RegisterMember("name", &TeamRow::name);
+            s.RegisterMember("color", &TeamRow::color);
+            s.RegisterMember("score", &TeamRow::score);
+            s.RegisterMember("mine", &TeamRow::mine);
+            s.RegisterMember("flag", &TeamRow::flag);
+        }
+        c.RegisterArray<std::vector<TeamRow>>();
+        if (auto s = c.RegisterStruct<ScoreRow>()) {
+            s.RegisterMember("name", &ScoreRow::name);
+            s.RegisterMember("team", &ScoreRow::team);
+            s.RegisterMember("color", &ScoreRow::color);
+            s.RegisterMember("score", &ScoreRow::score);
+            s.RegisterMember("kills", &ScoreRow::kills);
+            s.RegisterMember("deaths", &ScoreRow::deaths);
+            s.RegisterMember("captures", &ScoreRow::captures);
+            s.RegisterMember("me", &ScoreRow::me);
+            s.RegisterMember("carrier", &ScoreRow::carrier);
+            s.RegisterMember("alive", &ScoreRow::alive);
+        }
+        c.RegisterArray<std::vector<ScoreRow>>();
+        c.Bind("mode_name", &modeName);
+        c.Bind("goal", &goal);
+        c.Bind("clock", &clock);
+        c.Bind("standing", &standing);
+        c.Bind("banner", &banner);
+        c.Bind("banner_sub", &bannerSub);
+        c.Bind("teams", &teams);
+        c.Bind("board", &board);
+        c.Bind("board_visible", &boardVisible);
+        c.Bind("show_captures", &showCaptures);
+        c.Bind("show_teams", &showTeams);
         c.Bind("visible", &hudVisible);
         c.Bind("hp_text", &hpText);
         c.Bind("hp_fill", &hpFill);
@@ -353,6 +405,24 @@ void Ui::update(float dt, const HudState& hud)
     m->activeOn = hud.activeOn;
     m->notice = hud.notice;
     m->hint = hud.hint;
+
+    const HudMatch& match = hud.match;
+    m->modeName = match.mode;
+    m->goal = match.goal;
+    m->clock = match.clock;
+    m->standing = match.standing;
+    m->banner = match.banner;
+    m->bannerSub = match.bannerSub;
+    m->boardVisible = match.scoreboard;
+    m->showCaptures = match.showCaptures;
+    m->showTeams = !match.teams.empty();
+    m->teams.clear();
+    for (const HudTeam& t : match.teams)
+        m->teams.push_back({t.name, cssColor(t.color), t.score, t.mine, t.flag});
+    m->board.clear();
+    for (const HudScoreRow& r : match.rows)
+        m->board.push_back({r.name, r.team, cssColor(r.color), r.score, r.kills, r.deaths, r.captures, r.me, r.carrier,
+                            r.alive});
 
     for (MessageRow& msg : m->messages) {
         msg.age += dt;

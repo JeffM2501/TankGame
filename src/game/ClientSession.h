@@ -32,6 +32,8 @@ struct ClientView {
     std::vector<sim::Projectile> projectiles;
     std::vector<sim::Drone> drones;
     std::vector<sim::Pickup> pickups;
+    sim::MatchState match;
+    std::vector<sim::Flag> flags;
 };
 
 struct ClientStats {

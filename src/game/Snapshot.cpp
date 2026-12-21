@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 
 namespace tg::game {
 
@@ -11,7 +12,7 @@ namespace {
 
 // Tank field bits.
 enum : std::uint32_t {
-    kTankIdentity = 1u << 0, // team + loadout
+    kTankIdentity = 1u << 0, // team, name, loadout
     kTankPosition = 1u << 1,
     kTankVelocity = 1u << 2,
     kTankHullYaw = 1u << 3,
@@ -24,7 +25,8 @@ enum : std::uint32_t {
     kTankAmmo = 1u << 10,
     kTankActiveCooldown = 1u << 11,
     kTankMark = 1u << 12,
-    kTankAll = (1u << 13) - 1,
+    kTankScore = 1u << 13, // score, kills, deaths, captures
+    kTankAll = (1u << 14) - 1,
 };
 
 // Projectile field bits.
@@ -55,6 +57,8 @@ enum : std::uint32_t {
 
 constexpr std::size_t kMaxEntities = 4096;
 constexpr std::size_t kMaxIdLength = 32;
+constexpr std::size_t kMaxNameLength = 32;
+constexpr std::size_t kMaxFlags = 8;
 
 // Bitwise comparison: a field is "unchanged" only if it is exactly equal.
 bool same(float a, float b)
@@ -94,8 +98,10 @@ std::uint32_t tankDiff(const sim::Tank& t, const sim::Tank* b)
     if (!b)
         return kTankAll;
     std::uint32_t m = 0;
-    if (t.team != b->team || !(t.loadout == b->loadout))
+    if (t.team != b->team || t.name != b->name || !(t.loadout == b->loadout))
         m |= kTankIdentity;
+    if (t.score != b->score || t.kills != b->kills || t.deaths != b->deaths || t.captures != b->captures)
+        m |= kTankScore;
     if (!same(t.position, b->position))
         m |= kTankPosition;
     if (!same(t.velocity, b->velocity))
@@ -129,6 +135,7 @@ void writeTank(BinaryWriter& out, const sim::Tank& t, std::uint32_t m)
     out.writeVarU64(m);
     if (m & kTankIdentity) {
         out.writeVarI64(t.team);
+        out.writeString(t.name.substr(0, kMaxNameLength));
         out.writeString(t.loadout.chassis);
         out.writeString(t.loadout.main);
         out.writeString(t.loadout.alt);
@@ -170,12 +177,19 @@ void writeTank(BinaryWriter& out, const sim::Tank& t, std::uint32_t m)
         out.writeVarI64(t.markedByTeam);
         out.writeVarU64(t.markedBy);
     }
+    if (m & kTankScore) {
+        out.writeVarI64(t.score);
+        out.writeVarI64(t.kills);
+        out.writeVarI64(t.deaths);
+        out.writeVarI64(t.captures);
+    }
 }
 
 bool readTank(BinaryReader& in, sim::Tank& t, std::uint32_t m, const sim::Defs& defs)
 {
     if (m & kTankIdentity) {
         t.team = static_cast<int>(in.readVarI64());
+        t.name = in.readString(kMaxNameLength);
         sim::Loadout l;
         l.chassis = in.readString(kMaxIdLength);
         l.main = in.readString(kMaxIdLength);
@@ -228,6 +242,12 @@ bool readTank(BinaryReader& in, sim::Tank& t, std::uint32_t m, const sim::Defs& 
         t.markedTimer = in.readF32();
         t.markedByTeam = static_cast<int>(in.readVarI64());
         t.markedBy = static_cast<std::uint32_t>(in.readVarU64());
+    }
+    if (m & kTankScore) {
+        t.score = static_cast<int>(in.readVarI64());
+        t.kills = static_cast<int>(in.readVarI64());
+        t.deaths = static_cast<int>(in.readVarI64());
+        t.captures = static_cast<int>(in.readVarI64());
     }
     return in.ok() && t.chassis && t.weapons[0];
 }
@@ -488,6 +508,99 @@ bool readEvents(BinaryReader& in, std::vector<sim::SimEvent>& events)
     return in.ok();
 }
 
+// Match state and flags are tiny but would change every tick (timers), so the
+// timers travel in whole seconds and the block is only sent when it differs
+// from the baseline.
+sim::MatchState quantized(sim::MatchState m)
+{
+    m.elapsed = std::floor(m.elapsed);
+    m.intermissionLeft = std::ceil(m.intermissionLeft);
+    return m;
+}
+
+std::vector<sim::Flag> quantized(std::vector<sim::Flag> flags)
+{
+    for (sim::Flag& f : flags)
+        f.returnTimer = std::ceil(f.returnTimer);
+    return flags;
+}
+
+enum : std::uint8_t { kMatchChanged = 1, kFlagsChanged = 2 };
+
+void writeMatch(BinaryWriter& out, const WorldSnapshot& s, const WorldSnapshot* baseline)
+{
+    const sim::MatchState m = quantized(s.match);
+    const std::vector<sim::Flag> flags = quantized(s.flags);
+    std::uint8_t mask = 0;
+    if (!baseline || !(quantized(baseline->match) == m))
+        mask |= kMatchChanged;
+    if (!baseline || !(quantized(baseline->flags) == flags))
+        mask |= kFlagsChanged;
+    out.writeU8(mask);
+    if (mask & kMatchChanged) {
+        out.writeU8(static_cast<std::uint8_t>(m.phase));
+        out.writeVarU64(static_cast<std::uint64_t>(m.elapsed));
+        out.writeVarU64(static_cast<std::uint64_t>(std::max(0.0f, m.intermissionLeft)));
+        for (int score : m.teamScores)
+            out.writeVarI64(score);
+        out.writeVarI64(m.winnerTeam);
+        out.writeVarU64(m.winnerTank);
+        out.writeVarU64(m.number);
+    }
+    if (mask & kFlagsChanged) {
+        out.writeVarU64(flags.size());
+        for (const sim::Flag& f : flags) {
+            out.writeU8(static_cast<std::uint8_t>(f.team));
+            writeVec3(out, f.home);
+            writeVec3(out, f.position);
+            out.writeU8(static_cast<std::uint8_t>(f.state));
+            out.writeVarU64(f.carrier);
+            out.writeVarU64(static_cast<std::uint64_t>(std::max(0.0f, f.returnTimer)));
+        }
+    }
+}
+
+bool readMatch(BinaryReader& in, WorldSnapshot& s, const WorldSnapshot* baseline)
+{
+    if (baseline) {
+        s.match = baseline->match;
+        s.flags = baseline->flags;
+    }
+    const std::uint8_t mask = in.readU8();
+    if (mask & kMatchChanged) {
+        sim::MatchState& m = s.match;
+        const std::uint8_t phase = in.readU8();
+        if (phase > static_cast<std::uint8_t>(sim::MatchPhase::Intermission))
+            return false;
+        m.phase = static_cast<sim::MatchPhase>(phase);
+        m.elapsed = static_cast<float>(in.readVarU64());
+        m.intermissionLeft = static_cast<float>(in.readVarU64());
+        for (int& score : m.teamScores)
+            score = static_cast<int>(in.readVarI64());
+        m.winnerTeam = static_cast<int>(in.readVarI64());
+        m.winnerTank = static_cast<std::uint32_t>(in.readVarU64());
+        m.number = static_cast<std::uint32_t>(in.readVarU64());
+    }
+    if (mask & kFlagsChanged) {
+        const std::uint64_t count = in.readVarU64();
+        if (!in.ok() || count > kMaxFlags)
+            return false;
+        s.flags.resize(static_cast<std::size_t>(count));
+        for (sim::Flag& f : s.flags) {
+            f.team = in.readU8();
+            f.home = readVec3(in);
+            f.position = readVec3(in);
+            const std::uint8_t state = in.readU8();
+            if (state > static_cast<std::uint8_t>(sim::Flag::State::Dropped) || f.team >= sim::kMaxTeams)
+                return false;
+            f.state = static_cast<sim::Flag::State>(state);
+            f.carrier = static_cast<std::uint32_t>(in.readVarU64());
+            f.returnTimer = static_cast<float>(in.readVarU64());
+        }
+    }
+    return in.ok();
+}
+
 } // namespace
 
 const sim::Tank* WorldSnapshot::findTank(std::uint32_t id) const
@@ -520,6 +633,8 @@ WorldSnapshot captureSnapshot(const sim::World& world, std::vector<sim::SimEvent
     std::sort(s.pickups.begin(), s.pickups.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
     for (const sim::Target& t : world.targets())
         s.targets.push_back({t.alive, t.hitPoints});
+    s.match = world.match();
+    s.flags = world.flags();
     s.events = std::move(events);
     return s;
 }
@@ -555,6 +670,7 @@ std::vector<std::uint8_t> encodeSnapshot(const SnapshotHeader& header, const Wor
     out.writeVarU64(changed);
     out.writeBytes(targets.data());
 
+    writeMatch(out, snapshot, baseline);
     writeEvents(out, snapshot.events);
     return out.data();
 }
@@ -628,7 +744,7 @@ std::optional<WorldSnapshot> decodeSnapshot(std::span<const std::uint8_t> packet
         s.targets[static_cast<std::size_t>(index)] = {alive, hp};
     }
 
-    if (!readEvents(in, s.events) || !in.atEnd())
+    if (!readMatch(in, s, baseline) || !readEvents(in, s.events) || !in.atEnd())
         return std::nullopt;
     return s;
 }

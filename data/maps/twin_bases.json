@@ -1,0 +1,735 @@
+{
+  "format": 1,
+  "name": "Twin Bases",
+  "author": "TankGame",
+  "license": "CC0-1.0",
+  "url": "",
+  "size": [
+    160,
+    100
+  ],
+  "entities": [
+    {
+      "id": "9219079e-80de-41f8-9fe2-152f0bd984fe",
+      "name": "north wall",
+      "transform": {
+        "position": [
+          0,
+          0,
+          50
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          162,
+          5,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "86562277-e4ca-4147-9cc9-7be96d6db55e",
+      "name": "south wall",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -50
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          162,
+          5,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "da84d7b8-adf2-4810-990c-279921df580b",
+      "name": "east wall",
+      "transform": {
+        "position": [
+          80,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          5,
+          100
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "d90a41ea-6f7e-4e99-a289-aec991c159a3",
+      "name": "west wall",
+      "transform": {
+        "position": [
+          -80,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          5,
+          100
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "0d716e5b-edbd-4bf9-b9f5-1389008f137b",
+      "name": "red base back wall",
+      "transform": {
+        "position": [
+          -76,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          3,
+          26
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "4b414896-bac7-4fd0-8ad4-6d17fed90f99",
+      "name": "red base north wall",
+      "transform": {
+        "position": [
+          -70,
+          0,
+          12
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          12,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "e97c43d6-5d6e-4b98-ab0b-72d21ae148ba",
+      "name": "red base south wall",
+      "transform": {
+        "position": [
+          -70,
+          0,
+          -12
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          12,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "d7cb15e5-47ef-4675-a2b7-a09a26f53725",
+      "name": "red flag",
+      "transform": {
+        "position": [
+          -70,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "flag": {
+        "team": 0
+      }
+    },
+    {
+      "id": "fa666bc5-7d1c-47d0-bf83-b715344b4dc5",
+      "name": "red spawn south",
+      "transform": {
+        "position": [
+          -58,
+          0,
+          -6
+        ],
+        "yaw": 90
+      },
+      "spawn": {
+        "team": 0,
+        "radius": 14
+      }
+    },
+    {
+      "id": "1a7edd59-bbe6-47e1-a432-3cb31fc2bcd7",
+      "name": "red spawn north",
+      "transform": {
+        "position": [
+          -58,
+          0,
+          6
+        ],
+        "yaw": 90
+      },
+      "spawn": {
+        "team": 0,
+        "radius": 14
+      }
+    },
+    {
+      "id": "d92c1135-a6eb-4850-ae7e-53cdd589c360",
+      "name": "red base armor",
+      "transform": {
+        "position": [
+          -73,
+          0,
+          8
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "5d06e5a8-926f-4843-bacf-7f80cc64118d",
+      "name": "red base ammo",
+      "transform": {
+        "position": [
+          -73,
+          0,
+          -8
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "ammo",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "99304cca-6121-4213-bc41-dd057f80b334",
+      "name": "red pillar north",
+      "transform": {
+        "position": [
+          -52,
+          0,
+          22
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          3,
+          4,
+          3
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "56981206-7cd8-4a5b-b6bf-b19a6e003828",
+      "name": "red pillar south",
+      "transform": {
+        "position": [
+          -52,
+          0,
+          -22
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          3,
+          4,
+          3
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "7c31c322-81b2-476a-bf81-1631188384e0",
+      "name": "red lane wall north",
+      "transform": {
+        "position": [
+          -36,
+          0,
+          26
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          14,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "183aacc9-9311-4c0b-92e5-c837daace731",
+      "name": "red lane wall south",
+      "transform": {
+        "position": [
+          -36,
+          0,
+          -26
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          14,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "5afaf7e1-9fde-440e-bd0e-b8468842e9fe",
+      "name": "red crate",
+      "transform": {
+        "position": [
+          -22,
+          0,
+          -10
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          4,
+          2.5,
+          4
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "df890b26-1fa0-4dfc-9756-5a12f1966e5e",
+      "name": "red crate 2",
+      "transform": {
+        "position": [
+          -22,
+          0,
+          10
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          3,
+          2,
+          6
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "1741bf0b-07c5-476a-b5ef-d29907579028",
+      "name": "blue base back wall",
+      "transform": {
+        "position": [
+          76,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          2,
+          3,
+          26
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "04238433-fc58-4d62-b136-59f18b13c913",
+      "name": "blue base north wall",
+      "transform": {
+        "position": [
+          70,
+          0,
+          12
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          12,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "68976e34-83dc-429d-a155-0aeae2bfcd89",
+      "name": "blue base south wall",
+      "transform": {
+        "position": [
+          70,
+          0,
+          -12
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          12,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "9bae8080-4232-4b03-b8fa-194b2f140071",
+      "name": "blue flag",
+      "transform": {
+        "position": [
+          70,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "flag": {
+        "team": 1
+      }
+    },
+    {
+      "id": "f0422724-1553-431d-b17c-dfc64330d625",
+      "name": "blue spawn south",
+      "transform": {
+        "position": [
+          58,
+          0,
+          -6
+        ],
+        "yaw": -90
+      },
+      "spawn": {
+        "team": 1,
+        "radius": 14
+      }
+    },
+    {
+      "id": "148a9c8f-3061-409a-bbf4-b6ff70b5eb82",
+      "name": "blue spawn north",
+      "transform": {
+        "position": [
+          58,
+          0,
+          6
+        ],
+        "yaw": -90
+      },
+      "spawn": {
+        "team": 1,
+        "radius": 14
+      }
+    },
+    {
+      "id": "69138b88-a180-41f2-8b1b-16bf60d4c367",
+      "name": "blue base armor",
+      "transform": {
+        "position": [
+          73,
+          0,
+          8
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "98463998-7805-457b-b87b-1e65c227e663",
+      "name": "blue base ammo",
+      "transform": {
+        "position": [
+          73,
+          0,
+          -8
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "ammo",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "e642b08f-fe52-495f-8aa4-97de4335b152",
+      "name": "blue pillar north",
+      "transform": {
+        "position": [
+          52,
+          0,
+          22
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          3,
+          4,
+          3
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "3a8f6fa3-7c82-4571-970c-8e35b392c554",
+      "name": "blue pillar south",
+      "transform": {
+        "position": [
+          52,
+          0,
+          -22
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          3,
+          4,
+          3
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "fc93d662-5502-475f-a5e1-b399791a9d90",
+      "name": "blue lane wall north",
+      "transform": {
+        "position": [
+          36,
+          0,
+          26
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          14,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "aba5017c-d916-4933-963e-301a43e42f9a",
+      "name": "blue lane wall south",
+      "transform": {
+        "position": [
+          36,
+          0,
+          -26
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          14,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "4fa6d623-9286-45e1-9f30-d3c8672b9380",
+      "name": "blue crate",
+      "transform": {
+        "position": [
+          22,
+          0,
+          10
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          4,
+          2.5,
+          4
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "eafbf062-edfc-4d64-ad4b-5dea9a6fbeac",
+      "name": "blue crate 2",
+      "transform": {
+        "position": [
+          22,
+          0,
+          -10
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          3,
+          2,
+          6
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "80e5679f-0ae4-4feb-a3a1-7dd737d813a1",
+      "name": "centre block",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          6,
+          4,
+          10
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "7a98efd1-37f9-4f81-a9df-34a371a21a04",
+      "name": "north bunker",
+      "transform": {
+        "position": [
+          0,
+          0,
+          34
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          10,
+          3,
+          3
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "c7bcf4ef-10b8-43fe-ba75-7c6041f09334",
+      "name": "south bunker",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -34
+        ],
+        "yaw": 0
+      },
+      "box": {
+        "size": [
+          10,
+          3,
+          3
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "fa80a738-5937-4a72-a8d3-7e886f50852c",
+      "name": "centre armor north",
+      "transform": {
+        "position": [
+          0,
+          0,
+          20
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 25
+      }
+    },
+    {
+      "id": "9f269b6a-bcf5-4904-86aa-1633a63c02ce",
+      "name": "centre armor south",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -20
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 25
+      }
+    },
+    {
+      "id": "9d269ec8-ccfd-45a5-b2d5-98f580762914",
+      "name": "east ammo",
+      "transform": {
+        "position": [
+          30,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "ammo",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "1aa4f142-ad1a-4631-bb22-97f2f8e1e8e1",
+      "name": "west ammo",
+      "transform": {
+        "position": [
+          -30,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "ammo",
+        "respawn": 20
+      }
+    }
+  ]
+}
