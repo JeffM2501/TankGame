@@ -1,0 +1,404 @@
+// Networked game logic: snapshot encoding, input quantization, lag
+// compensation, and a server room + client session wired through a fake
+// lossy, delayed link in one process.
+
+#include "core/Json.h"
+#include "core/Paths.h"
+#include "game/ClientSession.h"
+#include "game/Protocol.h"
+#include "game/ServerRoom.h"
+#include "game/Snapshot.h"
+#include "net/Net.h"
+
+#include <doctest/doctest.h>
+
+#include <glm/geometric.hpp>
+#include <glm/gtc/constants.hpp>
+
+#include <cmath>
+#include <deque>
+
+using namespace tg;
+using namespace tg::game;
+
+namespace {
+
+constexpr float kDt = 1.0f / 60.0f;
+
+struct GameData {
+    std::filesystem::path dataDir;
+    std::filesystem::path mapPath;
+    sim::Defs defs;
+    sim::Map map;
+    ContentHash hash;
+};
+
+const GameData& gameData()
+{
+    static const GameData data = [] {
+        GameData d;
+        const auto dir = findDataDir();
+        REQUIRE_MESSAGE(dir, "data/ directory not found");
+        d.dataDir = *dir;
+        d.mapPath = d.dataDir / "maps" / "proving_ground.json";
+        std::string error;
+        auto defs = sim::loadDefs(d.dataDir, &error);
+        REQUIRE_MESSAGE(defs, error);
+        d.defs = std::move(*defs);
+        auto map = sim::loadMapFile(d.mapPath, &error);
+        REQUIRE_MESSAGE(map, error);
+        d.map = std::move(*map);
+        auto hash = hashGameContent(d.dataDir, d.mapPath);
+        REQUIRE(hash);
+        d.hash = *hash;
+        return d;
+    }();
+    return data;
+}
+
+void checkSameTanks(const std::vector<sim::Tank>& a, const std::vector<sim::Tank>& b)
+{
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        CHECK(a[i].id == b[i].id);
+        CHECK(a[i].chassis == b[i].chassis);
+        CHECK(a[i].mainWeapon == b[i].mainWeapon);
+        CHECK(a[i].team == b[i].team);
+        CHECK(a[i].position == b[i].position);
+        CHECK(a[i].velocity == b[i].velocity);
+        CHECK(a[i].hullYaw == b[i].hullYaw);
+        CHECK(a[i].aimYaw == b[i].aimYaw);
+        CHECK(a[i].aimPitch == b[i].aimPitch);
+        CHECK(a[i].grounded == b[i].grounded);
+        CHECK(a[i].alive == b[i].alive);
+        CHECK(a[i].hitPoints == b[i].hitPoints);
+        CHECK(a[i].charge == b[i].charge);
+        CHECK(a[i].fireCooldown == b[i].fireCooldown);
+        CHECK(a[i].respawnTimer == b[i].respawnTimer);
+    }
+}
+
+void checkSameProjectiles(const std::vector<sim::Projectile>& a, const std::vector<sim::Projectile>& b)
+{
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        CHECK(a[i].id == b[i].id);
+        CHECK(a[i].owner == b[i].owner);
+        CHECK(a[i].position == b[i].position);
+        CHECK(a[i].velocity == b[i].velocity);
+        CHECK(a[i].timeLeft == b[i].timeLeft);
+        CHECK(a[i].damage == b[i].damage);
+        CHECK(a[i].radius == b[i].radius);
+    }
+}
+
+// One direction of a network link: fixed delay in ticks, deterministic loss of
+// unreliable packets (reliable ones always arrive, in order).
+class FakeLink {
+public:
+    FakeLink(int delayTicks, int lossPercent) : m_delay(delayTicks), m_loss(lossPercent) {}
+
+    void send(int now, std::vector<std::uint8_t> bytes, bool reliable)
+    {
+        m_rng = m_rng * 1664525u + 1013904223u;
+        if (!reliable && static_cast<int>((m_rng >> 8) % 100) < m_loss) {
+            ++dropped;
+            return;
+        }
+        m_queue.push_back({now + m_delay, std::move(bytes)});
+    }
+
+    template <class Fn>
+    void deliver(int now, Fn&& fn)
+    {
+        while (!m_queue.empty() && m_queue.front().first <= now) {
+            fn(m_queue.front().second);
+            m_queue.pop_front();
+        }
+    }
+
+    int dropped = 0;
+
+private:
+    int m_delay;
+    int m_loss;
+    std::uint32_t m_rng = 777;
+    std::deque<std::pair<int, std::vector<std::uint8_t>>> m_queue;
+};
+
+net::Hello makeHello(const std::string& chassis = "medium")
+{
+    return {net::kProtocolVersion, "tester", chassis, "blaster"};
+}
+
+} // namespace
+
+TEST_CASE("Input quantization is stable")
+{
+    sim::TankInput in;
+    in.forward = 0.73f;
+    in.turn = -1.4f; // clamped
+    in.aimYaw = 1.25f;
+    in.aimPitch = -0.1f;
+    in.fire = true;
+    const net::InputFrame q = quantize(in);
+    CHECK(q.turn == -127);
+    const sim::TankInput back = toTankInput(q);
+    CHECK(back.forward == doctest::Approx(0.73f).epsilon(0.01));
+    CHECK(back.turn == -1.0f);
+    CHECK(back.aimYaw == 1.25f);
+    CHECK(back.fire);
+    CHECK_FALSE(back.jump);
+    // Quantizing what the server will see gives the same frame again.
+    CHECK(quantize(back) == q);
+
+    net::InputFrame bad;
+    bad.aimYaw = std::nanf("");
+    CHECK(toTankInput(bad).aimYaw == 0.0f);
+}
+
+TEST_CASE("Snapshots round-trip, full and delta")
+{
+    const GameData& d = gameData();
+    sim::World world(d.defs, d.map);
+    const std::uint32_t a = world.addTank("medium", "blaster", 0);
+    const std::uint32_t b = world.addTank("heavy", "blaster", 1);
+    REQUIRE(a != 0);
+    REQUIRE(b != 0);
+
+    sim::TankInput drive;
+    drive.forward = 1.0f;
+    drive.turn = 0.5f;
+    for (int i = 0; i < 20; ++i) {
+        world.setInput(a, drive);
+        world.step(kDt);
+    }
+    const WorldSnapshot first = captureSnapshot(world, {});
+    drive.fire = true; // backwards
+    drive.aimYaw = glm::pi<float>();
+    // The first shot hits a target behind the spawn; after the cooldown the
+    // second one is still in flight when the snapshot is taken.
+    for (int i = 0; i < 18; ++i) {
+        world.setInput(a, drive);
+        world.step(kDt);
+    }
+    auto events = world.events();
+    const WorldSnapshot second = captureSnapshot(world, events);
+    REQUIRE_FALSE(second.projectiles.empty());
+    REQUIRE(second.targets != first.targets);
+
+    SnapshotHeader header{second.tick, 0, 17};
+    const auto full = encodeSnapshot(header, second, nullptr);
+    const auto peeked = peekSnapshotHeader(full);
+    REQUIRE(peeked);
+    CHECK(peeked->tick == second.tick);
+    CHECK(peeked->ackInputSeq == 17);
+    const auto fromFull = decodeSnapshot(full, nullptr, d.defs);
+    REQUIRE(fromFull);
+    checkSameTanks(fromFull->tanks, second.tanks);
+    checkSameProjectiles(fromFull->projectiles, second.projectiles);
+    CHECK(fromFull->targets == second.targets);
+    CHECK(fromFull->events.size() == second.events.size());
+
+    header.baselineTick = first.tick;
+    const auto delta = encodeSnapshot(header, second, &first);
+    CHECK(delta.size() < full.size());
+    const auto fromDelta = decodeSnapshot(delta, &first, d.defs);
+    REQUIRE(fromDelta);
+    checkSameTanks(fromDelta->tanks, second.tanks);
+    checkSameProjectiles(fromDelta->projectiles, second.projectiles);
+    CHECK(fromDelta->targets == second.targets);
+
+    // Delta against an unchanged world is tiny.
+    const auto empty = encodeSnapshot({second.tick, second.tick, 0}, captureSnapshot(world, {}), &second);
+    CHECK(empty.size() < 32);
+
+    // A delta without its baseline (or a corrupted one) is refused.
+    CHECK_FALSE(decodeSnapshot(delta, nullptr, d.defs));
+    CHECK_FALSE(decodeSnapshot(delta, &second, d.defs));
+    auto truncated = full;
+    truncated.resize(truncated.size() / 2);
+    CHECK_FALSE(decodeSnapshot(truncated, nullptr, d.defs));
+
+    // Removed tanks disappear from the delta.
+    world.removeTank(b);
+    world.step(kDt);
+    const WorldSnapshot third = captureSnapshot(world, {});
+    const auto removed = decodeSnapshot(encodeSnapshot({third.tick, second.tick, 0}, third, &second), &second, d.defs);
+    REQUIRE(removed);
+    CHECK(removed->findTank(b) == nullptr);
+    CHECK(removed->findTank(a) != nullptr);
+}
+
+TEST_CASE("Lag compensation hits where the shooter saw the target")
+{
+    const GameData& d = gameData();
+    // Shooter (team 0) 12 m south of a light tank (team 1) that faces +X.
+    const Json entities = Json::array({
+        {{"id", Guid::generate()}, {"transform", {{"position", {0, 0, -12}}, {"yaw", 0}}}, {"spawn", {{"team", 0}}}},
+        {{"id", Guid::generate()}, {"transform", {{"position", {0, 0, 0}}, {"yaw", 90}}}, {"spawn", {{"team", 1}}}},
+    });
+    std::string error;
+    const auto map = sim::parseMap({{"format", 1}, {"name", "lagcomp"}, {"size", {100, 100}}, {"entities", entities}},
+                                   &error);
+    REQUIRE_MESSAGE(map, error);
+
+    auto hits = [&](std::uint32_t rewindTicks) {
+        sim::World world(d.defs, *map);
+        const std::uint32_t shooter = world.addTank("medium", "blaster", 0);
+        const std::uint32_t runner = world.addTank("light", "blaster", 1);
+        const sim::Tank& s = *world.findTank(shooter);
+        const sim::Tank& r = *world.findTank(runner);
+
+        sim::TankInput aim;
+        auto step = [&](const sim::TankInput& shooterInput, const sim::TankInput& runnerInput) {
+            world.setInput(shooter, shooterInput);
+            world.setInput(runner, runnerInput);
+            world.step(kDt);
+            for (const sim::SimEvent& e : world.events())
+                if (e.type == sim::SimEvent::Type::TankDamaged && e.a == runner)
+                    return true;
+            return false;
+        };
+        // Settle, then aim at the runner's hull centre while it stands still.
+        for (int i = 0; i < 30; ++i)
+            step(aim, {});
+        const glm::vec3 to = r.hitbox().center() - s.muzzle();
+        aim.aimYaw = std::atan2(to.x, to.z);
+        aim.aimPitch = std::atan2(to.y, std::sqrt(to.x * to.x + to.z * to.z));
+        for (int i = 0; i < 25; ++i)
+            step(aim, {});
+
+        // The runner bolts sideways; the shooter fires a couple of ticks later,
+        // having seen (rewindTicks ago) the runner still in its sights.
+        sim::TankInput run;
+        run.forward = 1.0f;
+        bool hit = false;
+        for (int i = 0; i < 2; ++i)
+            hit |= step(aim, run);
+        sim::TankInput fire = aim;
+        fire.fire = true;
+        fire.rewindTicks = rewindTicks;
+        hit |= step(fire, run);
+        for (int i = 0; i < 40; ++i)
+            hit |= step(aim, run);
+        return hit;
+    };
+
+    CHECK(hits(sim::kMaxRewindTicks));
+    CHECK_FALSE(hits(0));
+}
+
+TEST_CASE("Server rejects bad hellos")
+{
+    const GameData& d = gameData();
+    ServerRoom room(d.defs, d.map, {"proving_ground", d.hash});
+    room.onConnect(1);
+    room.onPacket(1, net::encode(makeHello("hovercraft")));
+    auto out = room.takeOutgoing();
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].disconnectAfter);
+    CHECK(net::decodeReject(out[0].bytes));
+    CHECK(room.world().tanks().empty());
+
+    room.onConnect(2);
+    net::Hello old = makeHello();
+    old.protocolVersion = net::kProtocolVersion - 1;
+    room.onPacket(2, net::encode(old));
+    out = room.takeOutgoing();
+    REQUIRE(out.size() == 1);
+    CHECK(net::decodeReject(out[0].bytes));
+
+    // Garbage is ignored rather than crashing.
+    room.onPacket(2, std::vector<std::uint8_t>{5, 1, 2, 3});
+    room.onPacket(3, std::vector<std::uint8_t>{1});
+    room.tick();
+}
+
+TEST_CASE("Client prediction converges with the server over a lossy link")
+{
+    const GameData& d = gameData();
+    ServerRoom room(d.defs, d.map, {"proving_ground", d.hash});
+    room.addBot("heavy", "blaster");
+    ClientSession client(d.defs, makeHello());
+
+    FakeLink up(5, 10);   // client -> server: ~83 ms, 10% loss
+    FakeLink down(5, 10); // server -> client
+    constexpr std::uint32_t kClientId = 9;
+    room.onConnect(kClientId);
+    up.send(0, client.helloPacket(), true);
+
+    float maxCorrection = 0.0f;
+    for (int now = 0; now < 480; ++now) {
+        up.deliver(now, [&](const auto& bytes) { room.onPacket(kClientId, bytes); });
+        down.deliver(now, [&](const auto& bytes) { client.onPacket(bytes); });
+
+        if (client.state() == ClientSession::State::Welcomed) {
+            CHECK(client.welcome().mapName == "proving_ground");
+            CHECK(client.welcome().contentHash == d.hash);
+            client.start(d.map);
+        }
+        if (client.state() == ClientSession::State::Playing) {
+            sim::TankInput input;
+            if (now < 200) {
+                input.forward = 1.0f;
+                input.turn = now < 100 ? 0.4f : -0.2f;
+                input.aimYaw = 0.01f * static_cast<float>(now);
+                input.fire = now % 30 == 0;
+            }
+            up.send(now, client.tick(input), false);
+        }
+
+        room.tick();
+        for (auto& packet : room.takeOutgoing())
+            down.send(now, std::move(packet.bytes), packet.reliable);
+        client.advanceTime(kDt);
+        if (now > 60 && now < 300)
+            maxCorrection = std::max(maxCorrection, client.stats().lastCorrection);
+    }
+
+    REQUIRE(client.state() == ClientSession::State::Playing);
+    CHECK(up.dropped > 0);
+    CHECK(down.dropped > 0);
+    const ClientStats stats = client.stats();
+    CHECK(stats.snapshotsReceived > 150);
+    CHECK(stats.pendingInputs < 20);
+
+    const sim::Tank* server = room.world().findTank(client.localTankId());
+    const sim::Tank* predicted = client.predictedTank();
+    REQUIRE(server);
+    REQUIRE(predicted);
+    // After inputs stop, prediction and the authoritative state agree.
+    CHECK(glm::distance(predicted->position, server->position) < 0.01f);
+    CHECK(predicted->hullYaw == doctest::Approx(server->hullYaw).epsilon(0.001));
+    // Corrections stay small: replaying the same inputs gives the same result.
+    MESSAGE("largest correction: " << maxCorrection << " m");
+    CHECK(maxCorrection < 1.0f);
+
+    // The view contains the local tank and the bot.
+    const ClientView view = client.view(1.0f);
+    CHECK(view.tanks.size() == 2);
+}
+
+TEST_CASE("Bots drive and shoot without a human")
+{
+    const GameData& d = gameData();
+    ServerRoom room(d.defs, d.map, {"proving_ground", d.hash, 2});
+    for (const char* chassis : {"light", "medium", "heavy", "medium"})
+        REQUIRE(room.addBot(chassis, "blaster") != 0);
+    CHECK(room.addBot("hovercraft", "blaster") == 0);
+
+    int shots = 0;
+    for (int i = 0; i < 60 * 20; ++i) {
+        room.tick();
+        for (const sim::SimEvent& e : room.world().events())
+            shots += e.type == sim::SimEvent::Type::ShotFired;
+    }
+    CHECK(room.world().tanks().size() == 4);
+    CHECK(shots > 0);
+    int teams[2] = {0, 0};
+    for (const sim::Tank& t : room.world().tanks())
+        ++teams[t.team];
+    CHECK(teams[0] == 2);
+    CHECK(teams[1] == 2);
+}

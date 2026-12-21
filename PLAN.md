@@ -52,7 +52,7 @@ Each phase ends with something playable or testable.
 - One weapon (Blaster) firing projectiles that hit walls and targets.
 - First version of the JSON map loader (entities + components).
 
-**Phase 2 — Authoritative networking core**
+**Phase 2 — Authoritative networking core** ✅ done (Windows verified, including a lossy-link end-to-end run; Linux CI not yet run)
 - Protocol: connect/handshake, versioning, input commands, snapshots with delta compression.
 - ENet transport. The server runs `sim/` authoritatively.
 - Client: input prediction, reconciliation, and interpolation of remote entities.

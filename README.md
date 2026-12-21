@@ -20,14 +20,26 @@ Binaries go to `bin/<system>-<config>/`.
 
 ## Run
 ```
-server [--port 27650] [--map NAME|FILE] [--ticks N] [-v]
+server [--port 27650] [--map NAME|FILE] [--bots N] [--bot-chassis ID] [--ticks N] [-v]
 client [--chassis light|medium|heavy] [--map NAME|FILE] [--autopilot]
        [--connect host[:port]] [--name NAME] [--frames N] [-v]
+
+# both accept a network-condition simulator (applied in each direction):
+       [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]
 editor file.json ...               # placeholder: validates JSON files
 tests                              # doctest unit tests
 ```
 
-### Client controls (Phase 1, offline)
+Without `--connect` the client plays offline against map targets. To play over the network:
+```
+server --bots 3
+client --connect 127.0.0.1 --chassis heavy
+```
+The server picks the map; the client loads its own copy and refuses to play if
+its data (defs + map) hashes differently. Online, the window title shows
+snapshot stats and the size of the last prediction correction.
+
+### Client controls
 | Input | Action |
 |---|---|
 | W / S | Drive forward / reverse |
@@ -52,7 +64,8 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `src/core` | Logging, GUIDs, binary streams, JSON helpers, BLAKE3 content hashes, fixed timestep |
 | `src/sim` | Shared simulation: defs, map loading, collision, tanks, projectiles, targets |
 | `src/render` | SDL_GPU renderer, glTF model loading, HLSL shaders |
-| `src/net` | Protocol messages and the ENet wrapper |
+| `src/net` | Protocol messages, ENet transports and the link simulator |
+| `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots |
 | `src/server`, `src/client`, `src/editor` | Applications |
 | `tests/` | Unit tests |
 | `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15 |

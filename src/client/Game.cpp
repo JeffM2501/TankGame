@@ -2,6 +2,8 @@
 
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "game/Protocol.h"
+#include "net/Net.h"
 
 #include <SDL3/SDL.h>
 
@@ -10,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 namespace tg::client {
 
@@ -19,6 +22,7 @@ constexpr float kMouseSensitivity = 0.0025f; // radians per pixel
 constexpr float kMinPitch = glm::radians(-10.0f);
 constexpr float kMaxPitch = glm::radians(30.0f);
 constexpr float kFovY = glm::radians(70.0f);
+constexpr double kConnectTimeoutSeconds = 5.0;
 
 float wrapAngle(float a)
 {
@@ -42,6 +46,21 @@ glm::vec4 materialColor(const std::string& material)
     return {0.66f, 0.55f, 0.40f, 1.0f};
 }
 
+// Team tints applied to tank models (team 0 keeps the model's own colours).
+glm::vec4 teamTint(int team)
+{
+    switch (team) {
+    case 1:
+        return {0.75f, 0.85f, 1.35f, 1.0f};
+    case 2:
+        return {1.35f, 0.8f, 0.75f, 1.0f};
+    case 3:
+        return {1.3f, 1.2f, 0.7f, 1.0f};
+    default:
+        return {1.0f, 1.0f, 1.0f, 1.0f};
+    }
+}
+
 glm::mat4 boxMatrix(const sim::CollisionBox& box)
 {
     glm::mat4 m = glm::translate(glm::mat4(1.0f), box.center());
@@ -60,6 +79,25 @@ const T* findById(const std::vector<T>& items, std::uint32_t id)
 
 } // namespace
 
+Game::Game() = default;
+Game::~Game()
+{
+    if (m_transport)
+        m_transport->disconnect();
+}
+
+bool Game::loadMap(const std::string& name, std::optional<sim::Map>& map, std::filesystem::path* path,
+                   std::string* error)
+{
+    std::filesystem::path mapPath = name;
+    if (!mapPath.has_extension())
+        mapPath = m_dataDir / "maps" / (name + ".json");
+    map = sim::loadMapFile(mapPath, error);
+    if (path)
+        *path = mapPath;
+    return map.has_value();
+}
+
 bool Game::init(SDL_Window* window, const GameOptions& options, std::string* error)
 {
     m_window = window;
@@ -70,26 +108,18 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
         *error = "data/ directory not found (set TANKGAME_DATA)";
         return false;
     }
-    auto defs = sim::loadDefs(*dataDir, error);
+    m_dataDir = *dataDir;
+    auto defs = sim::loadDefs(m_dataDir, error);
     if (!defs)
         return false;
     m_defs = std::move(*defs);
-
-    std::filesystem::path mapPath = options.map;
-    if (!mapPath.has_extension())
-        mapPath = *dataDir / "maps" / (options.map + ".json");
-    const auto map = sim::loadMapFile(mapPath, error);
-    if (!map)
-        return false;
 
     const std::filesystem::path shaderDir = std::filesystem::path(SDL_GetBasePath()) / "shaders";
     if (!m_renderer.init(window, shaderDir, error))
         return false;
     m_cube = m_renderer.createMesh(render::makeCube());
-    m_ground = m_renderer.createMesh(render::makeGroundPlane(std::max(map->size.x, map->size.y) * 2.0f));
-
     for (const auto& [id, chassis] : m_defs.chassis) {
-        auto model = render::loadModel(m_renderer, *dataDir / chassis.model, error);
+        auto model = render::loadModel(m_renderer, m_dataDir / chassis.model, error);
         if (!model)
             return false;
         TankVisual visual{std::move(*model)};
@@ -98,24 +128,110 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
         m_tankVisuals.emplace(id, std::move(visual));
     }
 
-    m_world = std::make_unique<sim::World>(m_defs, *map);
-    m_playerId = m_world->addTank(options.chassis, options.weapon);
-    if (m_playerId == 0) {
-        *error = "unknown chassis '" + options.chassis + "' or weapon '" + options.weapon + "'";
-        return false;
+    if (!options.connectHost.empty()) {
+        if (!connect(error))
+            return false;
+    } else {
+        std::optional<sim::Map> map;
+        if (!loadMap(options.map, map, nullptr, error))
+            return false;
+        m_world = std::make_unique<sim::World>(m_defs, *map);
+        m_offlineTankId = m_world->addTank(options.chassis, options.weapon);
+        if (m_offlineTankId == 0) {
+            *error = "unknown chassis '" + options.chassis + "' or weapon '" + options.weapon + "'";
+            return false;
+        }
+        m_prevTanks = m_world->tanks();
+        m_prevProjectiles = m_world->projectiles();
     }
-    m_aimYaw = m_world->findTank(m_playerId)->aimYaw;
-    m_targetFlash.assign(m_world->targets().size(), 0.0f);
-    m_prevTanks = m_world->tanks();
-    m_prevProjectiles = m_world->projectiles();
 
-    TG_INFO("map '{}' by {}: {} solids, {} targets", map->name, map->author, m_world->solids().size(),
-            m_world->targets().size());
+    const sim::Map& map = world().map();
+    m_ground = m_renderer.createMesh(render::makeGroundPlane(std::max(map.size.x, map.size.y) * 2.0f));
+    m_targetFlash.assign(world().targets().size(), 0.0f);
+    TG_INFO("map '{}' by {}: {} solids, {} targets", map.name, map.author, world().solids().size(),
+            world().targets().size());
     TG_INFO("controls: WASD drive, mouse aim, left click fire, space jump (debug), Esc release mouse");
+
     // Autopilot leaves the mouse alone so it can run while you use other windows.
     if (!options.autopilot)
         setMouseCaptured(true);
     return true;
+}
+
+bool Game::connect(std::string* error)
+{
+    m_transport = std::make_unique<net::EnetClientTransport>();
+    if (m_options.link.enabled()) {
+        m_transport->setLinkSimulation(m_options.link);
+        TG_WARN("link simulation: {} ms latency, {} ms jitter, {}% loss", m_options.link.latencyMs,
+                m_options.link.jitterMs, m_options.link.lossPercent);
+    }
+    const std::uint16_t port = m_options.port ? m_options.port : net::kDefaultPort;
+    if (!m_transport->connect(m_options.connectHost, port)) {
+        *error = "cannot connect to " + m_options.connectHost;
+        return false;
+    }
+    TG_INFO("connecting to {}:{}", m_options.connectHost, port);
+
+    net::Hello hello;
+    hello.protocolVersion = net::kProtocolVersion;
+    hello.playerName = m_options.playerName;
+    hello.chassis = m_options.chassis;
+    hello.weapon = m_options.weapon;
+    m_session = std::make_unique<game::ClientSession>(m_defs, hello);
+
+    // Wait for the handshake (keeping the window responsive).
+    const double deadline = monotonicSeconds() + kConnectTimeoutSeconds;
+    while (m_session->state() == game::ClientSession::State::Connecting) {
+        if (monotonicSeconds() > deadline) {
+            *error = "timed out connecting to " + m_options.connectHost;
+            return false;
+        }
+        SDL_PumpEvents();
+        m_netEvents.clear();
+        m_transport->poll(m_netEvents, 10);
+        for (const auto& ev : m_netEvents) {
+            if (ev.type == net::TransportEvent::Type::Connected)
+                m_transport->send(m_session->helloPacket(), true);
+            else if (ev.type == net::TransportEvent::Type::Disconnected && !m_session->rejectReason().empty())
+                break;
+            else if (ev.type == net::TransportEvent::Type::Disconnected) {
+                *error = "server closed the connection";
+                return false;
+            } else
+                m_session->onPacket(ev.bytes);
+        }
+    }
+    if (m_session->state() == game::ClientSession::State::Rejected) {
+        *error = "server rejected us: " + m_session->rejectReason();
+        return false;
+    }
+
+    // The server tells us the map; our copy of the data must match its exactly.
+    const net::Welcome& welcome = m_session->welcome();
+    std::optional<sim::Map> map;
+    std::filesystem::path mapPath;
+    if (!loadMap(welcome.mapName, map, &mapPath, error))
+        return false;
+    const auto hash = game::hashGameContent(m_dataDir, mapPath);
+    if (!hash || *hash != welcome.contentHash) {
+        *error = "game data differs from the server's (map '" + welcome.mapName + "')";
+        return false;
+    }
+    m_session->start(*map);
+    m_clock = FixedTimestep(static_cast<double>(welcome.tickRate));
+    TG_INFO("joined as client {}, tank {}", welcome.clientId, welcome.tankId);
+    return true;
+}
+
+const sim::World& Game::world() const
+{
+    return m_session ? *m_session->world() : *m_world;
+}
+
+std::uint32_t Game::localTankId() const
+{
+    return m_session ? m_session->localTankId() : m_offlineTankId;
 }
 
 void Game::setMouseCaptured(bool captured)
@@ -139,7 +255,8 @@ void Game::handleEvent(const SDL_Event& event)
             setMouseCaptured(true);
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
-        setMouseCaptured(false);
+        if (m_mouseCaptured)
+            setMouseCaptured(false);
         break;
     case SDL_EVENT_MOUSE_MOTION:
         if (m_mouseCaptured) {
@@ -178,9 +295,10 @@ sim::TankInput Game::sampleInput()
     return input;
 }
 
-void Game::consumeEvents()
+void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
 {
-    for (const sim::SimEvent& e : m_world->events()) {
+    const std::uint32_t me = localTankId();
+    for (const sim::SimEvent& e : events) {
         switch (e.type) {
         case sim::SimEvent::Type::ShotFired:
             m_effects.push_back({e.position, {1.0f, 0.85f, 0.4f, 1.0f}, 0.5f, 0.0f, 0.08f});
@@ -191,18 +309,22 @@ void Game::consumeEvents()
         case sim::SimEvent::Type::TargetDamaged:
             if (e.index < m_targetFlash.size())
                 m_targetFlash[e.index] = 0.12f;
-            if (e.b == m_playerId)
+            if (e.b == me)
                 m_hitMarker = 0.15f;
             break;
         case sim::SimEvent::Type::TargetDestroyed:
             m_effects.push_back({e.position, {1.0f, 0.4f, 0.1f, 1.0f}, 4.0f, 0.0f, 0.5f});
             break;
         case sim::SimEvent::Type::TankDamaged:
-            if (e.b == m_playerId)
+            if (e.b == me)
                 m_hitMarker = 0.15f;
             break;
         case sim::SimEvent::Type::TankDestroyed:
             m_effects.push_back({e.position, {1.0f, 0.4f, 0.1f, 1.0f}, 6.0f, 0.0f, 0.6f});
+            if (e.b == me && e.a != me)
+                TG_INFO("you destroyed tank {}", e.a);
+            else if (e.a == me)
+                TG_INFO("destroyed by tank {}", e.b);
             break;
         default:
             break;
@@ -210,19 +332,70 @@ void Game::consumeEvents()
     }
 }
 
-bool Game::frame(double elapsedSeconds)
+void Game::stepOffline(double elapsedSeconds)
 {
-    const float dt = static_cast<float>(elapsedSeconds);
-    m_time += dt;
-
     const int ticks = m_clock.advance(elapsedSeconds);
     const float step = static_cast<float>(m_clock.stepSeconds());
     for (int i = 0; i < ticks; ++i) {
         m_prevTanks = m_world->tanks();
         m_prevProjectiles = m_world->projectiles();
-        m_world->setInput(m_playerId, sampleInput());
+        m_world->setInput(m_offlineTankId, sampleInput());
         m_world->step(step);
-        consumeEvents();
+        consumeEvents(m_world->events());
+    }
+}
+
+bool Game::stepOnline(double elapsedSeconds)
+{
+    m_netEvents.clear();
+    m_transport->poll(m_netEvents);
+    for (const auto& ev : m_netEvents) {
+        if (ev.type == net::TransportEvent::Type::Disconnected) {
+            TG_ERROR("lost connection to the server");
+            return false;
+        }
+        if (ev.type == net::TransportEvent::Type::Packet)
+            m_session->onPacket(ev.bytes);
+    }
+
+    const int ticks = m_clock.advance(elapsedSeconds);
+    for (int i = 0; i < ticks; ++i)
+        m_transport->send(m_session->tick(sampleInput()), false);
+    m_session->advanceTime(elapsedSeconds);
+    consumeEvents(m_session->takeEvents());
+    return true;
+}
+
+game::ClientView Game::offlineView(float alpha) const
+{
+    game::ClientView view;
+    for (const sim::Tank& tank : m_world->tanks()) {
+        sim::Tank t = tank;
+        if (const sim::Tank* prev = findById(m_prevTanks, tank.id)) {
+            t.position = glm::mix(prev->position, tank.position, alpha);
+            t.hullYaw = lerpAngle(prev->hullYaw, tank.hullYaw, alpha);
+            t.aimYaw = lerpAngle(prev->aimYaw, tank.aimYaw, alpha);
+            t.aimPitch = glm::mix(prev->aimPitch, tank.aimPitch, alpha);
+        }
+        view.tanks.push_back(t);
+    }
+    for (const sim::Projectile& p : m_world->projectiles()) {
+        sim::Projectile q = p;
+        if (const sim::Projectile* prev = findById(m_prevProjectiles, p.id))
+            q.position = glm::mix(prev->position, p.position, alpha);
+        view.projectiles.push_back(q);
+    }
+    return view;
+}
+
+bool Game::frame(double elapsedSeconds)
+{
+    const float dt = static_cast<float>(elapsedSeconds);
+    if (m_session) {
+        if (!stepOnline(elapsedSeconds))
+            return false;
+    } else {
+        stepOffline(elapsedSeconds);
     }
 
     m_hitMarker = std::max(0.0f, m_hitMarker - dt);
@@ -232,33 +405,44 @@ bool Game::frame(double elapsedSeconds)
         fx.age += dt;
     std::erase_if(m_effects, [](const Effect& fx) { return fx.age >= fx.duration; });
 
-    draw(static_cast<float>(m_clock.alpha()));
+    const float alpha = static_cast<float>(m_clock.alpha());
+    draw(m_session ? m_session->view(alpha) : offlineView(alpha));
     return m_renderer.render(m_lastViewProj, m_lastCameraPos);
 }
 
-void Game::draw(float alpha)
+std::string Game::statusText() const
 {
-    const sim::Tank* player = m_world->findTank(m_playerId);
-    const sim::Tank* playerPrev = findById(m_prevTanks, m_playerId);
-    if (!player)
-        return;
+    if (!m_session)
+        return "offline";
+    const game::ClientStats s = m_session->stats();
+    return std::format("rtt {} ms, snapshots {} ok / {} dropped, correction {:.2f} m", m_transport->roundTripMs(),
+                       s.snapshotsReceived, s.snapshotsDropped, s.lastCorrection);
+}
 
-    // Interpolated player position for the camera.
-    sim::Tank view = *player;
-    if (playerPrev) {
-        view.position = glm::mix(playerPrev->position, player->position, alpha);
-        view.hullYaw = lerpAngle(playerPrev->hullYaw, player->hullYaw, alpha);
+void Game::draw(const game::ClientView& view)
+{
+    const std::uint32_t me = localTankId();
+    const sim::Tank* found = findById(view.tanks, me);
+    if (!found)
+        return; // not spawned yet (waiting for the first snapshot)
+
+    // The local tank uses the latest mouse aim for responsiveness.
+    sim::Tank player = *found;
+    if (!m_aimInitialized) {
+        m_aimYaw = player.aimYaw;
+        m_aimInitialized = true;
     }
-    // Aim uses the latest mouse input for responsiveness.
-    view.aimYaw = m_aimYaw;
-    view.aimPitch = std::clamp(m_aimPitch, kMinPitch, kMaxPitch);
+    player.aimYaw = m_aimYaw;
+    player.aimPitch = std::clamp(m_aimPitch, kMinPitch, kMaxPitch);
+
+    const sim::World& w = world();
 
     // Third-person camera behind the turret, pulled in if a wall is in the way.
-    const glm::vec3 pivot = view.turretPivot();
-    const glm::vec3 camDir = sim::directionFromYawPitch(view.aimYaw, view.aimPitch * 0.6f - 0.2f);
+    const glm::vec3 pivot = player.turretPivot();
+    const glm::vec3 camDir = sim::directionFromYawPitch(player.aimYaw, player.aimPitch * 0.6f - 0.2f);
     const glm::vec3 lift{0.0f, 1.2f, 0.0f};
-    float camDistance = 4.0f + view.chassis->hitbox.z * 1.6f;
-    camDistance = std::min(camDistance, m_world->raycast(pivot + lift, -camDir, camDistance, m_playerId) - 0.4f);
+    float camDistance = 4.0f + player.chassis->hitbox.z * 1.6f;
+    camDistance = std::min(camDistance, w.raycast(pivot + lift, -camDir, camDistance, me) - 0.4f);
     glm::vec3 camPos = pivot + lift - camDir * std::max(camDistance, 1.0f);
     camPos.y = std::max(camPos.y, 0.4f);
 
@@ -271,34 +455,26 @@ void Game::draw(float alpha)
 
     // Ground and map geometry (auto-repeating grid material).
     m_renderer.drawMesh(m_ground, glm::mat4(1.0f), {0.47f, 0.50f, 0.42f, 1.0f}, render::Material::Grid, 4.0f);
-    for (const sim::SolidBox& s : m_world->solids())
+    for (const sim::SolidBox& s : w.solids())
         m_renderer.drawMesh(m_cube, boxMatrix(s.box), materialColor(s.material), render::Material::Grid,
                             s.material == "wall" ? 2.0f : 1.0f);
-    const auto& targets = m_world->targets();
+    const auto& targets = w.targets();
     for (std::size_t i = 0; i < targets.size(); ++i) {
         const sim::Target& t = targets[i];
         if (!t.alive)
             continue;
         const float health = t.hitPoints / t.maxHitPoints;
         glm::vec4 color = materialColor("target") * glm::vec4(glm::vec3(0.5f + 0.5f * health), 1.0f);
-        if (m_targetFlash[i] > 0.0f)
+        if (i < m_targetFlash.size() && m_targetFlash[i] > 0.0f)
             color = {1.0f, 1.0f, 1.0f, 1.0f};
         m_renderer.drawMesh(m_cube, boxMatrix(t.box), color, render::Material::Grid, 0.5f);
     }
 
     // Tanks.
-    for (const sim::Tank& tank : m_world->tanks()) {
-        if (!tank.alive)
+    for (const sim::Tank& tank : view.tanks) {
+        if (!tank.alive || !tank.chassis)
             continue;
-        sim::Tank t = tank.id == m_playerId ? view : tank;
-        if (tank.id != m_playerId) {
-            if (const sim::Tank* prev = findById(m_prevTanks, tank.id)) {
-                t.position = glm::mix(prev->position, tank.position, alpha);
-                t.hullYaw = lerpAngle(prev->hullYaw, tank.hullYaw, alpha);
-                t.aimYaw = lerpAngle(prev->aimYaw, tank.aimYaw, alpha);
-                t.aimPitch = glm::mix(prev->aimPitch, tank.aimPitch, alpha);
-            }
-        }
+        const sim::Tank& t = tank.id == me ? player : tank;
         const auto visual = m_tankVisuals.find(t.chassis->id);
         if (visual == m_tankVisuals.end())
             continue;
@@ -308,15 +484,12 @@ void Game::draw(float alpha)
             {visual->second.turretNode, glm::rotate(glm::mat4(1.0f), t.aimYaw - t.hullYaw, glm::vec3(0, 1, 0))},
             {visual->second.barrelNode, glm::rotate(glm::mat4(1.0f), -t.aimPitch, glm::vec3(1, 0, 0))},
         };
-        render::drawModel(m_renderer, visual->second.model, root, poses);
+        render::drawModel(m_renderer, visual->second.model, root, poses, teamTint(t.team));
     }
 
     // Projectiles and effects (unlit).
-    for (const sim::Projectile& p : m_world->projectiles()) {
-        glm::vec3 pos = p.position;
-        if (const sim::Projectile* prev = findById(m_prevProjectiles, p.id))
-            pos = glm::mix(prev->position, p.position, alpha);
-        const glm::mat4 m = glm::scale(glm::translate(glm::mat4(1.0f), pos), glm::vec3(p.radius * 2.5f));
+    for (const sim::Projectile& p : view.projectiles) {
+        const glm::mat4 m = glm::scale(glm::translate(glm::mat4(1.0f), p.position), glm::vec3(p.radius * 2.5f));
         m_renderer.drawMesh(m_cube, m, {0.6f, 1.0f, 1.0f, 1.0f}, render::Material::Unlit);
     }
     for (const Effect& fx : m_effects) {
@@ -327,10 +500,10 @@ void Game::draw(float alpha)
     }
 
     // Where the barrel is actually pointing (may differ from screen centre).
-    const glm::vec3 muzzle = view.muzzle();
-    const glm::vec3 aimDir = view.aimDirection();
-    const glm::vec3 aimPoint = muzzle + aimDir * m_world->raycast(muzzle, aimDir, 300.0f, m_playerId);
-    drawHud(m_lastViewProj, *player, aimPoint);
+    const glm::vec3 muzzle = player.muzzle();
+    const glm::vec3 aimDir = player.aimDirection();
+    const glm::vec3 aimPoint = muzzle + aimDir * w.raycast(muzzle, aimDir, 300.0f, me);
+    drawHud(m_lastViewProj, player, aimPoint);
 }
 
 void Game::drawHud(const glm::mat4& viewProj, const sim::Tank& player, glm::vec3 aimPoint)

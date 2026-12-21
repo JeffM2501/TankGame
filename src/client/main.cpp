@@ -1,7 +1,6 @@
-// Game client. Phase 1: offline vertical slice (drive, aim, shoot targets on a
-// test map). --connect still performs the network handshake with a server.
+// Game client. Offline by default (local World on a test map); with --connect
+// it joins a server and plays with prediction and interpolation.
 
-#include "client/Connection.h"
 #include "client/Game.h"
 #include "core/FixedTimestep.h"
 #include "core/Log.h"
@@ -22,9 +21,6 @@ namespace {
 
 struct Options {
     tg::client::GameOptions game;
-    std::string connectHost; // empty = offline
-    std::uint16_t port = tg::net::kDefaultPort;
-    std::string playerName = "player";
     std::uint64_t maxFrames = 0; // 0 = run until the window closes
     bool verbose = false;
 };
@@ -44,13 +40,22 @@ bool parseOptions(int argc, char** argv, Options& opt)
         if (arg == "--connect" && hasValue) {
             std::string_view target = argv[++i];
             if (const auto colon = target.rfind(':'); colon != std::string_view::npos) {
-                if (!parseNumber(target.substr(colon + 1), opt.port))
+                if (!parseNumber(target.substr(colon + 1), opt.game.port))
                     return false;
                 target = target.substr(0, colon);
             }
-            opt.connectHost = std::string(target);
+            opt.game.connectHost = std::string(target);
         } else if (arg == "--name" && hasValue) {
-            opt.playerName = argv[++i];
+            opt.game.playerName = argv[++i];
+        } else if (arg == "--sim-latency" && hasValue) {
+            if (!parseNumber(std::string_view(argv[++i]), opt.game.link.latencyMs))
+                return false;
+        } else if (arg == "--sim-jitter" && hasValue) {
+            if (!parseNumber(std::string_view(argv[++i]), opt.game.link.jitterMs))
+                return false;
+        } else if (arg == "--sim-loss" && hasValue) {
+            if (!parseNumber(std::string_view(argv[++i]), opt.game.link.lossPercent))
+                return false;
         } else if (arg == "--chassis" && hasValue) {
             opt.game.chassis = argv[++i];
         } else if (arg == "--map" && hasValue) {
@@ -76,7 +81,8 @@ int main(int argc, char** argv)
     Options opt;
     if (!parseOptions(argc, argv, opt)) {
         std::fputs("usage: client [--chassis light|medium|heavy] [--map NAME|FILE] [--autopilot]\n"
-                   "              [--connect host[:port]] [--name NAME] [--frames N] [-v]\n",
+                   "              [--connect host[:port]] [--name NAME] [--frames N] [-v]\n"
+                   "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",
                    stderr);
         return 2;
     }
@@ -95,7 +101,11 @@ int main(int argc, char** argv)
     }
 
     int exitCode = 0;
-    {
+    tg::net::EnetLibrary enet;
+    if (!enet.ok()) {
+        TG_ERROR("ENet initialization failed");
+        exitCode = 1;
+    } else {
         tg::client::Game game;
         std::string error;
         if (!game.init(window, opt.game, &error)) {
@@ -103,12 +113,6 @@ int main(int argc, char** argv)
             exitCode = 1;
         } else {
             TG_INFO("GPU backend: {}", game.backendName());
-
-            tg::net::EnetLibrary enet;
-            tg::client::Connection connection;
-            if (!opt.connectHost.empty() &&
-                (!enet.ok() || !connection.start(opt.connectHost, opt.port, opt.playerName)))
-                TG_ERROR("could not start connection");
 
             std::uint64_t frames = 0;
             double last = tg::monotonicSeconds();
@@ -118,7 +122,6 @@ int main(int argc, char** argv)
                 SDL_Event event;
                 while (SDL_PollEvent(&event))
                     game.handleEvent(event);
-                connection.poll();
 
                 const double now = tg::monotonicSeconds();
                 const double elapsed = now - last;
@@ -132,7 +135,7 @@ int main(int argc, char** argv)
                 ++fpsFrames;
                 if (fpsTimer >= 1.0) {
                     const std::string title = std::string(tg::kGameName) + " - " + std::to_string(fpsFrames) +
-                                              " fps - " + game.backendName();
+                                              " fps - " + game.backendName() + " - " + game.statusText();
                     SDL_SetWindowTitle(window, title.c_str());
                     fpsTimer = 0.0;
                     fpsFrames = 0;
@@ -140,7 +143,6 @@ int main(int argc, char** argv)
                 if (opt.maxFrames != 0 && ++frames >= opt.maxFrames)
                     break;
             }
-            connection.disconnect();
         }
     }
 

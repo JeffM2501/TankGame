@@ -1,0 +1,108 @@
+#pragma once
+
+// Client side of a networked game. Transport-agnostic: feed it server packets,
+// call tick() at the simulation rate (send what it returns), advanceTime()
+// every frame, and draw view().
+//
+// - The local tank is predicted: inputs are applied immediately, then replayed
+//   on top of each authoritative snapshot (reconciliation). Small corrections
+//   are smoothed out visually.
+// - Everything else is interpolated between snapshots, kInterpolationDelayTicks
+//   behind the newest one, so it moves smoothly despite jitter and loss.
+
+#include "game/Snapshot.h"
+#include "net/Messages.h"
+#include "sim/Defs.h"
+#include "sim/Map.h"
+#include "sim/World.h"
+
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace tg::game {
+
+struct ClientView {
+    std::vector<sim::Tank> tanks; // includes the predicted local tank
+    std::vector<sim::Projectile> projectiles;
+};
+
+struct ClientStats {
+    std::uint32_t newestSnapshotTick = 0;
+    double renderTick = 0.0;
+    std::size_t pendingInputs = 0;
+    float lastCorrection = 0.0f; // metres the last reconciliation moved the local tank
+    std::uint64_t snapshotsReceived = 0;
+    std::uint64_t snapshotsDropped = 0; // undecodable (missing baseline) or out of order
+};
+
+class ClientSession {
+public:
+    enum class State { Connecting, Welcomed, Playing, Rejected };
+
+    ClientSession(const sim::Defs& defs, net::Hello hello);
+
+    [[nodiscard]] std::vector<std::uint8_t> helloPacket() const;
+    void onPacket(std::span<const std::uint8_t> bytes);
+
+    [[nodiscard]] State state() const { return m_state; }
+    [[nodiscard]] const net::Welcome& welcome() const { return m_welcome; }
+    [[nodiscard]] const std::string& rejectReason() const { return m_rejectReason; }
+
+    // After the Welcome: the owner loads welcome().mapName, verifies the
+    // content hash, then starts play with the map.
+    void start(const sim::Map& map);
+
+    // One client simulation tick. Returns the Input packet to send (unreliable).
+    std::vector<std::uint8_t> tick(const sim::TankInput& input);
+    // Real time passing; drives the estimate of the server's clock.
+    void advanceTime(double seconds);
+
+    // What to draw. `alpha` (0..1) interpolates the local tank between client ticks.
+    [[nodiscard]] ClientView view(float alpha) const;
+    // Events whose time has come (server events are released at render time;
+    // the local tank's own shots are predicted and released immediately).
+    std::vector<sim::SimEvent> takeEvents();
+
+    [[nodiscard]] const sim::World* world() const { return m_world.get(); }
+    [[nodiscard]] std::uint32_t localTankId() const { return m_welcome.tankId; }
+    [[nodiscard]] const sim::Tank* predictedTank() const { return m_hasPredicted ? &m_predicted : nullptr; }
+    [[nodiscard]] ClientStats stats() const;
+
+private:
+    void handleSnapshot(std::span<const std::uint8_t> bytes);
+    void reconcile(const WorldSnapshot& snapshot, std::uint32_t ackInputSeq);
+    [[nodiscard]] const WorldSnapshot* findSnapshot(std::uint32_t tick) const;
+    [[nodiscard]] double renderTick() const;
+
+    const sim::Defs& m_defs;
+    net::Hello m_hello;
+    State m_state = State::Connecting;
+    net::Welcome m_welcome;
+    std::string m_rejectReason;
+    std::unique_ptr<sim::World> m_world; // map geometry + targets, for prediction and raycasts
+    float m_dt = 1.0f / 60.0f;
+
+    std::deque<WorldSnapshot> m_snapshots; // oldest first
+    double m_serverTime = 0.0;             // estimated server tick (fractional)
+    bool m_haveTime = false;
+
+    std::uint32_t m_nextSeq = 1;
+    std::deque<std::pair<std::uint32_t, net::InputFrame>> m_pendingInputs; // not yet applied by server
+    sim::Tank m_predicted;
+    sim::Tank m_prevPredicted;
+    bool m_hasPredicted = false;
+    glm::vec3 m_correction{0.0f};
+    float m_lastCorrection = 0.0f;
+
+    std::deque<std::pair<std::uint32_t, sim::SimEvent>> m_eventQueue; // (tick, event)
+    std::vector<sim::SimEvent> m_readyEvents;
+    std::uint64_t m_snapshotsReceived = 0;
+    std::uint64_t m_snapshotsDropped = 0;
+};
+
+} // namespace tg::game

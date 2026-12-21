@@ -1,7 +1,9 @@
 #pragma once
 
 // Wire messages. Every packet starts with a one-byte MessageType.
-// Phase 0 only has the connection handshake; gameplay messages come in Phase 2.
+// Snapshots are encoded by game/Snapshot (they need simulation types).
+
+#include "core/Hash.h"
 
 #include <cstdint>
 #include <optional>
@@ -12,29 +14,71 @@
 namespace tg::net {
 
 enum class MessageType : std::uint8_t {
-    Hello = 1,   // client -> server, first message after connecting
-    Welcome = 2, // server -> client, handshake accepted
+    Hello = 1,    // client -> server, reliable: first message after connecting
+    Welcome = 2,  // server -> client, reliable: handshake accepted
+    Reject = 3,   // server -> client, reliable: handshake refused (then disconnect)
+    Input = 4,    // client -> server, unreliable: recent input frames + acks
+    Snapshot = 5, // server -> client, unreliable: world state (delta compressed)
 };
 
 struct Hello {
     std::uint32_t protocolVersion = 0;
     std::string playerName;
+    std::string chassis;
+    std::string weapon;
 };
 
 struct Welcome {
     std::uint32_t clientId = 0;
+    std::uint32_t tankId = 0;
     std::uint16_t tickRate = 0;
+    std::uint8_t snapshotInterval = 0; // server ticks between snapshots
+    std::uint32_t serverTick = 0;
+    std::string mapName;
+    ContentHash contentHash; // defs + map; client must have identical data
+};
+
+struct Reject {
+    std::string reason;
+};
+
+// One client tick of input, quantized exactly as the server will see it.
+struct InputFrame {
+    std::int8_t forward = 0; // -127..127
+    std::int8_t turn = 0;
+    float aimYaw = 0.0f;
+    float aimPitch = 0.0f;
+    std::uint8_t buttons = 0; // kButton*
+
+    static constexpr std::uint8_t kButtonFire = 1;
+    static constexpr std::uint8_t kButtonJump = 2;
+
+    bool operator==(const InputFrame&) const = default;
+};
+
+// Sent every client tick. Carries the newest frames (oldest first) so a lost
+// packet is covered by the next one.
+struct InputMessage {
+    std::uint32_t ackSnapshotTick = 0; // newest snapshot received (delta baseline)
+    std::uint32_t viewTick = 0;        // server tick the client is rendering (lag compensation)
+    std::uint32_t firstSeq = 0;        // sequence number of frames[0]
+    std::vector<InputFrame> frames;
 };
 
 inline constexpr std::size_t kMaxPlayerNameLength = 32;
+inline constexpr std::size_t kMaxInputFramesPerMessage = 8;
 
 std::optional<MessageType> peekType(std::span<const std::uint8_t> packet);
 
 std::vector<std::uint8_t> encode(const Hello& msg);
 std::vector<std::uint8_t> encode(const Welcome& msg);
+std::vector<std::uint8_t> encode(const Reject& msg);
+std::vector<std::uint8_t> encode(const InputMessage& msg);
 
 // Return nullopt if the packet is the wrong type, truncated, or has trailing bytes.
 std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet);
 std::optional<Welcome> decodeWelcome(std::span<const std::uint8_t> packet);
+std::optional<Reject> decodeReject(std::span<const std::uint8_t> packet);
+std::optional<InputMessage> decodeInput(std::span<const std::uint8_t> packet);
 
 } // namespace tg::net

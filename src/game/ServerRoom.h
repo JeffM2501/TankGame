@@ -1,0 +1,96 @@
+#pragma once
+
+// One game room on the server: an authoritative World plus the clients and
+// bots playing in it. Transport-agnostic: the owner feeds in connection events
+// and packets, calls tick() at the simulation rate and sends what
+// takeOutgoing() returns. Phase 8 hosts several rooms per process.
+
+#include "core/Hash.h"
+#include "game/Snapshot.h"
+#include "net/Messages.h"
+#include "sim/Defs.h"
+#include "sim/Map.h"
+#include "sim/World.h"
+
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace tg::game {
+
+struct OutgoingPacket {
+    std::uint32_t clientId = 0;
+    std::vector<std::uint8_t> bytes;
+    bool reliable = false;
+    bool disconnectAfter = false; // close the connection once this is sent
+};
+
+struct RoomConfig {
+    std::string mapName;
+    ContentHash contentHash;
+    int teams = 2;
+};
+
+class ServerRoom {
+public:
+    ServerRoom(const sim::Defs& defs, const sim::Map& map, RoomConfig config);
+
+    void onConnect(std::uint32_t clientId);
+    void onDisconnect(std::uint32_t clientId);
+    void onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes);
+
+    // Adds a server-controlled tank. Returns its tank id (0 on bad chassis/weapon).
+    std::uint32_t addBot(const std::string& chassis, const std::string& weapon);
+
+    // Advances one simulation tick and queues snapshots when due.
+    void tick();
+
+    std::vector<OutgoingPacket> takeOutgoing();
+
+    [[nodiscard]] const sim::World& world() const { return m_world; }
+    [[nodiscard]] std::size_t playerCount() const;
+    [[nodiscard]] std::uint32_t tankOf(std::uint32_t clientId) const;
+
+private:
+    struct Client {
+        std::uint32_t id = 0;
+        bool joined = false;
+        std::string name;
+        std::uint32_t tankId = 0;
+        std::deque<std::pair<std::uint32_t, net::InputFrame>> pending; // (seq, frame), ascending
+        std::uint32_t lastQueuedSeq = 0;
+        std::uint32_t lastAppliedSeq = 0;
+        sim::TankInput lastInput;
+        std::uint32_t ackSnapshotTick = 0;
+        std::uint32_t viewTick = 0;
+    };
+    struct Bot {
+        std::uint32_t tankId = 0;
+        float wanderTurn = 0.0f;
+        float wanderTimer = 0.0f;
+    };
+
+    void handleHello(Client& client, std::span<const std::uint8_t> bytes);
+    void handleInput(Client& client, std::span<const std::uint8_t> bytes);
+    sim::TankInput nextInput(Client& client);
+    sim::TankInput botInput(Bot& bot);
+    void sendSnapshots();
+    int pickTeam() const;
+    void send(std::uint32_t clientId, std::vector<std::uint8_t> bytes, bool reliable, bool disconnect = false);
+
+    const sim::Defs& m_defs;
+    RoomConfig m_config;
+    sim::World m_world;
+    std::map<std::uint32_t, Client> m_clients;
+    std::vector<Bot> m_bots;
+    std::vector<sim::SimEvent> m_pendingEvents;               // since the last snapshot
+    std::deque<std::shared_ptr<const WorldSnapshot>> m_history; // recent snapshots, oldest first
+    std::vector<OutgoingPacket> m_outgoing;
+    std::uint32_t m_rng = 12345;
+};
+
+} // namespace tg::game

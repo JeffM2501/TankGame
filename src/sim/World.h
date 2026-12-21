@@ -27,7 +27,15 @@ struct TankInput {
     float aimPitch = 0.0f;
     bool fire = false;
     bool jump = false;
+
+    // Server-only lag compensation: how many ticks behind the server the
+    // shooter was viewing the world. Shots fired with this input test tank
+    // hits against tank positions from that many ticks ago. Not networked.
+    std::uint32_t rewindTicks = 0;
 };
+
+// Longest lag compensation the server will apply (about 333 ms at 60 Hz).
+inline constexpr std::uint32_t kMaxRewindTicks = 20;
 
 struct Tank {
     std::uint32_t id = 0;
@@ -62,6 +70,7 @@ struct Projectile {
     float timeLeft = 0.0f;
     float damage = 0.0f;
     float radius = 0.1f;
+    std::uint32_t rewindTicks = 0; // lag compensation, see TankInput
 };
 
 struct Target {
@@ -118,6 +127,15 @@ public:
     // Advances the simulation by `dt` seconds (call at a fixed rate).
     void step(float dt);
 
+    // Applies one tick of input to a live tank: aim, movement and collisions,
+    // capacitor and cooldown. Returns true if the tank fires this tick (charge
+    // is spent; the caller spawns the projectile). Reads only map geometry and
+    // targets, so clients use it to predict their own tank.
+    bool advanceTank(Tank& tank, const TankInput& input, float dt) const;
+
+    // Client side: mirror server-authoritative target state (blocks movement).
+    void setTargetState(std::size_t index, bool alive, float hitPoints);
+
     // Distance along the ray to the first solid hit (map boxes, live targets,
     // tanks other than `ignoreTank`, the ground), capped at maxDistance.
     [[nodiscard]] float raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDistance,
@@ -139,7 +157,8 @@ private:
     Tank* findTankMutable(std::uint32_t id);
     void spawnTank(Tank& tank);
     void stepTank(Tank& tank, const TankInput& input, float dt);
-    void moveTank(Tank& tank, float dt);
+    void moveTank(Tank& tank, float dt) const;
+    void recordHitboxHistory();
     void stepProjectiles(float dt);
     void stepTargets(float dt);
     void damageTank(Tank& victim, float amount, std::uint32_t attacker);
@@ -157,6 +176,14 @@ private:
     std::vector<TankInput> m_inputs; // parallel to m_tanks
     std::vector<Projectile> m_projectiles;
     std::vector<SimEvent> m_events;
+
+    struct HitboxRecord {
+        std::uint32_t id;
+        CollisionBox box;
+        bool alive;
+    };
+    // Tank hitboxes after each recent tick, newest last (key = tick count).
+    std::vector<std::pair<std::uint64_t, std::vector<HitboxRecord>>> m_hitboxHistory;
     std::uint32_t m_nextTankId = 1;
     std::uint32_t m_nextProjectileId = 1;
     std::size_t m_nextSpawn = 0;

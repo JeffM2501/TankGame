@@ -6,9 +6,26 @@ namespace tg::net {
 
 namespace {
 
+constexpr std::size_t kMaxIdLength = 32;
+
+BinaryWriter begin(MessageType type)
+{
+    BinaryWriter out;
+    out.writeU8(static_cast<std::uint8_t>(type));
+    return out;
+}
+
 bool readHeader(BinaryReader& in, MessageType expected)
 {
     return in.readU8() == static_cast<std::uint8_t>(expected) && in.ok();
+}
+
+template <class T>
+std::optional<T> finish(const BinaryReader& in, T&& value)
+{
+    if (!in.ok() || !in.atEnd())
+        return std::nullopt;
+    return std::forward<T>(value);
 }
 
 } // namespace
@@ -22,19 +39,48 @@ std::optional<MessageType> peekType(std::span<const std::uint8_t> packet)
 
 std::vector<std::uint8_t> encode(const Hello& msg)
 {
-    BinaryWriter out;
-    out.writeU8(static_cast<std::uint8_t>(MessageType::Hello));
+    BinaryWriter out = begin(MessageType::Hello);
     out.writeU32(msg.protocolVersion);
     out.writeString(msg.playerName);
+    out.writeString(msg.chassis);
+    out.writeString(msg.weapon);
     return out.data();
 }
 
 std::vector<std::uint8_t> encode(const Welcome& msg)
 {
-    BinaryWriter out;
-    out.writeU8(static_cast<std::uint8_t>(MessageType::Welcome));
+    BinaryWriter out = begin(MessageType::Welcome);
     out.writeU32(msg.clientId);
+    out.writeU32(msg.tankId);
     out.writeU16(msg.tickRate);
+    out.writeU8(msg.snapshotInterval);
+    out.writeU32(msg.serverTick);
+    out.writeString(msg.mapName);
+    out.writeBytes(msg.contentHash.bytes);
+    return out.data();
+}
+
+std::vector<std::uint8_t> encode(const Reject& msg)
+{
+    BinaryWriter out = begin(MessageType::Reject);
+    out.writeString(msg.reason);
+    return out.data();
+}
+
+std::vector<std::uint8_t> encode(const InputMessage& msg)
+{
+    BinaryWriter out = begin(MessageType::Input);
+    out.writeU32(msg.ackSnapshotTick);
+    out.writeU32(msg.viewTick);
+    out.writeU32(msg.firstSeq);
+    out.writeU8(static_cast<std::uint8_t>(msg.frames.size()));
+    for (const InputFrame& f : msg.frames) {
+        out.writeInt(f.forward);
+        out.writeInt(f.turn);
+        out.writeF32(f.aimYaw);
+        out.writeF32(f.aimPitch);
+        out.writeU8(f.buttons);
+    }
     return out.data();
 }
 
@@ -46,9 +92,9 @@ std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet)
     Hello msg;
     msg.protocolVersion = in.readU32();
     msg.playerName = in.readString(kMaxPlayerNameLength);
-    if (!in.ok() || !in.atEnd())
-        return std::nullopt;
-    return msg;
+    msg.chassis = in.readString(kMaxIdLength);
+    msg.weapon = in.readString(kMaxIdLength);
+    return finish(in, std::move(msg));
 }
 
 std::optional<Welcome> decodeWelcome(std::span<const std::uint8_t> packet)
@@ -58,10 +104,46 @@ std::optional<Welcome> decodeWelcome(std::span<const std::uint8_t> packet)
         return std::nullopt;
     Welcome msg;
     msg.clientId = in.readU32();
+    msg.tankId = in.readU32();
     msg.tickRate = in.readU16();
-    if (!in.ok() || !in.atEnd())
+    msg.snapshotInterval = in.readU8();
+    msg.serverTick = in.readU32();
+    msg.mapName = in.readString(256);
+    in.readBytes(msg.contentHash.bytes);
+    return finish(in, std::move(msg));
+}
+
+std::optional<Reject> decodeReject(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::Reject))
         return std::nullopt;
-    return msg;
+    Reject msg;
+    msg.reason = in.readString(512);
+    return finish(in, std::move(msg));
+}
+
+std::optional<InputMessage> decodeInput(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::Input))
+        return std::nullopt;
+    InputMessage msg;
+    msg.ackSnapshotTick = in.readU32();
+    msg.viewTick = in.readU32();
+    msg.firstSeq = in.readU32();
+    const std::uint8_t count = in.readU8();
+    if (count > kMaxInputFramesPerMessage)
+        return std::nullopt;
+    msg.frames.resize(count);
+    for (InputFrame& f : msg.frames) {
+        f.forward = in.readInt<std::int8_t>();
+        f.turn = in.readInt<std::int8_t>();
+        f.aimYaw = in.readF32();
+        f.aimPitch = in.readF32();
+        f.buttons = in.readU8();
+    }
+    return finish(in, std::move(msg));
 }
 
 } // namespace tg::net

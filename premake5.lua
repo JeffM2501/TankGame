@@ -139,6 +139,15 @@ project "net"
     useSpdlog()
     files { "src/net/**.h", "src/net/**.cpp" }
 
+-- Networked game logic shared by server and client (rooms, sessions, snapshots).
+-- Transport-agnostic, so tests can wire a server and clients in one process.
+project "game"
+    kind "StaticLib"
+    warnings "Extra"
+    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include" }
+    useSpdlog()
+    files { "src/game/**.h", "src/game/**.cpp" }
+
 group ""
 
 -- ---------------------------------------------------------------------------
@@ -150,7 +159,7 @@ project "server"
     kind "ConsoleApp"
     warnings "Extra"
     files { "src/server/**.h", "src/server/**.cpp" }
-    links { "net", "sim" }
+    links { "game", "net", "sim" }
     useEnet()
     useCore()
 
@@ -159,7 +168,7 @@ project "client"
     warnings "Extra"
     debugdir "%{cfg.targetdir}"
     files { "src/client/**.h", "src/client/**.cpp" }
-    links { "render", "net", "sim" }
+    links { "game", "render", "net", "sim" }
     -- Compiles src/render/shaders/*.hlsl to DXIL/SPIR-V next to the executable (skips up-to-date files).
     filter "system:windows"
         prebuildcommands { 'python "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
@@ -184,6 +193,6 @@ project "tests"
     warnings "Extra"
     includedirs { "vendor/doctest/include" }
     files { "tests/**.h", "tests/**.cpp" }
-    links { "net", "sim" }
+    links { "game", "net", "sim" }
     useEnet()
     useCore()

@@ -176,6 +176,7 @@ void World::step(float dt)
     stepProjectiles(dt);
     stepTargets(dt);
     ++m_tick;
+    recordHitboxHistory();
 }
 
 void World::stepTank(Tank& tank, const TankInput& input, float dt)
@@ -186,7 +187,27 @@ void World::stepTank(Tank& tank, const TankInput& input, float dt)
             spawnTank(tank);
         return;
     }
+    if (!advanceTank(tank, input, dt))
+        return;
 
+    const WeaponDef& w = *tank.mainWeapon;
+    Projectile p;
+    p.id = m_nextProjectileId++;
+    p.owner = tank.id;
+    p.position = tank.muzzle();
+    p.velocity = tank.aimDirection() * w.projectileSpeed;
+    p.timeLeft = w.lifetime;
+    p.damage = w.damage;
+    p.radius = w.projectileRadius;
+    p.rewindTicks = std::min(input.rewindTicks, kMaxRewindTicks);
+    m_projectiles.push_back(p);
+    m_events.push_back({SimEvent::Type::ShotFired, tank.id, 0, 0, 0.0f, p.position});
+}
+
+bool World::advanceTank(Tank& tank, const TankInput& input, float dt) const
+{
+    if (!tank.alive)
+        return false;
     const ChassisDef& c = *tank.chassis;
     const float forward = std::clamp(input.forward, -1.0f, 1.0f);
     const float turn = std::clamp(input.turn, -1.0f, 1.0f);
@@ -213,20 +234,31 @@ void World::stepTank(Tank& tank, const TankInput& input, float dt)
     if (input.fire && tank.fireCooldown <= 0.0f && tank.charge >= w.chargeCost) {
         tank.charge -= w.chargeCost;
         tank.fireCooldown = w.cooldown;
-        Projectile p;
-        p.id = m_nextProjectileId++;
-        p.owner = tank.id;
-        p.position = tank.muzzle();
-        p.velocity = tank.aimDirection() * w.projectileSpeed;
-        p.timeLeft = w.lifetime;
-        p.damage = w.damage;
-        p.radius = w.projectileRadius;
-        m_projectiles.push_back(p);
-        m_events.push_back({SimEvent::Type::ShotFired, tank.id, 0, 0, 0.0f, p.position});
+        return true;
+    }
+    return false;
+}
+
+void World::setTargetState(std::size_t index, bool alive, float hitPoints)
+{
+    if (index < m_targets.size()) {
+        m_targets[index].alive = alive;
+        m_targets[index].hitPoints = hitPoints;
     }
 }
 
-void World::moveTank(Tank& tank, float dt)
+void World::recordHitboxHistory()
+{
+    std::vector<HitboxRecord> records;
+    records.reserve(m_tanks.size());
+    for (const Tank& t : m_tanks)
+        records.push_back({t.id, t.hitbox(), t.alive});
+    m_hitboxHistory.emplace_back(m_tick, std::move(records));
+    if (m_hitboxHistory.size() > kMaxRewindTicks + 4)
+        m_hitboxHistory.erase(m_hitboxHistory.begin());
+}
+
+void World::moveTank(Tank& tank, float dt) const
 {
     const ChassisDef& c = *tank.chassis;
     const float radius = c.collisionRadius;
@@ -315,11 +347,27 @@ void World::stepProjectiles(float dt)
                 hitIndex = ti;
             }
         }
+        // Tanks: test against where the shooter saw them (lag compensation).
+        const std::vector<HitboxRecord>* rewound = nullptr;
+        if (p.rewindTicks > 0 && m_tick >= p.rewindTicks) {
+            const std::uint64_t wanted = m_tick - p.rewindTicks;
+            for (const auto& [tick, records] : m_hitboxHistory)
+                if (tick == wanted)
+                    rewound = &records;
+        }
         for (std::size_t ti = 0; ti < m_tanks.size(); ++ti) {
             const Tank& t = m_tanks[ti];
             if (!t.alive || t.id == p.owner)
                 continue;
-            if (const auto hit = sweepSphereBox(from, to, p.radius, t.hitbox()); hit && *hit < bestT) {
+            CollisionBox box = t.hitbox();
+            if (rewound) {
+                const auto it = std::find_if(rewound->begin(), rewound->end(),
+                                             [&](const HitboxRecord& r) { return r.id == t.id; });
+                if (it == rewound->end() || !it->alive)
+                    continue; // wasn't there (or was dead) when the shot was aimed
+                box = it->box;
+            }
+            if (const auto hit = sweepSphereBox(from, to, p.radius, box); hit && *hit < bestT) {
                 bestT = *hit;
                 kind = HitKind::Tank;
                 hitIndex = ti;

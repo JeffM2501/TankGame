@@ -1,0 +1,302 @@
+#include "game/ClientSession.h"
+
+#include "core/Log.h"
+#include "game/Protocol.h"
+
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/gtc/constants.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace tg::game {
+
+namespace {
+
+constexpr std::size_t kSnapshotBuffer = 64;
+constexpr std::size_t kMaxPendingInputs = 128;
+constexpr std::size_t kInputRedundancy = 4; // frames per Input message
+constexpr float kSnapCorrectionDistance = 5.0f;
+
+float wrapAngle(float a)
+{
+    a = std::fmod(a + glm::pi<float>(), glm::two_pi<float>());
+    if (a < 0.0f)
+        a += glm::two_pi<float>();
+    return a - glm::pi<float>();
+}
+
+float lerpAngle(float a, float b, float t)
+{
+    return a + wrapAngle(b - a) * t;
+}
+
+sim::Tank lerpTank(const sim::Tank& a, const sim::Tank& b, float t)
+{
+    sim::Tank r = b;
+    r.position = glm::mix(a.position, b.position, t);
+    r.hullYaw = lerpAngle(a.hullYaw, b.hullYaw, t);
+    r.aimYaw = lerpAngle(a.aimYaw, b.aimYaw, t);
+    r.aimPitch = glm::mix(a.aimPitch, b.aimPitch, t);
+    // A respawn is a teleport: don't slide across the map.
+    if (a.alive != b.alive || glm::distance(a.position, b.position) > 10.0f)
+        r = t < 0.5f ? a : b;
+    return r;
+}
+
+} // namespace
+
+ClientSession::ClientSession(const sim::Defs& defs, net::Hello hello) : m_defs(defs), m_hello(std::move(hello)) {}
+
+std::vector<std::uint8_t> ClientSession::helloPacket() const
+{
+    return net::encode(m_hello);
+}
+
+void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
+{
+    switch (net::peekType(bytes).value_or(net::MessageType{})) {
+    case net::MessageType::Welcome:
+        if (m_state == State::Connecting) {
+            if (const auto welcome = net::decodeWelcome(bytes)) {
+                m_welcome = *welcome;
+                m_dt = 1.0f / static_cast<float>(std::max<std::uint16_t>(welcome->tickRate, 1));
+                m_state = State::Welcomed;
+            }
+        }
+        break;
+    case net::MessageType::Reject:
+        if (const auto reject = net::decodeReject(bytes)) {
+            m_rejectReason = reject->reason;
+            m_state = State::Rejected;
+        }
+        break;
+    case net::MessageType::Snapshot:
+        if (m_state == State::Playing)
+            handleSnapshot(bytes);
+        break;
+    default:
+        break;
+    }
+}
+
+void ClientSession::start(const sim::Map& map)
+{
+    m_world = std::make_unique<sim::World>(m_defs, map);
+    m_state = State::Playing;
+}
+
+const WorldSnapshot* ClientSession::findSnapshot(std::uint32_t tick) const
+{
+    for (const WorldSnapshot& s : m_snapshots)
+        if (s.tick == tick)
+            return &s;
+    return nullptr;
+}
+
+void ClientSession::handleSnapshot(std::span<const std::uint8_t> bytes)
+{
+    const auto header = peekSnapshotHeader(bytes);
+    if (!header)
+        return;
+    if (!m_snapshots.empty() && header->tick <= m_snapshots.back().tick) {
+        ++m_snapshotsDropped; // late or duplicate
+        return;
+    }
+    const WorldSnapshot* baseline = header->baselineTick ? findSnapshot(header->baselineTick) : nullptr;
+    auto snapshot = decodeSnapshot(bytes, baseline, m_defs);
+    if (!snapshot) {
+        ++m_snapshotsDropped;
+        return;
+    }
+    ++m_snapshotsReceived;
+
+    if (!m_haveTime) {
+        m_serverTime = snapshot->tick;
+        m_haveTime = true;
+    }
+    for (std::size_t i = 0; i < snapshot->targets.size(); ++i)
+        m_world->setTargetState(i, snapshot->targets[i].alive, snapshot->targets[i].hitPoints);
+    for (const sim::SimEvent& e : snapshot->events) {
+        // Our own shots were already shown when we predicted them.
+        if (e.type == sim::SimEvent::Type::ShotFired && e.a == localTankId())
+            continue;
+        m_eventQueue.emplace_back(snapshot->tick, e);
+    }
+    reconcile(*snapshot, header->ackInputSeq);
+
+    m_snapshots.push_back(std::move(*snapshot));
+    while (m_snapshots.size() > kSnapshotBuffer)
+        m_snapshots.pop_front();
+}
+
+void ClientSession::reconcile(const WorldSnapshot& snapshot, std::uint32_t ackInputSeq)
+{
+    while (!m_pendingInputs.empty() && m_pendingInputs.front().first <= ackInputSeq)
+        m_pendingInputs.pop_front();
+
+    const sim::Tank* authoritative = snapshot.findTank(localTankId());
+    if (!authoritative) {
+        m_hasPredicted = false;
+        return;
+    }
+
+    const bool hadPrediction = m_hasPredicted && m_predicted.alive;
+    const glm::vec3 before = m_predicted.position;
+
+    // Replay inputs the server hasn't applied yet on top of its state.
+    m_predicted = *authoritative;
+    if (m_predicted.alive)
+        for (const auto& [seq, frame] : m_pendingInputs)
+            m_world->advanceTank(m_predicted, toTankInput(frame), m_dt);
+
+    if (!m_hasPredicted || !hadPrediction || !m_predicted.alive) {
+        m_prevPredicted = m_predicted;
+        m_correction = glm::vec3(0.0f);
+        m_lastCorrection = 0.0f;
+    } else {
+        const glm::vec3 delta = m_predicted.position - before;
+        m_lastCorrection = glm::length(delta);
+        if (m_lastCorrection > kSnapCorrectionDistance) {
+            m_prevPredicted = m_predicted; // too far to smooth: snap
+            m_correction = glm::vec3(0.0f);
+        } else {
+            // Keep the drawn position continuous and blend the error away.
+            m_prevPredicted.position += delta;
+            m_correction -= delta;
+        }
+    }
+    m_hasPredicted = true;
+}
+
+std::vector<std::uint8_t> ClientSession::tick(const sim::TankInput& input)
+{
+    const net::InputFrame frame = quantize(input);
+    const std::uint32_t seq = m_nextSeq++;
+    m_pendingInputs.emplace_back(seq, frame);
+    while (m_pendingInputs.size() > kMaxPendingInputs)
+        m_pendingInputs.pop_front();
+
+    if (m_hasPredicted) {
+        m_prevPredicted = m_predicted;
+        if (m_world->advanceTank(m_predicted, toTankInput(frame), m_dt)) {
+            sim::SimEvent shot;
+            shot.type = sim::SimEvent::Type::ShotFired;
+            shot.a = localTankId();
+            shot.position = m_predicted.muzzle();
+            m_readyEvents.push_back(shot);
+        }
+    }
+
+    net::InputMessage msg;
+    msg.ackSnapshotTick = m_snapshots.empty() ? 0 : m_snapshots.back().tick;
+    msg.viewTick = static_cast<std::uint32_t>(std::max(0.0, std::floor(renderTick())));
+    const std::size_t count = std::min(kInputRedundancy, m_pendingInputs.size());
+    msg.firstSeq = seq - static_cast<std::uint32_t>(count) + 1;
+    for (std::size_t i = m_pendingInputs.size() - count; i < m_pendingInputs.size(); ++i)
+        msg.frames.push_back(m_pendingInputs[i].second);
+    return net::encode(msg);
+}
+
+void ClientSession::advanceTime(double seconds)
+{
+    if (m_haveTime && !m_snapshots.empty()) {
+        m_serverTime += seconds * static_cast<double>(m_welcome.tickRate);
+        // Track the newest snapshot: jump if far off, otherwise drift gently.
+        const double error = static_cast<double>(m_snapshots.back().tick) - m_serverTime;
+        if (std::abs(error) > 30.0)
+            m_serverTime += error;
+        else
+            m_serverTime += error * std::min(1.0, seconds * 2.0);
+    }
+    m_correction *= static_cast<float>(std::exp(-seconds * 12.0));
+
+    const double now = renderTick();
+    while (!m_eventQueue.empty() && m_eventQueue.front().first <= now) {
+        m_readyEvents.push_back(m_eventQueue.front().second);
+        m_eventQueue.pop_front();
+    }
+}
+
+double ClientSession::renderTick() const
+{
+    return m_serverTime - static_cast<double>(kInterpolationDelayTicks);
+}
+
+std::vector<sim::SimEvent> ClientSession::takeEvents()
+{
+    return std::exchange(m_readyEvents, {});
+}
+
+ClientView ClientSession::view(float alpha) const
+{
+    ClientView v;
+    if (m_snapshots.empty())
+        return v;
+
+    // Bracketing snapshots around the render time.
+    const double rt = renderTick();
+    const WorldSnapshot* a = &m_snapshots.front();
+    const WorldSnapshot* b = &m_snapshots.front();
+    for (const WorldSnapshot& s : m_snapshots) {
+        if (s.tick <= rt)
+            a = &s;
+        if (s.tick >= rt) {
+            b = &s;
+            break;
+        }
+        b = &s; // render time is past the newest snapshot: hold the newest
+    }
+    const float t = b->tick > a->tick ? static_cast<float>((rt - a->tick) / (b->tick - a->tick)) : 1.0f;
+    const float tickSeconds = m_dt;
+
+    for (const sim::Tank& tb : b->tanks) {
+        if (tb.id == localTankId())
+            continue;
+        const sim::Tank* ta = a->findTank(tb.id);
+        v.tanks.push_back(ta ? lerpTank(*ta, tb, std::clamp(t, 0.0f, 1.0f)) : tb);
+    }
+    if (m_hasPredicted) {
+        sim::Tank local = m_predicted;
+        local.position = glm::mix(m_prevPredicted.position, m_predicted.position, alpha) + m_correction;
+        local.hullYaw = lerpAngle(m_prevPredicted.hullYaw, m_predicted.hullYaw, alpha);
+        v.tanks.push_back(local);
+    }
+
+    // Projectiles fly in straight lines, so place them exactly at render time.
+    for (const sim::Projectile& pb : b->projectiles) {
+        sim::Projectile p = pb;
+        if (const sim::Projectile* pa = a->findProjectile(pb.id))
+            p.position = glm::mix(pa->position, pb.position, std::clamp(t, 0.0f, 1.0f));
+        else
+            p.position = pb.position + pb.velocity * static_cast<float>((rt - b->tick) * tickSeconds);
+        v.projectiles.push_back(p);
+    }
+    for (const sim::Projectile& pa : a->projectiles) {
+        if (b->findProjectile(pa.id) || a == b)
+            continue;
+        // Gone by `b` (it hit something): keep it until it would have arrived.
+        if (t < 0.5f) {
+            sim::Projectile p = pa;
+            p.position = pa.position + pa.velocity * static_cast<float>((rt - a->tick) * tickSeconds);
+            v.projectiles.push_back(p);
+        }
+    }
+    return v;
+}
+
+ClientStats ClientSession::stats() const
+{
+    ClientStats s;
+    s.newestSnapshotTick = m_snapshots.empty() ? 0 : m_snapshots.back().tick;
+    s.renderTick = renderTick();
+    s.pendingInputs = m_pendingInputs.size();
+    s.lastCorrection = m_lastCorrection;
+    s.snapshotsReceived = m_snapshotsReceived;
+    s.snapshotsDropped = m_snapshotsDropped;
+    return s;
+}
+
+} // namespace tg::game

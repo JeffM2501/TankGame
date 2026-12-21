@@ -1,4 +1,5 @@
 #include "core/BinaryStream.h"
+#include "core/Hash.h"
 #include "net/Messages.h"
 #include "net/Net.h"
 
@@ -10,24 +11,62 @@ using namespace tg::net;
 
 TEST_CASE("Hello and Welcome round-trip")
 {
-    const auto helloBytes = encode(Hello{kProtocolVersion, "Commander"});
+    const auto helloBytes = encode(Hello{kProtocolVersion, "Commander", "heavy", "blaster"});
     CHECK(peekType(helloBytes) == MessageType::Hello);
     const auto hello = decodeHello(helloBytes);
     REQUIRE(hello);
     CHECK(hello->protocolVersion == kProtocolVersion);
     CHECK(hello->playerName == "Commander");
+    CHECK(hello->chassis == "heavy");
+    CHECK(hello->weapon == "blaster");
     CHECK_FALSE(decodeWelcome(helloBytes));
 
-    const auto welcomeBytes = encode(Welcome{42, 60});
-    const auto welcome = decodeWelcome(welcomeBytes);
+    Welcome w;
+    w.clientId = 42;
+    w.tankId = 7;
+    w.tickRate = 60;
+    w.snapshotInterval = 2;
+    w.serverTick = 123456;
+    w.mapName = "proving_ground";
+    w.contentHash = tg::hashBytes(std::vector<std::uint8_t>{1, 2, 3});
+    const auto welcome = decodeWelcome(encode(w));
     REQUIRE(welcome);
     CHECK(welcome->clientId == 42);
+    CHECK(welcome->tankId == 7);
     CHECK(welcome->tickRate == 60);
+    CHECK(welcome->snapshotInterval == 2);
+    CHECK(welcome->serverTick == 123456);
+    CHECK(welcome->mapName == "proving_ground");
+    CHECK(welcome->contentHash == w.contentHash);
+
+    const auto reject = decodeReject(encode(Reject{"room is full"}));
+    REQUIRE(reject);
+    CHECK(reject->reason == "room is full");
+}
+
+TEST_CASE("Input messages round-trip")
+{
+    InputMessage msg;
+    msg.ackSnapshotTick = 1000;
+    msg.viewTick = 994;
+    msg.firstSeq = 55;
+    for (int i = 0; i < 4; ++i)
+        msg.frames.push_back({static_cast<std::int8_t>(127 - i), static_cast<std::int8_t>(-i), 0.5f * i, -0.1f,
+                              static_cast<std::uint8_t>(i & 3)});
+    const auto decoded = decodeInput(encode(msg));
+    REQUIRE(decoded);
+    CHECK(decoded->ackSnapshotTick == 1000);
+    CHECK(decoded->viewTick == 994);
+    CHECK(decoded->firstSeq == 55);
+    CHECK(decoded->frames == msg.frames);
+
+    msg.frames.resize(kMaxInputFramesPerMessage + 1);
+    CHECK_FALSE(decodeInput(encode(msg)));
 }
 
 TEST_CASE("Malformed messages are rejected")
 {
-    auto bytes = encode(Hello{kProtocolVersion, "x"});
+    auto bytes = encode(Hello{kProtocolVersion, "x", "medium", "blaster"});
     SUBCASE("truncated")
     {
         bytes.pop_back();
@@ -40,7 +79,7 @@ TEST_CASE("Malformed messages are rejected")
     }
     SUBCASE("name too long")
     {
-        CHECK_FALSE(decodeHello(encode(Hello{kProtocolVersion, std::string(kMaxPlayerNameLength + 1, 'a')})));
+        CHECK_FALSE(decodeHello(encode(Hello{kProtocolVersion, std::string(kMaxPlayerNameLength + 1, 'a'), "medium", "blaster"})));
     }
     SUBCASE("empty packet")
     {
@@ -74,7 +113,7 @@ TEST_CASE("ENet handshake over loopback")
         ENetEvent ev;
         while (enet_host_service(client, &ev, 0) > 0) {
             if (ev.type == ENET_EVENT_TYPE_CONNECT) {
-                const auto bytes = encode(Hello{kProtocolVersion, "loopback"});
+                const auto bytes = encode(Hello{kProtocolVersion, "loopback", "medium", "blaster"});
                 enet_peer_send(toServer, kChannelReliable,
                                enet_packet_create(bytes.data(), bytes.size(), ENET_PACKET_FLAG_RELIABLE));
             }
