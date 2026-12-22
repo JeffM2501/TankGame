@@ -384,6 +384,146 @@
       }
     },
     {
+      "id": "0fa983a8-9d3a-4d1b-a172-d905a7c7cd12",
+      "name": "crate north 1",
+      "transform": {
+        "position": [
+          10,
+          0,
+          25
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/crate"
+      }
+    },
+    {
+      "id": "fcd1f36a-011a-4326-b384-3ba89ad94f82",
+      "name": "crate north 2",
+      "transform": {
+        "position": [
+          12.2,
+          0,
+          26.5
+        ],
+        "yaw": 15
+      },
+      "model": {
+        "name": "props/crate"
+      }
+    },
+    {
+      "id": "31d07c32-6ef7-45f5-b629-2b26184c71f6",
+      "name": "crate stack west",
+      "transform": {
+        "position": [
+          -36,
+          0,
+          24
+        ],
+        "yaw": 30
+      },
+      "model": {
+        "name": "props/crate_stack"
+      }
+    },
+    {
+      "id": "98133a3c-4220-43e1-b216-6e72ff10e32a",
+      "name": "barrier east 1",
+      "transform": {
+        "position": [
+          36,
+          0,
+          14
+        ],
+        "yaw": 90
+      },
+      "model": {
+        "name": "props/barrier"
+      }
+    },
+    {
+      "id": "0a47cb36-7ca6-4d1d-95ca-a0facaff4c44",
+      "name": "barrier east 2",
+      "transform": {
+        "position": [
+          36,
+          0,
+          17.2
+        ],
+        "yaw": 90
+      },
+      "model": {
+        "name": "props/barrier"
+      }
+    },
+    {
+      "id": "e6720ddf-50eb-4aa1-a415-2a74acc34462",
+      "name": "barrier east 3",
+      "transform": {
+        "position": [
+          36,
+          0,
+          20.4
+        ],
+        "yaw": 90
+      },
+      "model": {
+        "name": "props/barrier",
+        "tint": [
+          1.0,
+          0.85,
+          0.8
+        ]
+      }
+    },
+    {
+      "id": "1cbf3acb-0961-490a-9ce8-ca0d8429b2bd",
+      "name": "watch tower",
+      "transform": {
+        "position": [
+          -42,
+          0,
+          32
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/tower"
+      }
+    },
+    {
+      "id": "783b4122-b6a2-4c63-9e2f-b5abfb6836d8",
+      "name": "jump ramp",
+      "transform": {
+        "position": [
+          22,
+          0,
+          40
+        ],
+        "yaw": -90
+      },
+      "model": {
+        "name": "props/ramp"
+      }
+    },
+    {
+      "id": "3315dd4b-d512-4c98-a408-2e3808cc094f",
+      "name": "pillar south",
+      "transform": {
+        "position": [
+          15,
+          0,
+          -45
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/pillar"
+      }
+    },
+    {
       "id": "800f5541-c52a-4090-bbc2-2034b9e5cf45",
       "name": "target 1",
       "transform": {

@@ -214,6 +214,7 @@ struct Solid {
     Guid entity;
     CollisionShape shape;
     std::string material;
+    bool visible = true; // false for a model's colliders: the model is drawn instead
 };
 
 struct SimEvent {

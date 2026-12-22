@@ -139,9 +139,20 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
         m_rules.mode = GameMode::FreeForAll;
         m_rules.teams = 1;
     }
+    auto shapeKind = [](ShapeType type) {
+        return type == ShapeType::Ramp       ? ShapeKind::Ramp
+               : type == ShapeType::Cylinder ? ShapeKind::Cylinder
+                                             : ShapeKind::Box;
+    };
     for (std::size_t i = 0; i < m_map.entities.size(); ++i) {
         const MapEntity& e = m_map.entities[i];
         const float yaw = glm::radians(e.transform.yawDegrees);
+        if (e.model)
+            for (const PlacedShape& c : e.model->colliders)
+                m_solids.push_back(Solid{e.id,
+                                         CollisionShape::make(shapeKind(c.shape.type), c.transform.position,
+                                                              c.shape.size, glm::radians(c.transform.yawDegrees)),
+                                         c.shape.material, false});
         if (e.shape) {
             const auto box = CollisionBox::fromSize(e.transform.position, e.shape->size, yaw);
             if (e.target) { // targets are boxes (the map parser checks)
@@ -152,11 +163,10 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
                 t.respawnTime = e.target->respawnTime;
                 m_targets.push_back(t);
             } else {
-                const ShapeKind kind = e.shape->type == ShapeType::Ramp       ? ShapeKind::Ramp
-                                       : e.shape->type == ShapeType::Cylinder ? ShapeKind::Cylinder
-                                                                              : ShapeKind::Box;
-                m_solids.push_back(
-                    Solid{e.id, CollisionShape::make(kind, e.transform.position, e.shape->size, yaw), e.shape->material});
+                m_solids.push_back(Solid{e.id,
+                                         CollisionShape::make(shapeKind(e.shape->type), e.transform.position,
+                                                              e.shape->size, yaw),
+                                         e.shape->material});
             }
         }
         if (e.spawn)

@@ -20,7 +20,11 @@
 //       "spawn": { "team": 0, "radius": 10 },              // radius: spawn zone for loadout changes
 //       "target": { "hp": 100, "respawn": 3 },             // destructible practice target (needs a box)
 //       "pickup": { "type": "armor"|"ammo", "respawn": 20 },  // pickup spawner
-//       "flag": { "team": 0 } },                             // capture-the-flag base (flag + capture zone)
+//       "flag": { "team": 0 },                               // capture-the-flag base (flag + capture zone)
+//       "model": { "name": "props/crate",                    // data/models/props/crate.glb, drawn at the transform
+//                  "tint": [r, g, b],                        // multiplies the model's colours
+//                  "collision": true,                        // false: decoration, tanks drive through
+//                  "material": "prop" } },                   // the colliders' material (impact effects)
 //     { "id": "<guid>", "name": "optional", "transform": { ... },
 //       "prefab": { "name": "crates/stack",                  // data/prefabs/crates/stack.json
 //                   "overrides": { "<child guid>": { JSON merge patch of that child } } } }
@@ -31,6 +35,9 @@
 // with transforms relative to the instance. An expanded entity's GUID is
 // derived from the instance's GUID and the child's, so it stays the same when
 // the prefab changes elsewhere; its name is "<instance name>/<child name>".
+//
+// A model's collision comes from collider nodes in its glb (see
+// sim/ModelCollision.h); loading places them in the world.
 //
 // Format v1 (the MVP maps) is still read: header fields at the top level and
 // "box": { "size", "material" } in place of "shape"; it has no prefabs.
@@ -65,6 +72,20 @@ struct ShapeComponent {
     std::string material = "box";
 };
 
+// A shape and where it is: world space in a loaded map, model space as read
+// from a model.
+struct PlacedShape {
+    ShapeComponent shape;
+    TransformComponent transform;
+};
+
+struct ModelComponent {
+    std::string name; // under data/models/, without ".glb"
+    glm::vec3 tint{1.0f};
+    bool collision = true;
+    std::vector<PlacedShape> colliders; // world space after loading; empty without collision
+};
+
 struct SpawnComponent {
     int team = 0;
     float radius = 10.0f; // spawn zone: loadouts can be changed inside it
@@ -95,6 +116,7 @@ struct MapEntity {
     std::optional<TargetComponent> target;
     std::optional<PickupComponent> pickup;
     std::optional<FlagComponent> flag;
+    std::optional<ModelComponent> model;
 };
 
 struct Map {
@@ -109,27 +131,37 @@ struct Map {
     glm::vec2 size{200.0f, 200.0f};
     std::vector<MapEntity> entities;
     std::vector<std::string> prefabs; // names of the prefabs used, sorted
+    std::vector<std::string> models;  // names of the models used, sorted
 };
 
 // Returns a prefab's JSON by name, or nullopt with *error set.
 using PrefabSource = std::function<std::optional<Json>(const std::string& name, std::string* error)>;
 
-// Prefab names are relative paths without an extension: letters, digits, '_',
+// Returns a model's colliders (model space) by name, or nullopt with *error set.
+using ModelSource = std::function<std::optional<std::vector<PlacedShape>>(const std::string& name, std::string* error)>;
+
+// Prefab (and model) names are relative paths without an extension: letters, digits, '_',
 // '-' and '/' between parts ("crates/stack").
 bool isValidPrefabName(std::string_view name);
 
 // Prefabs as files: <dir>/<name>.json.
 std::filesystem::path prefabFile(const std::filesystem::path& dir, const std::string& name);
 PrefabSource prefabFolder(const std::filesystem::path& dir);
+// Models as files: <dir>/<name>.glb.
+std::filesystem::path modelFile(const std::filesystem::path& dir, const std::string& name);
+ModelSource modelFolder(const std::filesystem::path& dir);
 
-// Parses a map; prefab instances are an error without a source.
+// Parses a map; prefab instances and models are an error without a source.
 std::optional<Map> parseMap(const Json& json, std::string* error = nullptr);
 std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, std::string* error = nullptr);
+std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, const ModelSource& models,
+                            std::string* error = nullptr);
 
-// Loads a map file, finding prefabs in the "prefabs" folder next to the map's
-// folder (data/maps/x.json -> data/prefabs/).
+// Loads a map file, finding prefabs and models in the "prefabs" and "models"
+// folders next to the map's folder (data/maps/x.json -> data/prefabs/, data/models/).
 std::optional<Map> loadMapFile(const std::filesystem::path& file, std::string* error = nullptr);
 std::filesystem::path prefabDirForMap(const std::filesystem::path& mapFile);
+std::filesystem::path modelDirForMap(const std::filesystem::path& mapFile);
 
 // The GUID of a prefab child placed by an instance.
 Guid derivedGuid(const Guid& instance, const Guid& child);

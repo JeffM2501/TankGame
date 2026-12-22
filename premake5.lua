@@ -166,7 +166,7 @@ project "core"
 project "sim"
     kind "StaticLib"
     warnings "Extra"
-    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include" }
+    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include", "vendor/cgltf" }
     useSpdlog()
     files { "src/sim/**.h", "src/sim/**.cpp" }
 

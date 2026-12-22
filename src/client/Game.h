@@ -101,6 +101,7 @@ private:
     void stepOffline(double elapsedSeconds);
     game::ClientView offlineView(float alpha) const;
     void draw(const game::ClientView& view);
+    const render::Model& propModel(const std::string& name);
     void drawTank(const sim::Tank& t);
     void drawHud(const game::ClientView& view, const sim::Tank& player, glm::vec3 aimPoint);
     [[nodiscard]] game::RadarView currentRadar() const;
@@ -127,6 +128,9 @@ private:
     render::MeshId m_sphere = render::kInvalidMesh;
     render::MeshId m_ground = render::kInvalidMesh;
     std::map<std::string, TankVisual> m_tankVisuals; // by chassis id
+    // Map props, loaded the first time they are drawn; an empty model if the
+    // file failed to load (logged once).
+    std::map<std::string, render::Model> m_propModels;
 
     sim::Defs m_defs;
     FixedTimestep m_clock{60.0};

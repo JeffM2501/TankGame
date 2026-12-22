@@ -69,6 +69,10 @@ std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir,
     const auto prefabDir = sim::prefabDirForMap(mapFile);
     for (const std::string& name : map->prefabs)
         files.push_back(sim::prefabFile(prefabDir, name));
+    // So are the models it places, since their colliders are part of the simulation.
+    const auto modelDir = sim::modelDirForMap(mapFile);
+    for (const std::string& name : map->models)
+        files.push_back(sim::modelFile(modelDir, name));
     std::vector<std::uint8_t> all;
     for (const auto& file : files) {
         std::ifstream in(file, std::ios::binary);

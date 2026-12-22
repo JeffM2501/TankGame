@@ -19,13 +19,10 @@ namespace tg::render {
 namespace {
 
 struct VSUniforms {
-    glm::mat4 mvp;
-    glm::mat4 model;
+    glm::mat4 viewProj;
 };
 
 struct FSUniforms {
-    glm::vec4 color;
-    glm::vec4 params;
     glm::vec4 lightDir;
     glm::vec4 cameraPos;
     glm::vec4 fogColor;
@@ -218,13 +215,22 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
                         ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT
                         : SDL_GPU_TEXTUREFORMAT_D24_UNORM;
 
-    SDL_GPUVertexBufferDescription vertexBuffer{};
-    vertexBuffer.slot = 0;
-    vertexBuffer.pitch = sizeof(Vertex);
-    vertexBuffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-    SDL_GPUVertexAttribute attributes[2]{};
+    // Slot 0: the mesh's vertices; slot 1: one Instance per copy drawn.
+    SDL_GPUVertexBufferDescription vertexBuffers[2]{};
+    vertexBuffers[0].slot = 0;
+    vertexBuffers[0].pitch = sizeof(Vertex);
+    vertexBuffers[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    vertexBuffers[1].slot = 1;
+    vertexBuffers[1].pitch = sizeof(Instance);
+    vertexBuffers[1].input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+    SDL_GPUVertexAttribute attributes[8]{};
     attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, position)};
     attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, normal)};
+    for (Uint32 column = 0; column < 4; ++column)
+        attributes[2 + column] = {2 + column, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+                                  static_cast<Uint32>(offsetof(Instance, model) + column * sizeof(glm::vec4))};
+    attributes[6] = {6, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(Instance, color)};
+    attributes[7] = {7, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(Instance, params)};
 
     SDL_GPUColorTargetDescription colorTarget{};
     colorTarget.format = SDL_GetGPUSwapchainTextureFormat(m_device, window);
@@ -232,10 +238,10 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader = vs;
     info.fragment_shader = fs;
-    info.vertex_input_state.vertex_buffer_descriptions = &vertexBuffer;
-    info.vertex_input_state.num_vertex_buffers = 1;
+    info.vertex_input_state.vertex_buffer_descriptions = vertexBuffers;
+    info.vertex_input_state.num_vertex_buffers = 2;
     info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 2;
+    info.vertex_input_state.num_vertex_attributes = 8;
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
@@ -290,6 +296,13 @@ void Renderer::shutdown()
         SDL_ReleaseGPUBuffer(m_device, m.indices);
     }
     m_meshes.clear();
+    if (m_instanceBuffer)
+        SDL_ReleaseGPUBuffer(m_device, m_instanceBuffer);
+    if (m_instanceTransfer)
+        SDL_ReleaseGPUTransferBuffer(m_device, m_instanceTransfer);
+    m_instanceBuffer = nullptr;
+    m_instanceTransfer = nullptr;
+    m_instanceCapacity = 0;
     if (m_depth)
         SDL_ReleaseGPUTexture(m_device, m_depth);
     if (m_worldPipeline)
@@ -401,6 +414,51 @@ void Renderer::clearClip()
     m_currentClip = -1;
 }
 
+bool Renderer::uploadInstances(SDL_GPUCommandBuffer* cmd)
+{
+    if (m_instances.empty())
+        return true;
+    const auto bytes = static_cast<Uint32>(m_instances.size() * sizeof(Instance));
+    if (bytes > m_instanceCapacity) {
+        Uint32 capacity = std::max<Uint32>(m_instanceCapacity, 64 * 1024);
+        while (capacity < bytes)
+            capacity *= 2;
+        // Released resources stay alive until the GPU has finished with them.
+        if (m_instanceBuffer)
+            SDL_ReleaseGPUBuffer(m_device, m_instanceBuffer);
+        if (m_instanceTransfer)
+            SDL_ReleaseGPUTransferBuffer(m_device, m_instanceTransfer);
+        SDL_GPUBufferCreateInfo bufferInfo{};
+        bufferInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+        bufferInfo.size = capacity;
+        m_instanceBuffer = SDL_CreateGPUBuffer(m_device, &bufferInfo);
+        SDL_GPUTransferBufferCreateInfo transferInfo{};
+        transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        transferInfo.size = capacity;
+        m_instanceTransfer = SDL_CreateGPUTransferBuffer(m_device, &transferInfo);
+        m_instanceCapacity = capacity;
+        if (!m_instanceBuffer || !m_instanceTransfer) {
+            TG_ERROR("instance buffer: {}", SDL_GetError());
+            m_instanceCapacity = 0;
+            return false;
+        }
+    }
+    // Cycling gives a fresh buffer when the previous frame's is still in use.
+    void* mapped = SDL_MapGPUTransferBuffer(m_device, m_instanceTransfer, true);
+    if (!mapped) {
+        TG_ERROR("instance upload: {}", SDL_GetError());
+        return false;
+    }
+    std::memcpy(mapped, m_instances.data(), bytes);
+    SDL_UnmapGPUTransferBuffer(m_device, m_instanceTransfer);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    const SDL_GPUTransferBufferLocation src{m_instanceTransfer, 0};
+    const SDL_GPUBufferRegion dst{m_instanceBuffer, 0, bytes};
+    SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+    SDL_EndGPUCopyPass(copy);
+    return true;
+}
+
 bool Renderer::ensureDepthTexture(std::uint32_t width, std::uint32_t height)
 {
     if (m_depth && m_depthWidth == width && m_depthHeight == height)
@@ -461,55 +519,93 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth.cycle = true;
 
+    // Every draw is an instance: opaque world draws grouped by mesh (one draw
+    // call per mesh), then transparent ones back to front, then HUD rectangles.
+    struct Batch {
+        MeshId mesh;
+        std::uint32_t first;
+        std::uint32_t count;
+    };
+    m_instances.clear();
+    std::vector<Batch> opaque, transparent, overlay;
+    auto instanceOf = [](const DrawItem& d) {
+        return Instance{d.model, d.color, glm::vec4(static_cast<float>(d.material), d.gridCellSize, 0.0f, 0.0f)};
+    };
+    std::stable_sort(m_draws.begin(), m_draws.end(),
+                     [](const DrawItem& a, const DrawItem& b) { return a.mesh < b.mesh; });
+    for (const DrawItem& d : m_draws) {
+        const auto index = static_cast<std::uint32_t>(m_instances.size());
+        if (!opaque.empty() && opaque.back().mesh == d.mesh)
+            ++opaque.back().count;
+        else
+            opaque.push_back({d.mesh, index, 1});
+        m_instances.push_back(instanceOf(d));
+    }
+    // Back to front by distance from the camera to each item's origin.
+    std::sort(m_transparent.begin(), m_transparent.end(), [&](const DrawItem& a, const DrawItem& b) {
+        const glm::vec3 pa(a.model[3]), pb(b.model[3]);
+        return glm::dot(pa - cameraPos, pa - cameraPos) > glm::dot(pb - cameraPos, pb - cameraPos);
+    });
+    for (const DrawItem& d : m_transparent) {
+        transparent.push_back({d.mesh, static_cast<std::uint32_t>(m_instances.size()), 1});
+        m_instances.push_back(instanceOf(d));
+    }
+    const glm::vec2 size{static_cast<float>(width), static_cast<float>(height)};
+    for (const RectItem& r : m_rects) {
+        // The unit quad's (x, y) -> pixels origin + u x + v y -> NDC
+        // (bottom-left origin, -1..1).
+        const glm::vec2 k{2.0f / size.x, -2.0f / size.y};
+        glm::mat4 m(1.0f);
+        m[0] = glm::vec4(r.u * k, 0.0f, 0.0f);
+        m[1] = glm::vec4(r.v * k, 0.0f, 0.0f);
+        m[3] = glm::vec4(r.origin.x * k.x - 1.0f, 1.0f + r.origin.y * k.y, 0.0f, 1.0f);
+        overlay.push_back({m_quad, static_cast<std::uint32_t>(m_instances.size()), 1});
+        m_instances.push_back({m, r.color, glm::vec4(static_cast<float>(Material::Unlit), 0.0f, 0.0f, 0.0f)});
+    }
+    m_lastDrawCalls = static_cast<std::uint32_t>(opaque.size() + transparent.size() + overlay.size());
+    if (!uploadInstances(cmd)) {
+        SDL_SubmitGPUCommandBuffer(cmd); // can't cancel once the swapchain texture is acquired
+        return false;
+    }
+
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
 
     FSUniforms fs{};
     fs.lightDir = glm::vec4(glm::normalize(lightDirection), 0.0f);
     fs.cameraPos = glm::vec4(cameraPos, 1.0f);
     fs.fogColor = glm::vec4(skyColor, 80.0f);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &fs, sizeof(fs));
+    VSUniforms vs{viewProj};
+    SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
 
-    auto drawIndexed = [&](MeshId id) {
-        const GpuMesh& mesh = m_meshes[id];
-        SDL_GPUBufferBinding vb{mesh.vertices, 0};
+    auto drawBatch = [&](const Batch& b) {
+        const GpuMesh& mesh = m_meshes[b.mesh];
+        const SDL_GPUBufferBinding bindings[2] = {{mesh.vertices, 0},
+                                                  {m_instanceBuffer, b.first * Uint32(sizeof(Instance))}};
         SDL_GPUBufferBinding ib{mesh.indices, 0};
-        SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+        SDL_BindGPUVertexBuffers(pass, 0, bindings, 2);
         SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        SDL_DrawGPUIndexedPrimitives(pass, mesh.indexCount, 1, 0, 0, 0);
+        SDL_DrawGPUIndexedPrimitives(pass, mesh.indexCount, b.count, 0, 0, 0);
     };
 
     SDL_BindGPUGraphicsPipeline(pass, m_worldPipeline);
-    for (const DrawItem& d : m_draws) {
-        const VSUniforms vs{viewProj * d.model, d.model};
-        fs.color = d.color;
-        fs.params = glm::vec4(static_cast<float>(d.material), d.gridCellSize, 0.0f, 0.0f);
-        SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
-        SDL_PushGPUFragmentUniformData(cmd, 0, &fs, sizeof(fs));
-        drawIndexed(d.mesh);
-    }
+    for (const Batch& b : opaque)
+        drawBatch(b);
 
-    if (!m_transparent.empty()) {
-        // Back to front by distance from the camera to each item's origin.
-        std::sort(m_transparent.begin(), m_transparent.end(), [&](const DrawItem& a, const DrawItem& b) {
-            const glm::vec3 pa(a.model[3]), pb(b.model[3]);
-            return glm::dot(pa - cameraPos, pa - cameraPos) > glm::dot(pb - cameraPos, pb - cameraPos);
-        });
+    if (!transparent.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, m_transparentPipeline);
-        for (const DrawItem& d : m_transparent) {
-            const VSUniforms vs{viewProj * d.model, d.model};
-            fs.color = d.color;
-            fs.params = glm::vec4(static_cast<float>(d.material), d.gridCellSize, 0.0f, 0.0f);
-            SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
-            SDL_PushGPUFragmentUniformData(cmd, 0, &fs, sizeof(fs));
-            drawIndexed(d.mesh);
-        }
+        for (const Batch& b : transparent)
+            drawBatch(b);
     }
 
-    if (!m_rects.empty()) {
+    if (!overlay.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, m_overlayPipeline);
-        const glm::vec2 size{static_cast<float>(width), static_cast<float>(height)};
+        vs.viewProj = glm::mat4(1.0f); // rectangles are already in NDC
+        SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
         const SDL_Rect full{0, 0, static_cast<int>(width), static_cast<int>(height)};
         int clip = -1;
-        for (const RectItem& r : m_rects) {
+        for (std::size_t i = 0; i < overlay.size(); ++i) {
+            const RectItem& r = m_rects[i];
             if (r.clip != clip) {
                 clip = r.clip;
                 SDL_Rect rect = full;
@@ -522,26 +618,11 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
                 }
                 SDL_SetGPUScissor(pass, &rect);
             }
-            // The unit quad's (x, y) -> pixels origin + u x + v y -> NDC
-            // (bottom-left origin, -1..1).
-            const glm::vec2 k{2.0f / size.x, -2.0f / size.y};
-            glm::mat4 m(1.0f);
-            m[0] = glm::vec4(r.u * k, 0.0f, 0.0f);
-            m[1] = glm::vec4(r.v * k, 0.0f, 0.0f);
-            m[3] = glm::vec4(r.origin.x * k.x - 1.0f, 1.0f + r.origin.y * k.y, 0.0f, 1.0f);
-            const VSUniforms vs{m, m};
-            fs.color = r.color;
-            fs.params = glm::vec4(static_cast<float>(Material::Unlit), 0.0f, 0.0f, 0.0f);
-            SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
-            SDL_PushGPUFragmentUniformData(cmd, 0, &fs, sizeof(fs));
-            drawIndexed(m_quad);
+            drawBatch(overlay[i]);
         }
-    }
-
-    if (!m_rects.empty()) {
-        const SDL_Rect full{0, 0, static_cast<int>(width), static_cast<int>(height)};
         SDL_SetGPUScissor(pass, &full);
     }
+
     SDL_EndGPURenderPass(pass);
     if (m_uiLayer)
         m_uiLayer(cmd, swapchain, width, height);

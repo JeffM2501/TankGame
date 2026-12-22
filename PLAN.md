@@ -269,6 +269,27 @@ downloads from the game server itself over ENet. Dynamic elements are movers
 3. **Props**: a `model` component (a glb plus tint), collision primitives read
    from the glTF, and the renderer drawing static props, instanced. A small set
    of placeholder props (crates, barriers, a tower, a ramp) made in Blender.
+   ✅ Done (Windows and Linux). Map entities take a `model` component (`name`
+   under `data/models/`, `tint`, `collision`, `material`). A model's collision
+   is authored as nodes named `col_box*`, `col_ramp*` or `col_cyl*`: the unit
+   primitive under the node's transform, which may only scale, turn about the
+   vertical and move (anything else, an oval cylinder or an unknown `col_`
+   kind, is an error). `sim/ModelCollision` reads them with cgltf (now built
+   once, in `sim`, so the server needs no renderer), rounding exporter noise
+   to 0.1 mm and 0.001 degrees. Loading places a model's colliders by the
+   entity's transform (quarter turns exact); they become solids that are not
+   drawn. Each model is read once per map, `Map::models` lists them, and the
+   content hash covers their files. The renderer is now instanced throughout:
+   every draw is a per-instance record (matrix, colour, material) in one
+   buffer uploaded per frame, and opaque draws of the same mesh are one draw
+   call (every crate, every wall box, every tank part of a kind). Props
+   (`data/models/props/`: crate, crate stack, jersey barrier, watch tower,
+   ramp, pillar) are built by `tools/blender/make_props.py`, run headless in
+   Blender; colliders are empties drawn as unit cubes so they show their
+   shape. Proving Ground places nine. Tests in `tests/test_props.cpp`:
+   colliders from glTF nodes (hierarchy, yaw, scale), bad colliders, map
+   placement and errors, the shipped props, and tanks, rays and sight meeting
+   props. The 32-player load test is unchanged.
 4. **Map compiler**: `tools/mapc` (and the same code in the server at start-up)
    turns map JSON into the binary map: expanded, validated, with the asset
    manifest. The client and tests load the binary form.

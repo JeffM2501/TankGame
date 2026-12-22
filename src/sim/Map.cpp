@@ -2,6 +2,7 @@
 
 #include "core/Hash.h"
 #include "sim/Collision.h"
+#include "sim/ModelCollision.h"
 
 #include <glm/trigonometric.hpp>
 
@@ -149,7 +150,8 @@ bool parseComponents(const Json& j, const std::string& label, MapEntity& e, std:
 
 class Expander {
 public:
-    Expander(const PrefabSource* source, Map& map, std::string* error) : m_source(source), m_map(map), m_error(error)
+    Expander(const PrefabSource* source, const ModelSource* models, Map& map, std::string* error)
+        : m_source(source), m_models(models), m_map(map), m_error(error)
     {
     }
 
@@ -186,6 +188,9 @@ private:
             e.transform = world;
             if (!parseComponents(j, label, e, m_error))
                 return false;
+            if (const auto m = j.find("model"); m != j.end())
+                if (!parseModel(*m, label, e))
+                    return false;
             return add(std::move(e));
         } catch (const Json::exception& ex) {
             return fail(m_error, label + ": " + ex.what());
@@ -260,6 +265,44 @@ private:
         return true;
     }
 
+    bool parseModel(const Json& j, const std::string& label, MapEntity& e)
+    {
+        if (!j.is_object() || !j.contains("name") || !j.at("name").is_string())
+            return fail(m_error, label + ": model needs a \"name\"");
+        if (e.target)
+            return fail(m_error, label + ": a target can't have a model");
+        ModelComponent model;
+        model.name = j.at("name").get<std::string>();
+        if (!isValidPrefabName(model.name))
+            return fail(m_error, label + ": invalid model name '" + model.name + "'");
+        model.tint = jsonGetOr(j, "tint", model.tint);
+        model.collision = jsonGetOr(j, "collision", model.collision);
+        const std::string material = jsonGetOr<std::string>(j, "material", "prop");
+        if (!m_models || !*m_models)
+            return fail(m_error, label + ": models are not available here");
+
+        const std::vector<PlacedShape>* colliders = nullptr;
+        if (const auto it = m_modelCache.find(model.name); it != m_modelCache.end()) {
+            colliders = &it->second;
+        } else {
+            std::string why;
+            auto loaded = (*m_models)(model.name, &why);
+            if (!loaded)
+                return fail(m_error, label + ": model '" + model.name + "': " + why);
+            m_map.models.push_back(model.name);
+            colliders = &m_modelCache.emplace(model.name, std::move(*loaded)).first->second;
+        }
+        if (model.collision) {
+            for (const PlacedShape& local : *colliders) {
+                PlacedShape placed{local.shape, compose(e.transform, local.transform)};
+                placed.shape.material = material;
+                model.colliders.push_back(std::move(placed));
+            }
+        }
+        e.model = std::move(model);
+        return true;
+    }
+
     const Json* load(const std::string& name, const std::string& label)
     {
         if (const auto it = m_cache.find(name); it != m_cache.end())
@@ -293,10 +336,12 @@ private:
     }
 
     const PrefabSource* m_source;
+    const ModelSource* m_models;
     Map& m_map;
     std::string* m_error;
     std::vector<std::string> m_chain;
     std::map<std::string, Json> m_cache;
+    std::map<std::string, std::vector<PlacedShape>> m_modelCache;
     std::unordered_set<Guid> m_ids;
 };
 
@@ -331,7 +376,8 @@ std::optional<Json> upgradeV1(const Json& v1, std::string* error)
     return v2;
 }
 
-std::optional<Map> parse(const Json& input, const PrefabSource* prefabs, std::string* error)
+std::optional<Map> parse(const Json& input, const PrefabSource* prefabs, const ModelSource* models,
+                         std::string* error)
 {
     if (!input.is_object()) {
         fail(error, "map: root must be an object");
@@ -374,10 +420,11 @@ std::optional<Map> parse(const Json& input, const PrefabSource* prefabs, std::st
         fail(error, "map: missing \"entities\" array");
         return std::nullopt;
     }
-    Expander expander(prefabs, map, error);
+    Expander expander(prefabs, models, map, error);
     if (!expander.expand(*entities, Placement{}, ""))
         return std::nullopt;
     std::sort(map.prefabs.begin(), map.prefabs.end());
+    std::sort(map.models.begin(), map.models.end());
     return map;
 }
 
@@ -414,14 +461,36 @@ PrefabSource prefabFolder(const std::filesystem::path& dir)
     };
 }
 
+std::filesystem::path modelFile(const std::filesystem::path& dir, const std::string& name)
+{
+    return dir / std::filesystem::path(name + ".glb");
+}
+
+ModelSource modelFolder(const std::filesystem::path& dir)
+{
+    return [dir](const std::string& name, std::string* error) -> std::optional<std::vector<PlacedShape>> {
+        if (!isValidPrefabName(name)) {
+            fail(error, "invalid model name");
+            return std::nullopt;
+        }
+        return loadModelColliders(modelFile(dir, name), error);
+    };
+}
+
 std::optional<Map> parseMap(const Json& json, std::string* error)
 {
-    return parse(json, nullptr, error);
+    return parse(json, nullptr, nullptr, error);
 }
 
 std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, std::string* error)
 {
-    return parse(json, &prefabs, error);
+    return parse(json, &prefabs, nullptr, error);
+}
+
+std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, const ModelSource& models,
+                            std::string* error)
+{
+    return parse(json, &prefabs, &models, error);
 }
 
 std::filesystem::path prefabDirForMap(const std::filesystem::path& mapFile)
@@ -429,12 +498,17 @@ std::filesystem::path prefabDirForMap(const std::filesystem::path& mapFile)
     return mapFile.parent_path().parent_path() / "prefabs";
 }
 
+std::filesystem::path modelDirForMap(const std::filesystem::path& mapFile)
+{
+    return mapFile.parent_path().parent_path() / "models";
+}
+
 std::optional<Map> loadMapFile(const std::filesystem::path& file, std::string* error)
 {
     const auto json = loadJsonFile(file, error);
     if (!json)
         return std::nullopt;
-    auto map = parseMap(*json, prefabFolder(prefabDirForMap(file)), error);
+    auto map = parseMap(*json, prefabFolder(prefabDirForMap(file)), modelFolder(modelDirForMap(file)), error);
     if (!map && error)
         *error = file.filename().string() + ": " + *error;
     return map;

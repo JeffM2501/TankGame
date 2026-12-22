@@ -1,7 +1,8 @@
-#define CGLTF_IMPLEMENTATION
-#include <cgltf.h>
+#include <cgltf.h> // implemented in sim/ModelCollision.cpp
 
 #include "render/Model.h"
+
+#include "sim/ModelCollision.h"
 
 #include <glm/gtc/type_ptr.hpp>
 
@@ -86,8 +87,8 @@ std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& 
         float local[16];
         cgltf_node_transform_local(&src, local);
         node.local = glm::make_mat4(local);
-        if (!src.mesh)
-            continue;
+        if (!src.mesh || sim::isColliderNodeName(node.name))
+            continue; // colliders are for the simulation, not drawn
         for (cgltf_size p = 0; p < src.mesh->primitives_count; ++p) {
             const cgltf_primitive& prim = src.mesh->primitives[p];
             MeshData mesh;

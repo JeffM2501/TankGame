@@ -1,8 +1,9 @@
 #pragma once
 
 // Minimal SDL_GPU renderer: indexed meshes with a lit / grid / unlit material,
-// plus screen-space rectangles for the HUD. Draw calls are queued during the
-// frame and submitted together by render().
+// plus screen-space rectangles for the HUD. Draws are queued during the frame
+// and submitted together by render(), all instanced: opaque draws of the same
+// mesh (every crate of a kind, every wall box) become one draw call.
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
@@ -19,6 +20,7 @@
 struct SDL_Window;
 struct SDL_GPUDevice;
 struct SDL_GPUBuffer;
+struct SDL_GPUTransferBuffer;
 struct SDL_GPUGraphicsPipeline;
 struct SDL_GPUTexture;
 struct SDL_GPUCommandBuffer;
@@ -94,6 +96,9 @@ public:
                                              std::uint32_t width, std::uint32_t height)>;
     void setUiLayer(LayerCallback callback) { m_uiLayer = std::move(callback); }
 
+    // Draw calls the last render() issued (instanced batches, including HUD rectangles).
+    [[nodiscard]] std::uint32_t lastDrawCalls() const { return m_lastDrawCalls; }
+
     [[nodiscard]] SDL_GPUDevice* device() const { return m_device; }
     [[nodiscard]] SDL_Window* window() const { return m_window; }
 
@@ -105,6 +110,12 @@ private:
         SDL_GPUBuffer* vertices = nullptr;
         SDL_GPUBuffer* indices = nullptr;
         std::uint32_t indexCount = 0;
+    };
+    // Per-instance vertex data (slot 1); matches VSInput in world.hlsl.
+    struct Instance {
+        glm::mat4 model;
+        glm::vec4 color;
+        glm::vec4 params; // x: material, y: grid cell size
     };
     struct DrawItem {
         MeshId mesh;
@@ -126,6 +137,7 @@ private:
     };
 
     bool ensureDepthTexture(std::uint32_t width, std::uint32_t height);
+    bool uploadInstances(SDL_GPUCommandBuffer* cmd);
 
     SDL_Window* m_window = nullptr;
     SDL_GPUDevice* m_device = nullptr;
@@ -140,6 +152,11 @@ private:
     std::vector<GpuMesh> m_meshes;
     MeshId m_quad = kInvalidMesh;
     std::vector<DrawItem> m_draws;
+    std::vector<Instance> m_instances;
+    SDL_GPUBuffer* m_instanceBuffer = nullptr;
+    SDL_GPUTransferBuffer* m_instanceTransfer = nullptr;
+    std::uint32_t m_instanceCapacity = 0; // bytes
+    std::uint32_t m_lastDrawCalls = 0;
     std::vector<DrawItem> m_transparent;
     std::vector<RectItem> m_rects;
     std::vector<ClipRect> m_clips;

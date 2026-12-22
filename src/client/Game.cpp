@@ -997,6 +997,17 @@ std::optional<glm::vec2> Game::project(const glm::vec3& p) const
     return glm::vec2{(ndc.x * 0.5f + 0.5f) * size.x, (0.5f - ndc.y * 0.5f) * size.y};
 }
 
+const render::Model& Game::propModel(const std::string& name)
+{
+    if (const auto it = m_propModels.find(name); it != m_propModels.end())
+        return it->second;
+    std::string error;
+    auto model = render::loadModel(m_renderer, sim::modelFile(m_dataDir / "models", name), &error);
+    if (!model)
+        TG_WARN("prop model '{}': {}", name, error);
+    return m_propModels.emplace(name, model ? std::move(*model) : render::Model{}).first->second;
+}
+
 void Game::drawTank(const sim::Tank& t)
 {
     const auto visual = m_tankVisuals.find(t.chassis->id);
@@ -1100,11 +1111,22 @@ void Game::draw(const game::ClientView& view)
     // Ground and map geometry (auto-repeating grid material).
     m_renderer.drawMesh(m_ground, glm::mat4(1.0f), {0.47f, 0.50f, 0.42f, 1.0f}, render::Material::Grid, 4.0f);
     for (const sim::Solid& s : w.solids()) {
+        if (!s.visible)
+            continue; // a prop's collider: the model is drawn below
         const render::MeshId mesh = s.shape.kind == sim::ShapeKind::Ramp       ? m_wedge
                                     : s.shape.kind == sim::ShapeKind::Cylinder ? m_cylinder
                                                                                : m_cube;
         m_renderer.drawMesh(mesh, boxMatrix(s.shape.bounds()), materialColor(s.material), render::Material::Grid,
                             s.material == "wall" ? 2.0f : 1.0f);
+    }
+    // Props: every copy of a model shares its meshes, so the renderer draws
+    // each mesh of a kind of prop in one instanced call.
+    for (const sim::MapEntity& e : w.map().entities) {
+        if (!e.model)
+            continue;
+        const glm::mat4 root = glm::rotate(glm::translate(glm::mat4(1.0f), e.transform.position),
+                                           glm::radians(e.transform.yawDegrees), glm::vec3(0, 1, 0));
+        render::drawModel(m_renderer, propModel(e.model->name), root, {}, glm::vec4(e.model->tint, 1.0f));
     }
     const auto& targets = w.targets();
     for (std::size_t i = 0; i < targets.size(); ++i) {
