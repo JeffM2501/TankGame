@@ -73,10 +73,70 @@ Each phase ends with something playable or testable.
 - Default loadouts, role presets, armor and ammo drops on death, Scavenger pickup radius.
 - Loadout UI in RmlUi and a combat HUD.
 
-**Phase 5 — Visibility and radar**
+**Phase 5 — Visibility and radar** (planned in detail below)
 - Server-side line-of-sight occlusion for radar contacts, sent on their own message channel.
 - Interest management: clients don't receive state for entities they shouldn't know about.
 - Enhanced Sensors, Jamming and Target Designator built on that system.
+
+*Where it starts:* every client gets the same snapshot with every tank's position,
+and also every enemy's capacitor charge, cooldowns and ammo. Sensor contacts and
+designator marks are worked out by the client from that full list, so a modified
+client sees everything. There is no radar on screen yet. Bots already check line of
+sight before shooting.
+
+*Rules (decided):*
+- **Seen** (drawn in the world, full state): an enemy you have line of sight to.
+- **On your radar**: enemies seen by you or any teammate; your teammates; enemies
+  marked by your team's Target Designator; enemies your Enhanced Sensors pick up;
+  in capture the flag, every flag carrier.
+- **Jamming**: you and teammates inside your jamming radius are left off enemy radar
+  unless an enemy sees you directly; enemies inside it lose sensors and lock-ons
+  (as now) and their radar shows static.
+- **Enhanced Sensors**: enemies within its radius, through walls, go on your radar
+  and are outlined in the world (positions come from the radar message, not the
+  snapshot). Jammed sensors see nothing.
+- **Target Designator**: a marked enemy is on your whole team's radar and outlined
+  through walls; Missiles and Rockets can lock on (as now).
+- **Firing gives you away**: firing puts you on every enemy's radar for about 2 s,
+  and enemies within about 60 m hear the shot (its sound event is sent to them even
+  without line of sight; since the radar already shows the shooter, that leaks
+  nothing extra). The shots themselves are drawn once they come into view.
+
+*Milestones:*
+1. **Visibility module** (`sim/Visibility`): line of sight from two eye points per
+   viewer (the turret and where the third-person camera sits, since the camera sees
+   over low walls) to several points on each target's hitbox, against the map's
+   static boxes. A short grace period (about 0.3 s) keeps a target known after it
+   ducks out of sight and covers the interpolation delay, so enemies don't pop
+   around corners. Computes per viewer: *seen* and *radar contact*, applying team
+   sharing, jamming, sensors, marks and flag carriers. Deterministic and run at
+   the snapshot rate, not every tick. Bots switch to it, so they know only what a
+   player on their team would.
+2. **Per-client snapshots**: the server builds one filtered snapshot per client,
+   with a delta baseline history per client. A *roster* (id, name, team, score,
+   kills, deaths, alive) is always sent for every tank, so the scoreboard keeps
+   working; position and motion only for tanks the client sees; capacitor charge,
+   cooldowns and ammo only for your own tank. Drones like tanks; projectiles when
+   in view or owned by your team; events (shots, beams, hits, explosions) only
+   when their position is in view. Pickups and flags stay public. The client
+   handles tanks appearing and disappearing (no interpolation from nowhere).
+   Protocol version 5.
+3. **Radar channel**: a `RadarUpdate` message about 10 times a second on its own
+   unreliable ENet channel: quantized 2D contacts (id, x, z, heading, kind flags:
+   seen / teammate / marked / sensed / carrier), jam state. The client interpolates
+   contacts and draws a radar in the bottom-right corner: the map's walls from the
+   static map, contacts in team colours, marks and carriers highlighted, static
+   when jammed. Through-wall outlines for marks and sensors move to radar data.
+4. **Accessories on the new system**: Enhanced Sensors, Jamming and Target
+   Designator as in the rules above, replacing the client-side stand-ins.
+5. **Hardening**: a wall-hack test that decodes every packet a client receives and
+   checks that no hidden enemy's position or private stats appear; bandwidth and
+   CPU measurements with 32 players (line-of-sight checks per snapshot; a spatial
+   grid for the map if needed, which Phase 6 needs anyway); tests for the grace
+   period, jamming, sensors, marks and flag carriers; a playtest.
+
+*Not in Phase 5:* spectators who see everything, hearing hidden tanks' engines,
+fog or night lighting, a view-frustum cut (turning the camera is too fast for it).
 
 **Phase 6 — Maps, prefabs and assets**
 - Full entity-component map schema: GUIDs, mesh references, collision volumes, prefabs (nested).
@@ -133,6 +193,10 @@ Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accesso
 | Progression | None: all parts are available from the start. Seasons only track stats and ranks |
 | Repair | Repair Beam heals a targeted ally (not self). Repair Field heals self + allies in a radius |
 | Target Designator | Marks a target for a few seconds: visible to the team through walls and on radar, and lets Missiles/Rockets lock on |
+| Radar spotting | Enemies seen by you or any teammate appear on your radar; only those you see yourself are drawn in the world |
+| CTF flag carriers | Always on every radar |
+| Firing (Phase 5) | Reveals a hidden shooter: on enemy radar for about 2 s, and heard by enemies within about 60 m |
+| Jamming (Phase 5) | Hides you and nearby teammates from enemy radar (unless seen directly); jammed enemies lose sensors and lock-ons and get radar static |
 | Audio | Basic positional SFX in the MVP (SDL3 audio + a small mixer, placeholder sounds). No music yet |
 | Script format | Node graphs saved as readable JSON files, edited visually. No separate text language |
 | Hosting | Self-hosted Linux VPS for official game servers and the central service, deployed as Docker images |

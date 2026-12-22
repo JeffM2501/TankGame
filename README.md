@@ -3,7 +3,7 @@
 Working codename for a modern multiplayer 3D tank combat game. See [PLAN.md](PLAN.md) for the roadmap and design decisions.
 
 ## Requirements
-- **Windows:** Visual Studio 2026 (C++ workload), CMake 3.24+, Python 3.
+- **Windows:** Visual Studio 2026 or 2022 (C++ workload), CMake 3.24+, Python 3.
 - **Linux:** GCC 13+ or Clang 17+, CMake, Ninja, Python 3, and SDL3's [build dependencies](.github/workflows/ci.yml).
 
 All libraries are vendored in `vendor/`. Premake and DXC are in `tools/bin/windows/` and `tools/bin/linux/` (premake 5.0.0, DXC 1.10.2611); a `premake5` or `dxc` on PATH also works.
@@ -11,7 +11,7 @@ Shaders (`src/render/shaders/*.hlsl`) are compiled to DXIL and SPIR-V by `tools/
 
 ## Build
 ```
-python tools/bootstrap.py          # builds SDL3 once, then generates build/TankGame.slnx (Windows) or makefiles (Linux)
+python tools/bootstrap.py          # builds SDL3 once, then generates build/TankGame.slnx (VS 2026; TankGame.sln for VS 2022) or makefiles (Linux)
 ```
 - **Windows:** open `build/TankGame.slnx` in Visual Studio, or run `msbuild build/TankGame.slnx /p:Configuration=Debug /p:Platform=x64`.
 - **Linux:** `make -C build config=debug -j$(nproc)`.

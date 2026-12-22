@@ -1,6 +1,6 @@
 @echo off
 rem Builds TankGame with MSVC.
-rem First generates build\TankGame.slnx with tools\bootstrap.py (building the
+rem First generates the solution with tools\bootstrap.py (building the
 rem vendored SDL3 with CMake the first time), then builds it with MSBuild.
 rem
 rem Usage: build.bat [debug^|release^|all] [rebuild] [test]
@@ -41,9 +41,13 @@ where python >nul 2>nul || set "PYTHON=py -3"
 echo === Generating the Visual Studio solution
 %PYTHON% tools\bootstrap.py || goto failed
 
+rem Visual Studio 2026 makes TankGame.slnx; 2022 makes TankGame.sln.
+set "SOLUTION=build\TankGame.slnx"
+if not exist "%SOLUTION%" set "SOLUTION=build\TankGame.sln"
+
 for %%c in (%CONFIGS%) do (
     echo === Building %%c
-    "%MSBUILD%" build\TankGame.slnx /t:%TARGET% /p:Configuration=%%c /p:Platform=x64 /m:1 /v:minimal /nologo || goto failed
+    "%MSBUILD%" "%SOLUTION%" /t:%TARGET% /p:Configuration=%%c /p:Platform=x64 /m:1 /v:minimal /nologo || goto failed
     if defined RUNTESTS (
         echo === Testing %%c
         pushd bin\windows-%%c
