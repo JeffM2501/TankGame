@@ -170,6 +170,14 @@ project "sim"
     useSpdlog()
     files { "src/sim/**.h", "src/sim/**.cpp" }
 
+-- Node-graph scripts: the format, the node registry, checking (and later the VM).
+project "script"
+    kind "StaticLib"
+    warnings "Extra"
+    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include" }
+    useSpdlog()
+    files { "src/script/**.h", "src/script/**.cpp" }
+
 project "render"
     kind "StaticLib"
     warnings "Extra"
@@ -255,6 +263,14 @@ project "mapc"
     links { "sim" }
     useCore()
 
+-- Script checker: validates node-graph scripts, prints and draws them.
+project "scriptc"
+    kind "ConsoleApp"
+    warnings "Extra"
+    files { "tools/scriptc/**.h", "tools/scriptc/**.cpp" }
+    links { "script", "sim" }
+    useCore()
+
 project "editor"
     kind "ConsoleApp"
     warnings "Extra"
@@ -269,6 +285,6 @@ project "tests"
     warnings "Extra"
     includedirs { "vendor/doctest/include" }
     files { "tests/**.h", "tests/**.cpp" }
-    links { "game", "net", "sim" }
+    links { "game", "net", "script", "sim" }
     useEnet()
     useCore()

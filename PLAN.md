@@ -409,11 +409,128 @@ downloads from the game server itself over ENet. Dynamic elements are movers
 (heightmaps), destructible map geometry beyond today's practice targets,
 downloads over HTTP, and the map editor (Phase 10).
 
-**Phase 7 — Node-graph scripting**
+**Phase 7 — Node-graph scripting** (planned in detail below)
 - Graph format (JSON), compiled to a compact server-side VM/interpreter.
 - Node API: events/hooks (on spawn, on hit, on death, on pickup, on tick, on trigger), queries, actions.
 - Move the default game rules into the shipped scripts. Rooms can load override scripts.
 - Sandboxing: instruction/time budgets per tick.
+
+*Decisions:* all of the game rules move into script, CTF flags included:
+scoring, team scores, taking, dropping, returning and capturing flags, and
+when a match ends. Scripts come from three places: the shipped mode scripts
+(`data/scripts/modes/`), a map's own script, and room override scripts the
+server config loads. Scripts get rules, world and tank hooks (below); custom
+weapon behaviour stays data in `weapons.json` for now. Until the Phase 10
+editor, graphs are hand-written JSON checked by a command-line tool.
+
+*Rules:*
+- **Blueprint-style graphs**: nodes with typed pins. Exec pins (white) give
+  the order things happen in; data pins carry values (bool, int, float,
+  vec3, string, tank, team, flag, entity, and lists of these). Event nodes
+  start a chain; action nodes do something and pass control on; pure nodes
+  (queries, maths, comparisons) have no exec pins and are worked out when a
+  node needs their value. Flow nodes: branch, sequence, for-each over a list,
+  delay, and gate.
+- **The API is the node registry**: every node type is declared once in C++
+  (pins, types, defaults, a description). The checker, the compiler and the
+  Phase 10 editor all read the same registry, which can be exported as JSON.
+- **The file format** (`data/scripts/**.json`, format 1): a name, variables
+  (room or per-tank scope, typed, with defaults), the nodes (id, type,
+  literal pin values, an editor position) and the links (node.pin to
+  node.pin). Unknown fields are kept, so the editor can add its own.
+- **Compiled, then interpreted**: the server compiles each graph at load into
+  bytecode for a small register VM (one code block per event, pure nodes
+  inlined where used and worked out once per run). Graphs that don't type
+  check, have exec cycles or wire a pin wrong are refused with the node id
+  and pin. Nothing in a script can touch files, the network or memory
+  beyond its own variables.
+- **Sandboxing**: each event run has an instruction budget (default 20,000)
+  and each room a per-tick budget (default 200,000, about a millisecond).
+  Going over aborts that run, logs the script, node and event, and counts
+  it; lists and strings have size limits. Scripts run inside the sim tick,
+  deterministically (random numbers come from the world's own generator),
+  so the same inputs give the same game.
+- **The engine keeps the mechanics, scripts make the decisions**: flags stay
+  native entities (position, state, carrier, snapshots, radar, bots read
+  them), and so do tanks, damage and the match clock. The engine raises
+  events (a tank touched a flag or a flag base, a tank was destroyed, the
+  time ran out, a trigger was entered...) and offers actions (attach a flag
+  to a tank, drop it, send it home, add score, end the match with a winner).
+  The scripts say what those events mean.
+- **Events and hooks**: events (spawned, destroyed, damaged, picked up,
+  flag touched, flag base touched, trigger entered or left, timer, match
+  started or ended, player joined or left, every tick) go to every loaded
+  script in order: mode, then map, then overrides. Hooks return a decision
+  (scale or cancel damage, allow a pickup, allow a loadout change, the score
+  for a kill); the last loaded script that handles a hook wins, and a
+  "call previous" node runs the one it replaced, so an override can adjust
+  the stock rule instead of rewriting it.
+- **Actions**: scores (tank and team), end the match, messages to a player,
+  a team or everyone (shown on the HUD), start and stop movers, spawn
+  pickups, heal, damage or destroy a tank, give armor or ammo, flag
+  actions, timers, and reading and writing variables.
+- **Behaviour must not change**: porting the stock modes to script keeps
+  every existing match test passing as it is, and the 32-player load test
+  within about 10% of today's tick time.
+
+*Milestones:*
+1. **Graph format, node registry and checker**: the JSON format, the C++
+   node registry with types and descriptions, loading and validation (types,
+   missing links, exec cycles, unknown nodes and pins, limits), and the
+   `scriptc` tool: check a script, print it readably, export the registry,
+   and draw a graph as an HTML/SVG diagram. Tests for good and bad graphs.
+   ✅ Done (Windows and Linux). A new `script` library (`src/script`):
+   value types (`Types.h`: bool, int, float, vec3, string, tank, team, flag,
+   entity and lists; ints go into floats and teams), the node registry
+   (`Nodes.h`, 113 node types: 15 events, 3 hooks with hook.return and
+   hook.call_previous, branch, sequence, for-each, delay, gate and do-once,
+   variables, maths, comparisons, logic, text, lists, tank, team, flag, match
+   and map queries, and actions for scores, the match, messages, flags,
+   movers, pickups, tanks and timers), and loading and checking (`Graph.h`).
+   A node may have one wildcard type T, bound from its links (an int and a
+   float meet as float), its literals, its variable or the hook it answers.
+   Checking reports every problem with its node and pin: the file structure
+   and limits, unknown nodes and pins, bad literals (including string
+   options and, with a map, entity ids that aren't in it), links between
+   exec and data pins or into a data input twice, an exec output wired
+   twice, type mismatches, inputs left without a value, per-tank variables
+   without a tank (and room ones with one), hooks handled twice, answers
+   outside a hook, exec loops that don't pass through a delay, values that
+   depend on themselves, and an event's values used by a node another event
+   runs; it warns about nodes no event runs and hooks that never answer.
+   Unknown fields are kept for the editor. `Describe.h` lists a script as
+   text (each event's chain, values written as expressions) and draws it as
+   an HTML page (SVG, coloured by node kind and value type, laid out from
+   the file's positions or by link depth). `scriptc` checks, prints, draws
+   and exports the registry. `data/scripts/examples/kill_streak` is the
+   first script. Tests in `tests/test_script.cpp`: types and literals, the
+   registry's consistency, wildcard typing, variables, hooks and delays,
+   each mistake above reported on the right node, entity ids checked against
+   a map, the shipped scripts checking without warnings, the listing and
+   diagram, and 3000 randomly damaged scripts (none crash the checker).
+2. **Compiler and VM**: bytecode, registers, events with arguments, pure
+   nodes, branch, sequence, for-each, delay and gate, room and per-tank
+   variables, the budgets, and deterministic random numbers. Tests for
+   evaluation, budgets (an infinite loop aborts cleanly), variables, and
+   damaged graphs (refused, never crashing the server).
+3. **The game API**: the events, hooks and actions wired into `World` and
+   `ServerRoom`, script loading in layers (mode, map, `server --script
+   NAME`), the HUD message (a new network message, protocol bump), and
+   server logging for script errors. Tests for each event, hook override
+   with "call previous", and messages reaching clients.
+4. **Stock modes in script**: `ffa`, `tdm` and `ctf` graphs replace the C++
+   scoring, flag rules and match end (the native code keeps the mechanics);
+   `modes.json` values become script variables with the same defaults.
+   Every existing test passes unchanged; bot CTF still takes and captures
+   flags; the load test stays within budget.
+5. **Map and override scripts, and a playtest**: a map script (for example
+   a Gatehouse vault or a king-of-the-hill plateau), a couple of override
+   scripts (for example a different kill score, a sudden-death rule), docs
+   for writing scripts, and a playtest.
+
+*Not in Phase 7:* the visual editor (Phase 10), client-side scripts,
+scripted weapon behaviour and new visual effects, and scripts that persist
+anything between matches.
 
 **Phase 8 — Multi-room server**
 - Room manager: lobby room, rooms created dynamically from a map plus a rules config, each room ticking independently.
@@ -468,6 +585,9 @@ Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accesso
 | Dynamic map elements (Phase 6) | Movers (doors, lifts, platforms) and trigger zones; no teleporters yet |
 | Audio | Basic positional SFX in the MVP (SDL3 audio + a small mixer, placeholder sounds). No music yet |
 | Script format | Node graphs saved as readable JSON files, edited visually. No separate text language |
+| Script scope (Phase 7) | All game rules in script, CTF flags included; the engine keeps the mechanics and raises events |
+| Script sources (Phase 7) | Shipped mode scripts, map scripts, and room override scripts |
+| Script authoring (Phase 7) | Hand-written JSON plus a checker tool until the Phase 10 editor |
 | Hosting | Self-hosted Linux VPS for official game servers and the central service, deployed as Docker images |
 | Central service stack | To be decided at Phase 9 |
 | Pickups | Defeated tanks drop armor/ammo (drop rates drafted with the other stats). Maps can also place pickup spawners with per-spawner respawn timers |

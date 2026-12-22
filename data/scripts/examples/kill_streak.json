@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "name": "Kill streak",
+  "description": "Counts each tank's kills since it last died. From the third on, every kill is announced and earns a bonus point.",
+  "variables": [
+    { "name": "streak", "type": "int", "scope": "tank", "description": "Kills since this tank last died" },
+    { "name": "announceFrom", "type": "int", "scope": "room", "default": 3, "description": "The streak that starts the announcements" }
+  ],
+  "nodes": [
+    { "id": "destroyed", "type": "event.tank_destroyed" },
+    { "id": "reset", "type": "var.set", "settings": { "variable": "streak" }, "inputs": { "value": 0 } },
+    { "id": "isEnemy", "type": "tank.is_enemy" },
+    { "id": "check", "type": "flow.branch" },
+    { "id": "current", "type": "var.get", "settings": { "variable": "streak" } },
+    { "id": "plusOne", "type": "math.add", "inputs": { "b": 1 } },
+    { "id": "store", "type": "var.set", "settings": { "variable": "streak" } },
+    { "id": "threshold", "type": "var.get", "settings": { "variable": "announceFrom" } },
+    { "id": "onStreak", "type": "compare.greater_equal" },
+    { "id": "big", "type": "flow.branch" },
+    { "id": "name", "type": "tank.name" },
+    { "id": "text", "type": "text.join", "inputs": { "b": " is on a kill streak!" } },
+    { "id": "announce", "type": "message.all" },
+    { "id": "bonus", "type": "score.add_tank", "inputs": { "amount": 1 } }
+  ],
+  "links": [
+    { "from": "destroyed.then", "to": "reset.exec" },
+    { "from": "destroyed.victim", "to": "reset.tank" },
+    { "from": "reset.then", "to": "check.exec" },
+    { "from": "destroyed.killer", "to": "isEnemy.a" },
+    { "from": "destroyed.victim", "to": "isEnemy.b" },
+    { "from": "isEnemy.result", "to": "check.condition" },
+    { "from": "check.true", "to": "store.exec" },
+    { "from": "destroyed.killer", "to": "current.tank" },
+    { "from": "current.value", "to": "plusOne.a" },
+    { "from": "plusOne.result", "to": "store.value" },
+    { "from": "destroyed.killer", "to": "store.tank" },
+    { "from": "store.then", "to": "big.exec" },
+    { "from": "store.value", "to": "onStreak.a" },
+    { "from": "threshold.value", "to": "onStreak.b" },
+    { "from": "onStreak.result", "to": "big.condition" },
+    { "from": "big.true", "to": "announce.exec" },
+    { "from": "destroyed.killer", "to": "name.tank" },
+    { "from": "name.result", "to": "text.a" },
+    { "from": "text.result", "to": "announce.text" },
+    { "from": "announce.then", "to": "bonus.exec" },
+    { "from": "destroyed.killer", "to": "bonus.tank" }
+  ]
+}

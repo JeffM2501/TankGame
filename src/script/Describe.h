@@ -1,0 +1,23 @@
+#pragma once
+
+// Human-readable forms of a checked graph: a text listing that follows each
+// event's chain (values written as expressions), and an HTML page drawing the
+// graph as boxes and wires. Used by scriptc until the Phase 10 editor exists.
+
+#include "script/Graph.h"
+
+#include <string>
+
+namespace tg::script {
+
+[[nodiscard]] std::string describeGraph(const Graph& graph);
+
+// A standalone HTML page with the graph drawn as SVG. Nodes with a "position"
+// are drawn there; otherwise nodes are laid out in columns by link depth.
+// Diagnostics, if any, are listed above the drawing.
+[[nodiscard]] std::string graphDiagramHtml(const Graph& graph, const std::vector<Diagnostic>& diagnostics = {});
+
+// A text listing of the node registry, grouped by category.
+[[nodiscard]] std::string describeRegistry();
+
+} // namespace tg::script
