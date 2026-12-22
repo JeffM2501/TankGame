@@ -150,6 +150,7 @@ private:
     bool m_aimInitialized = false;
     bool m_mouseCaptured = false;
     bool m_quit = false;
+    bool m_sideList = true; // B toggles the compact score list
     float m_hitMarker = 0.0f;
     float m_damageFlash = 0.0f;
     std::vector<float> m_targetFlash; // per target, seconds remaining

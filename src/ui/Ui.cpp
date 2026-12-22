@@ -131,6 +131,8 @@ struct Ui::Impl {
     Rml::String modeName, goal, clock, standing, banner, bannerSub;
     std::vector<TeamRow> teams;
     std::vector<ScoreRow> board;
+    std::vector<ScoreRow> side;
+    bool sideVisible = false;
     bool boardVisible = false, showCaptures = false, showTeams = false;
 
     // Loadout model.
@@ -213,6 +215,8 @@ struct Ui::Impl {
         c.Bind("teams", &teams);
         c.Bind("board", &board);
         c.Bind("board_visible", &boardVisible);
+        c.Bind("side", &side);
+        c.Bind("side_visible", &sideVisible);
         c.Bind("show_captures", &showCaptures);
         c.Bind("show_teams", &showTeams);
         c.Bind("visible", &hudVisible);
@@ -390,7 +394,10 @@ void Ui::update(float dt, const HudState& hud)
     m->chargeFill = percent(hud.charge / hud.capacitor);
     m->weapons.clear();
     for (const HudWeapon& w : hud.weapons) {
-        WeaponRow row{w.name, cssColor(w.held ? glm::vec3(0.5f, 0.8f, 1.0f) : w.color), percent(w.ready)};
+        WeaponRow row;
+        row.name = w.name;
+        row.color = cssColor(w.held ? glm::vec3(0.5f, 0.8f, 1.0f) : w.color);
+        row.fill = percent(w.ready);
         row.hasAmmo = w.ammo >= 0;
         if (row.hasAmmo) {
             row.ammo = std::format("{}", w.ammo);
@@ -419,10 +426,17 @@ void Ui::update(float dt, const HudState& hud)
     m->teams.clear();
     for (const HudTeam& t : match.teams)
         m->teams.push_back({t.name, cssColor(t.color), t.score, t.mine, t.flag});
+    auto toRow = [](const HudScoreRow& r) {
+        return ScoreRow{r.name,   r.team, cssColor(r.color), r.score, r.kills, r.deaths, r.captures, r.me, r.carrier,
+                        r.alive};
+    };
     m->board.clear();
     for (const HudScoreRow& r : match.rows)
-        m->board.push_back({r.name, r.team, cssColor(r.color), r.score, r.kills, r.deaths, r.captures, r.me, r.carrier,
-                            r.alive});
+        m->board.push_back(toRow(r));
+    m->sideVisible = match.sideList && !match.scoreboard;
+    m->side.clear();
+    for (const HudScoreRow& r : match.side)
+        m->side.push_back(toRow(r));
 
     for (MessageRow& msg : m->messages) {
         msg.age += dt;

@@ -147,7 +147,7 @@ TEST_CASE("Rules are made consistent: free-for-all has one team")
 TEST_CASE("Free-for-all: kills score, the score limit ends the match, then a new one starts")
 {
     World world(defs(), flagArena(), rules(GameMode::FreeForAll, 1, 2));
-    Runner run{world};
+    Runner run{world, {}};
     const std::uint32_t hunter = world.addTank("medium", "blaster");
     const std::uint32_t a = world.addTank("light", "blaster");
     const std::uint32_t b = world.addTank("light", "blaster");
@@ -196,7 +196,7 @@ TEST_CASE("Free-for-all: kills score, the score limit ends the match, then a new
 TEST_CASE("Team deathmatch: kills count for the team, friendly fire costs a point")
 {
     World world(defs(), flagArena(), rules(GameMode::TeamDeathmatch, 2, 0, 0.0f, true));
-    Runner run{world};
+    Runner run{world, {}};
     const std::uint32_t red = world.addTank("medium", "blaster", 0);
     const std::uint32_t blue = world.addTank("light", "blaster", 1);
     const std::uint32_t redMate = world.addTank("light", "blaster", 0);
@@ -217,7 +217,7 @@ TEST_CASE("Time limit: the leader wins, or it's a draw")
 {
     {
         World world(defs(), flagArena(), rules(GameMode::FreeForAll, 1, 0, 1.0f));
-        Runner run{world};
+        Runner run{world, {}};
         world.addTank("medium", "blaster");
         world.addTank("medium", "blaster");
         run.step(55);
@@ -228,7 +228,7 @@ TEST_CASE("Time limit: the leader wins, or it's a draw")
     }
     {
         World world(defs(), flagArena(), rules(GameMode::TeamDeathmatch, 3, 0, 1.0f));
-        Runner run{world};
+        Runner run{world, {}};
         world.setTeamScore(2, 4);
         world.setTeamScore(0, 3);
         run.step(65);
@@ -251,7 +251,7 @@ TEST_CASE("Time limit: the leader wins, or it's a draw")
 TEST_CASE("Capture the flag: take, drop, return, capture")
 {
     World world(defs(), flagArena(), rules(GameMode::CaptureTheFlag, 2, 2));
-    Runner run{world};
+    Runner run{world, {}};
     const std::uint32_t red = world.addTank("light", "blaster", 0);
     const std::uint32_t blue = world.addTank("medium", "blaster", 1);
     const Flag* blueFlag = &world.flags()[1];
@@ -321,7 +321,7 @@ TEST_CASE("Capture the flag: take, drop, return, capture")
 TEST_CASE("Capture the flag: a dropped flag goes home on its own; reaching the limit ends the match")
 {
     World world(defs(), flagArena(), rules(GameMode::CaptureTheFlag, 2, 1));
-    Runner run{world};
+    Runner run{world, {}};
     const std::uint32_t red = world.addTank("light", "blaster", 0);
     const std::uint32_t blue = world.addTank("medium", "blaster", 1);
     const Flag& blueFlag = world.flags()[1];
@@ -356,7 +356,7 @@ TEST_CASE("Capture the flag: a dropped flag goes home on its own; reaching the l
 TEST_CASE("Snapshots carry names, scores, match state and flags")
 {
     World world(defs(), flagArena(), rules(GameMode::CaptureTheFlag, 2, 3, 600.0f));
-    Runner run{world};
+    Runner run{world, {}};
     const std::uint32_t red = world.addTank("light", "blaster", 0);
     const std::uint32_t blue = world.addTank("medium", "blaster", 1);
     world.setTankName(red, "Ruby");
@@ -406,6 +406,52 @@ TEST_CASE("Welcome carries the mode and limits")
     CHECK(back->mode == w.mode);
     CHECK(back->scoreLimit == 5);
     CHECK(back->timeLimit == 900.0f);
+}
+
+// Two free-for-all bots facing each other 40 m apart, optionally with a wall between.
+double firstBotShot(bool wall, game::BotSkill skill, int seconds)
+{
+    Json entities = Json::array({
+        {{"id", Guid::generate()}, {"transform", {{"position", {0, 0, -20}}, {"yaw", 0}}}, {"spawn", {{"radius", 0}}}},
+        {{"id", Guid::generate()}, {"transform", {{"position", {0, 0, 20}}, {"yaw", 180}}}, {"spawn", {{"radius", 0}}}},
+    });
+    if (wall)
+        entities.push_back({{"id", Guid::generate()},
+                            {"transform", {{"position", {0, 0, 0}}}},
+                            {"box", {{"size", {200, 12, 2}}, {"material", "wall"}}}});
+    std::string error;
+    const auto map = parseMap({{"format", 1}, {"name", "duel"}, {"size", {200, 200}}, {"entities", entities}}, &error);
+    REQUIRE_MESSAGE(map, error);
+    game::RoomConfig config;
+    config.mode = GameMode::FreeForAll;
+    config.teams = 1;
+    config.botSkill = skill;
+    game::ServerRoom room(defs(), *map, config);
+    REQUIRE(room.addBot("medium") != 0);
+    REQUIRE(room.addBot("medium") != 0);
+    for (int tick = 0; tick < 60 * seconds; ++tick) {
+        room.tick();
+        for (const SimEvent& e : room.world().events())
+            if (e.type == SimEvent::Type::ShotFired)
+                return tick / 60.0;
+    }
+    return -1.0;
+}
+
+TEST_CASE("Bots need to see a target, and take a moment to react")
+{
+    CHECK(game::parseBotSkill("easy") == game::BotSkill::Easy);
+    CHECK(game::parseBotSkill("hard") == game::BotSkill::Hard);
+    CHECK_FALSE(game::parseBotSkill("godlike"));
+
+    // Behind a tall wall they never see each other in the first two seconds.
+    CHECK(firstBotShot(true, game::BotSkill::Hard, 2) < 0.0);
+    // In the open they fire, but not before reacting.
+    for (const auto skill : {game::BotSkill::Easy, game::BotSkill::Normal, game::BotSkill::Hard}) {
+        const double first = firstBotShot(false, skill, 10);
+        INFO("skill ", game::botSkillName(skill), ": first shot at ", first, " s");
+        CHECK(first >= 0.2);
+    }
 }
 
 TEST_CASE("Bots play capture the flag on Twin Bases")

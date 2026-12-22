@@ -15,6 +15,7 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <deque>
 
@@ -470,6 +471,62 @@ TEST_CASE("Client prediction converges with the server over a lossy link")
     // The view contains the local tank and the bot.
     const ClientView view = client.view(1.0f);
     CHECK(view.tanks.size() == 2);
+}
+
+TEST_CASE("Your own projectiles are drawn ahead of your muzzle, not behind it")
+{
+    // A chain gun on a tank driving forward: the drawn tank is predicted ahead of
+    // the server, so its projectiles must be drawn on that timeline too.
+    const GameData& d = gameData();
+    ServerRoom room(d.defs, d.map, {"proving_ground", d.hash});
+    net::Hello hello = makeHello();
+    hello.loadout.main = "chaingun";
+    ClientSession client(d.defs, hello);
+
+    FakeLink up(3, 0); // ~50 ms each way
+    FakeLink down(3, 0);
+    constexpr std::uint32_t kClientId = 9;
+    room.onConnect(kClientId);
+    up.send(0, client.helloPacket(), true);
+
+    int seen = 0;
+    float worst = 0.0f; // most negative distance along the barrel
+    for (int now = 0; now < 300; ++now) {
+        up.deliver(now, [&](const auto& bytes) { room.onPacket(kClientId, bytes); });
+        down.deliver(now, [&](const auto& bytes) { client.onPacket(bytes); });
+        if (client.state() == ClientSession::State::Welcomed)
+            client.start(d.map);
+        if (client.state() == ClientSession::State::Playing) {
+            sim::TankInput input;
+            input.forward = 1.0f;
+            if (const sim::Tank* me = client.predictedTank()) {
+                input.aimYaw = me->hullYaw;
+                input.fire = now > 60;
+            }
+            up.send(now, client.tick(input), false);
+        }
+        room.tick();
+        for (auto& packet : room.takeOutgoing())
+            down.send(now, std::move(packet.bytes), packet.reliable);
+        client.advanceTime(kDt);
+
+        for (const float alpha : {0.0f, 0.5f, 1.0f}) {
+            const ClientView view = client.view(alpha);
+            const auto me = std::find_if(view.tanks.begin(), view.tanks.end(),
+                                         [&](const sim::Tank& t) { return t.id == client.localTankId(); });
+            if (me == view.tanks.end() || !me->alive)
+                continue;
+            for (const sim::Projectile& p : view.projectiles) {
+                if (p.owner != client.localTankId())
+                    continue;
+                ++seen;
+                worst = std::min(worst, glm::dot(p.position - me->muzzle(), me->aimDirection()));
+            }
+        }
+    }
+    MESSAGE(seen, " own projectiles drawn; furthest behind the muzzle: ", -worst, " m");
+    CHECK(seen > 100);
+    CHECK(worst > -0.5f);
 }
 
 TEST_CASE("Bots drive and shoot without a human")

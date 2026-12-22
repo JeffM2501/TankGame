@@ -235,7 +235,8 @@ project "client"
     files { "src/client/**.h", "src/client/**.cpp" }
     defines { "RMLUI_STATIC_LIB" }
     includedirs { "vendor/RmlUi/Include" }
-    links { "game", "ui", "audio", "render", "net", "sim", "rmlui", "freetype" }
+    -- Dependents before their dependencies (GNU ld resolves static libraries in order).
+    links { "ui", "game", "audio", "render", "net", "sim", "rmlui", "freetype" }
     -- Compiles src/render/shaders/*.hlsl to DXIL/SPIR-V next to the executable (skips up-to-date files).
     filter "system:windows"
         prebuildcommands { 'python "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }

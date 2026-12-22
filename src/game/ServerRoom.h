@@ -19,6 +19,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace tg::game {
@@ -30,6 +31,11 @@ struct OutgoingPacket {
     bool disconnectAfter = false; // close the connection once this is sent
 };
 
+// How well server bots fight: reaction time, turret speed, aim error, bursts.
+enum class BotSkill { Easy, Normal, Hard };
+std::optional<BotSkill> parseBotSkill(std::string_view text);
+const char* botSkillName(BotSkill skill);
+
 struct RoomConfig {
     std::string mapName;
     ContentHash contentHash;
@@ -38,6 +44,7 @@ struct RoomConfig {
     sim::GameMode mode = sim::GameMode::TeamDeathmatch;
     int scoreLimit = 0;     // 0 = none
     float timeLimit = 0.0f; // seconds, 0 = none
+    BotSkill botSkill = BotSkill::Normal;
 };
 
 // Why a map can't host this mode (capture the flag needs a flag base for
@@ -89,6 +96,15 @@ private:
         float stuckCheck = 1.0f;   // seconds to the next progress check
         glm::vec3 lastPosition{0.0f};
         float reverseTimer = 0.0f; // > 0 while backing away from a wall
+        // Fighting like a person: a target must be seen, then reacted to; the
+        // turret turns at a limited rate and the aim wanders; fire comes in bursts.
+        std::uint32_t targetId = 0;
+        float reaction = 0.0f; // seconds before firing at a newly seen target
+        bool aimInitialized = false;
+        float aimYaw = 0.0f, aimPitch = 0.0f;
+        float errorYaw = 0.0f, errorPitch = 0.0f;
+        float errorTimer = 0.0f;
+        float burstTimer = 0.0f; // > 0: firing; below 0: pausing
     };
 
     void handleHello(Client& client, std::span<const std::uint8_t> bytes);

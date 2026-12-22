@@ -62,6 +62,19 @@
         .cteam { width: 70dp; font-weight: bold; }
         .cnum { width: 64dp; text-align: right; padding-right: 8dp; }
         .carrier { color: #ffcf5a; font-weight: bold; }
+
+        /* Compact always-on list, top right (B toggles it). */
+        #side {
+            position: absolute; right: 16dp; top: 16dp; width: 250dp;
+            padding: 6dp 8dp; background-color: #0d141aaa; border-radius: 5dp;
+        }
+        .srow { display: flex; height: 18dp; align-items: center; font-size: 13dp; }
+        .srow.head { color: #93a0aa; font-size: 11dp; font-weight: bold; }
+        .srow.me { background-color: #24415ccc; }
+        .srow.dead .sname { color: #8b98a2; }
+        .steam { width: 4dp; height: 12dp; margin-right: 6dp; }
+        .sname { flex: 1; white-space: nowrap; overflow: hidden; }
+        .snum { width: 34dp; text-align: right; padding-right: 2dp; }
     </style>
 </head>
 <body data-model="hud">
@@ -110,6 +123,22 @@
     <div id="banner" data-if="banner != ''">
         <h1>{{ banner }}</h1>
         <div class="sub">{{ banner_sub }}</div>
+    </div>
+
+    <div id="side" data-if="side_visible">
+        <div class="srow head">
+            <div class="sname">Player</div>
+            <div class="snum">Pts</div>
+            <div class="snum">K</div>
+            <div class="snum">D</div>
+        </div>
+        <div data-for="r : side" class="srow" data-class-me="r.me" data-class-dead="!r.alive">
+            <div class="steam" data-if="show_teams" data-style-background-color="r.color"></div>
+            <div class="sname">{{ r.name }}<span class="carrier" data-if="r.carrier"> flag</span></div>
+            <div class="snum">{{ r.score }}</div>
+            <div class="snum">{{ r.kills }}</div>
+            <div class="snum">{{ r.deaths }}</div>
+        </div>
     </div>
 
     <div id="board" data-if="board_visible">

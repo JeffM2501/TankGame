@@ -40,19 +40,19 @@ data/              default maps, models, scripts, UI
 
 Each phase ends with something playable or testable.
 
-**Phase 0 — Foundations** ✅ done (Windows verified; Linux CI not yet run)
+**Phase 0 — Foundations** ✅ done (Windows verified; Linux verified under WSL2 Ubuntu 24.04)
 - Premake workspace with targets for client, server, editor, tools and tests. Win/Linux/macOS desktop plus an Emscripten config.
 - Vendor the libraries. CI builds all targets.
 - Core library: GUIDs, logging, binary read/write streams, JSON helpers, fixed-timestep loop.
 
-**Phase 1 — Offline vertical slice** ✅ done (Windows: D3D12 and Vulkan verified; Linux CI not yet run)
+**Phase 1 — Offline vertical slice** ✅ done (Windows: D3D12 and Vulkan verified; Linux verified under WSL2 Ubuntu 24.04)
 - SDL3 window and RHI bring-up. Draw an unlit glTF tank on a ground plane with box/wall geometry.
 - Auto-repeating (world-space UV) material shader for boxes and walls.
 - Tank movement and collision in `sim/`, at a fixed tick (e.g. 60 Hz).
 - One weapon (Blaster) firing projectiles that hit walls and targets.
 - First version of the JSON map loader (entities + components).
 
-**Phase 2 — Authoritative networking core** ✅ done (Windows verified, including a lossy-link end-to-end run; Linux CI not yet run)
+**Phase 2 — Authoritative networking core** ✅ done (Windows verified, including a lossy-link end-to-end run; Linux verified under WSL2 Ubuntu 24.04)
 - Protocol: connect/handshake, versioning, input commands, snapshots with delta compression.
 - ENet transport. The server runs `sim/` authoritatively.
 - Client: input prediction, reconciliation, and interpolation of remote entities.
@@ -65,7 +65,7 @@ Each phase ends with something playable or testable.
 - WebSocket transport on the server, so mixed desktop and web players share a room.
 - Asset fetching over HTTP for the web build.
 
-**Phase 4 — Modular combat (data-driven)** ✅ done (Windows verified; Linux CI not yet run). RmlUi 6.3 and FreeType 2.15.0 are vendored; the RmlUi HUD panel and loadout screen run on RmlUi's own SDL_GPU renderer.
+**Phase 4 — Modular combat (data-driven)** ✅ done (Windows verified; Linux verified under WSL2 Ubuntu 24.04). RmlUi 6.3 and FreeType 2.15.0 are vendored; the RmlUi HUD panel and loadout screen run on RmlUi's own SDL_GPU renderer.
 - Chassis, weapon and accessory definitions in JSON data files, not code.
 - Capacitor (capacity/recharge), HP, special ammo, respawn timers.
 - All 15 weapons and 13 accessories, behind a shared weapon/effect framework (projectile, hitscan, beam, area, deployable).
@@ -111,7 +111,7 @@ Each phase ends with something playable or testable.
 - Performance passes, packaging, server deployment.
 
 ### First milestone (decided): Desktop MVP
-Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accessories, and one hand-written JSON map. Desktop only, ENet only. ✅ done on Windows (Linux not yet built or tested). Beyond Phases 0, 1, 2 and 4 it includes the three MVP game modes (free-for-all, team deathmatch, capture the flag with flags, team spawns, score and time limits, intermission and restart, a scoreboard and match bar), bots that play the objective, the `twin_bases` capture-the-flag map, and basic positional sound effects (synthesized placeholders on an SDL3 audio stream).
+Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accessories, and one hand-written JSON map. Desktop only, ENet only. ✅ done on Windows and Linux (WSL2 Ubuntu 24.04: builds warning-free with GCC 13, all tests pass, server and client run). Beyond Phases 0, 1, 2 and 4 it includes the three MVP game modes (free-for-all, team deathmatch, capture the flag with flags, team spawns, score and time limits, intermission and restart, a scoreboard and match bar), bots that play the objective, the `twin_bases` capture-the-flag map, and basic positional sound effects (synthesized placeholders on an SDL3 audio stream).
 
 ## 3. Decisions log
 | Topic | Decision |

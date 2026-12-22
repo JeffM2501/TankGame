@@ -4,9 +4,9 @@ Working codename for a modern multiplayer 3D tank combat game. See [PLAN.md](PLA
 
 ## Requirements
 - **Windows:** Visual Studio 2026 (C++ workload), CMake 3.24+, Python 3.
-- **Linux:** GCC 13+ or Clang 17+, CMake, Ninja, Python 3, SDL3's [build dependencies](.github/workflows/ci.yml), `premake5` on PATH or in `tools/bin/linux/`, and [DXC](https://github.com/microsoft/DirectXShaderCompiler/releases) on PATH or in `tools/bin/linux/dxc/`.
+- **Linux:** GCC 13+ or Clang 17+, CMake, Ninja, Python 3, and SDL3's [build dependencies](.github/workflows/ci.yml).
 
-All libraries are vendored in `vendor/`. Premake and DXC for Windows are in `tools/bin/windows/`.
+All libraries are vendored in `vendor/`. Premake and DXC are in `tools/bin/windows/` and `tools/bin/linux/` (premake 5.0.0, DXC 1.10.2611); a `premake5` or `dxc` on PATH also works.
 Shaders (`src/render/shaders/*.hlsl`) are compiled to DXIL and SPIR-V by `tools/compile_shaders.py` as part of the client build.
 
 ## Build
@@ -15,6 +15,11 @@ python tools/bootstrap.py          # builds SDL3 once, then generates build/Tank
 ```
 - **Windows:** open `build/TankGame.slnx` in Visual Studio, or run `msbuild build/TankGame.slnx /p:Configuration=Debug /p:Platform=x64`.
 - **Linux:** `make -C build config=debug -j$(nproc)`.
+
+Linux builds and runs under WSL2 (Ubuntu 24.04; the client uses WSLg and Vulkan).
+Install the SDL3 build dependencies listed in `.github/workflows/ci.yml`, copy the
+tree into the Linux file system (building on `/mnt/c` is very slow), then run the
+bootstrap and `make` as above.
 
 Binaries go to `bin/<system>-<config>/`.
 
@@ -40,7 +45,7 @@ Extra options go through environment variables, e.g. `set SERVER_ARGS=--time-lim
 ```
 server [--port 27650] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]
        [--score-limit N] [--time-limit MINUTES]
-       [--bots N] [--bot-loadout PRESET|CHASSIS] [--ticks N] [-v]
+       [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
        [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound]
@@ -82,6 +87,12 @@ flag base (the coloured pad) while your flag is at home. A carrier who is destro
 drops the flag; touching your own dropped flag sends it home, and otherwise it goes
 home after 30 s. Capture the flag needs a map with a `flag` base per team, such as
 `twin_bases`. Bots raid, carry and defend (every third bot in a team guards the base).
+
+Bots only shoot at enemies they can see, take a moment to react to a new one, turn
+their turrets at a limited speed, aim with a wandering error and fire in bursts.
+`--bot-skill` sets how well (default `normal`; `easy` reacts in about 1 s with wide
+aim, `hard` in about 0.3 s with tight aim). For playtests:
+`set SERVER_ARGS=--bot-skill easy` before `playtest.bat`.
 The server picks the map; the client loads its own copy and refuses to play if
 its data (defs + map) hashes differently. Online, the window title shows
 snapshot stats and the size of the last prediction correction.
@@ -97,6 +108,7 @@ snapshot stats and the size of the last prediction correction.
 | Space | Active accessory: hold for most, press for Drone Turret |
 | Tab | Loadout screen (Esc or Cancel closes it, Deploy applies) |
 | Q (hold) | Scoreboard |
+| B | Show or hide the score list (top right) |
 | F1–F4 | Switch to the Scout, Support, Sniper or Tank preset |
 | F5–F7 | Switch to the Light, Medium or Heavy starter build |
 | Esc | Release the mouse (click to recapture) |
@@ -112,7 +124,9 @@ you are jammed. Orange squares mark enemies your team has designated; red frames
 Enhanced Sensors contacts. Pickups: green cubes are armor, yellow cubes are ammo.
 In team modes, tanks are tinted and carry a diamond in their team colour (Red, Blue,
 Green, Yellow). The bar at the top centre shows the mode, team scores (and whose flag
-is out), the clock, and your rank in free-for-all.
+is out), the clock, and your rank in free-for-all. The list at the top right shows
+every player's points, kills and deaths (the leaders and you, when there are more
+than 12 players).
 
 Sound effects are synthesized at start-up (placeholders: no sound files) and
 positioned from the camera: weapon sounds by weapon type, impacts, explosions,

@@ -83,7 +83,7 @@ TEST_CASE("Input messages round-trip")
 
 TEST_CASE("Malformed messages are rejected")
 {
-    auto bytes = encode(Hello{kProtocolVersion, "x", "medium", "blaster"});
+    auto bytes = encode(Hello{kProtocolVersion, "x", {"medium", "blaster", "", {}, ""}});
     SUBCASE("truncated")
     {
         bytes.pop_back();
@@ -96,7 +96,7 @@ TEST_CASE("Malformed messages are rejected")
     }
     SUBCASE("name too long")
     {
-        CHECK_FALSE(decodeHello(encode(Hello{kProtocolVersion, std::string(kMaxPlayerNameLength + 1, 'a'), "medium", "blaster"})));
+        CHECK_FALSE(decodeHello(encode(Hello{kProtocolVersion, std::string(kMaxPlayerNameLength + 1, 'a'), {"medium", "blaster", "", {}, ""}})));
     }
     SUBCASE("empty packet")
     {
@@ -130,7 +130,7 @@ TEST_CASE("ENet handshake over loopback")
         ENetEvent ev;
         while (enet_host_service(client, &ev, 0) > 0) {
             if (ev.type == ENET_EVENT_TYPE_CONNECT) {
-                const auto bytes = encode(Hello{kProtocolVersion, "loopback", "medium", "blaster"});
+                const auto bytes = encode(Hello{kProtocolVersion, "loopback", {"medium", "blaster", "", {}, ""}});
                 enet_peer_send(toServer, kChannelReliable,
                                enet_packet_create(bytes.data(), bytes.size(), ENET_PACKET_FLAG_RELIABLE));
             }

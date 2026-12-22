@@ -303,7 +303,7 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
     TG_INFO("map '{}' by {}: {} solids, {} targets", map.name, map.author, world().solids().size(),
             world().targets().size());
     TG_INFO("controls: WASD drive, mouse aim, left/right click main/alternate weapon, space active accessory, "
-            "Tab loadout screen, hold Q scoreboard, F1-F4 presets (scout, support, sniper, tank), "
+            "Tab loadout screen, hold Q scoreboard, B score list, F1-F4 presets (scout, support, sniper, tank), "
             "F5-F7 light/medium/heavy, Esc release mouse");
     if (!practice())
         TG_INFO("{} on '{}', {} team{}", sim::modeName(world().rules().mode), map.name, world().rules().teams,
@@ -495,6 +495,8 @@ void Game::handleEvent(const SDL_Event& event)
     case SDL_EVENT_KEY_DOWN:
         if (event.key.key == SDLK_ESCAPE) {
             setMouseCaptured(false);
+        } else if (!event.key.repeat && event.key.key == SDLK_B) {
+            m_sideList = !m_sideList;
         } else if (!event.key.repeat && event.key.key >= SDLK_F1 && event.key.key <= SDLK_F4) {
             const auto it = m_defs.presets.find(kPresetKeys[event.key.key - SDLK_F1]);
             if (it != m_defs.presets.end())
@@ -1154,7 +1156,7 @@ void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::v
         else
             m_hud.activeState = player.charge >= std::max(a->activationCost, 1.0f) ? "ready" : "no charge";
     }
-    m_hud.hint = practice() ? "Tab: loadout" : "Tab: loadout  |  Q: scores";
+    m_hud.hint = practice() ? "Tab: loadout" : "Tab: loadout  |  Q: scores  |  B: score list";
     fillMatchHud(view, player);
     if (!player.alive && matchPlaying())
         m_hud.notice = std::format("Destroyed. Respawning in {:.1f} s", std::max(0.0f, player.respawnTimer));
@@ -1268,7 +1270,8 @@ void Game::fillMatchHud(const game::ClientView& view, const sim::Tank& player)
     const bool intermission = match.phase == sim::MatchPhase::Intermission;
     h.scoreboard = intermission || (keys[SDL_SCANCODE_Q] && !m_ui.loadoutOpen());
     h.showCaptures = ctf;
-    if (h.scoreboard) {
+    h.sideList = m_sideList;
+    {
         std::vector<const sim::Tank*> sorted;
         for (const sim::Tank& t : view.tanks)
             sorted.push_back(&t);
@@ -1295,6 +1298,18 @@ void Game::fillMatchHud(const game::ClientView& view, const sim::Tank& player)
             row.carrier = carrying(t->id);
             row.alive = t->alive;
             h.rows.push_back(std::move(row));
+        }
+        // The compact list: the leaders, and always your own row.
+        constexpr std::size_t kSideRows = 12;
+        if (h.rows.size() <= kSideRows) {
+            h.side = h.rows;
+        } else {
+            h.side.assign(h.rows.begin(), h.rows.begin() + kSideRows - 1);
+            const auto mine = std::find_if(h.rows.begin(), h.rows.end(), [](const ui::HudScoreRow& r) { return r.me; });
+            const auto last = mine != h.rows.end() && mine - h.rows.begin() >= static_cast<std::ptrdiff_t>(kSideRows - 1)
+                                  ? mine
+                                  : h.rows.begin() + kSideRows - 1;
+            h.side.push_back(*last);
         }
     }
 

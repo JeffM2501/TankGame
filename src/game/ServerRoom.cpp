@@ -21,7 +21,31 @@ namespace {
 constexpr std::size_t kSnapshotHistory = 64;     // ~2 s of baselines at 30 Hz
 constexpr std::size_t kMaxPendingInputs = 8;     // beyond this the client is too far ahead
 constexpr std::size_t kPendingAfterTrim = 3;
-constexpr float kBotFireRange = 60.0f;
+
+struct BotSkillParams {
+    float reaction;   // seconds from first sight to first shot
+    float turretRate; // rad/s
+    float aimError;   // rad, the size of the wandering aim offset
+    float fireCone;   // rad: only fire when the turret is this close to on target
+    float burst;      // seconds of fire...
+    float pause;      // ...then seconds of rest
+    float range;      // metres
+};
+
+const BotSkillParams& skillParams(BotSkill skill)
+{
+    static const BotSkillParams kEasy{1.0f, 1.6f, 0.10f, 0.20f, 0.8f, 1.4f, 45.0f};
+    static const BotSkillParams kNormal{0.6f, 2.6f, 0.06f, 0.14f, 1.2f, 0.9f, 55.0f};
+    static const BotSkillParams kHard{0.3f, 4.5f, 0.03f, 0.10f, 2.0f, 0.4f, 70.0f};
+    switch (skill) {
+    case BotSkill::Easy:
+        return kEasy;
+    case BotSkill::Hard:
+        return kHard;
+    default:
+        return kNormal;
+    }
+}
 
 float wrapAngle(float a)
 {
@@ -29,6 +53,11 @@ float wrapAngle(float a)
     if (a < 0.0f)
         a += glm::two_pi<float>();
     return a - glm::pi<float>();
+}
+
+float approachAngle(float from, float to, float maxStep)
+{
+    return wrapAngle(from + std::clamp(wrapAngle(to - from), -maxStep, maxStep));
 }
 
 sim::WorldRules rulesFor(const RoomConfig& c)
@@ -48,6 +77,29 @@ float horizontalDistance(const glm::vec3& a, const glm::vec3& b)
 }
 
 } // namespace
+
+std::optional<BotSkill> parseBotSkill(std::string_view text)
+{
+    if (text == "easy")
+        return BotSkill::Easy;
+    if (text == "normal")
+        return BotSkill::Normal;
+    if (text == "hard")
+        return BotSkill::Hard;
+    return std::nullopt;
+}
+
+const char* botSkillName(BotSkill skill)
+{
+    switch (skill) {
+    case BotSkill::Easy:
+        return "easy";
+    case BotSkill::Hard:
+        return "hard";
+    default:
+        return "normal";
+    }
+}
 
 std::string checkMapForMode(const sim::Map& map, sim::GameMode mode, int teams)
 {
@@ -297,23 +349,58 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
 
     sim::TankInput input;
     const sim::Tank* self = m_world.findTank(bot.tankId);
-    if (!self || !self->alive)
+    if (!self || !self->alive) {
+        bot.aimInitialized = false; // the turret starts from the new spawn's heading
+        bot.targetId = 0;
         return input;
+    }
 
-    // Nearest live enemy (with a single team, everyone is an enemy).
+    const float dt = 1.0f / static_cast<float>(sim::kTickRate);
+    const BotSkillParams& skill = skillParams(m_config.botSkill);
+
+    // Target: the nearest enemy the bot can actually see (with a single team,
+    // everyone is an enemy). It keeps its current target while that stays in
+    // sight, unless another is much closer; a new target takes a moment to react to.
+    auto visible = [&](const sim::Tank& t) {
+        const glm::vec3 from = self->turretPivot();
+        const glm::vec3 to = t.turretPivot() - from;
+        const float d = glm::length(to);
+        return d < 1e-3f || m_world.raycastStatic(from, to / d, d) >= d - 0.3f;
+    };
     const sim::Tank* target = nullptr;
     float best = std::numeric_limits<float>::max();
+    const sim::Tank* current = nullptr;
     for (const sim::Tank& t : m_world.tanks()) {
         if (!t.alive || !m_world.isEnemy(self->team, self->id, t.team, t.id))
             continue;
         const float d = glm::distance(t.position, self->position);
+        if (d > 150.0f || !visible(t))
+            continue;
+        if (t.id == bot.targetId)
+            current = &t;
         if (d < best) {
             best = d;
             target = &t;
         }
     }
+    if (current && target != current && best > 0.6f * glm::distance(current->position, self->position)) {
+        target = current;
+        best = glm::distance(current->position, self->position);
+    }
+    if (!target) {
+        bot.targetId = 0;
+    } else if (target->id != bot.targetId) {
+        bot.targetId = target->id;
+        bot.reaction = skill.reaction * (0.75f + 0.5f * random());
+    }
+    bot.reaction -= dt;
 
-    const float dt = 1.0f / static_cast<float>(sim::kTickRate);
+    // The turret turns at a limited rate from where it points now.
+    if (!bot.aimInitialized) {
+        bot.aimYaw = self->aimYaw;
+        bot.aimPitch = self->aimPitch;
+        bot.aimInitialized = true;
+    }
     bot.wanderTimer -= dt;
     if (bot.wanderTimer <= 0.0f) {
         bot.wanderTimer = 1.5f + 2.0f * random();
@@ -374,44 +461,68 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
         }
     }
 
+    const float turretStep = skill.turretRate * dt;
     if (!target) {
         if (!goal) {
             input.forward = 0.6f;
             input.turn = bot.wanderTurn;
         }
-        input.aimYaw = self->hullYaw;
+        bot.aimYaw = approachAngle(bot.aimYaw, self->hullYaw, turretStep);
+        bot.aimPitch += std::clamp(-bot.aimPitch, -turretStep, turretStep);
+        input.aimYaw = bot.aimYaw;
+        input.aimPitch = bot.aimPitch;
+        bot.burstTimer = 0.0f;
         return input;
     }
 
     const glm::vec3 to = target->turretPivot() - self->turretPivot();
     const float horizontal = std::sqrt(to.x * to.x + to.z * to.z);
     const float yawToTarget = std::atan2(to.x, to.z);
-    input.aimYaw = yawToTarget + (random() - 0.5f) * 0.08f;
-    input.aimPitch = std::atan2(to.y, std::max(horizontal, 0.01f));
+    float pitchToTarget = std::atan2(to.y, std::max(horizontal, 0.01f));
     const sim::WeaponDef* main = self->weapons[0];
     if (main && main->gravity > 0.0f) {
         // Lobbed shots: the low ballistic arc (pitch is clamped by the sim).
         const float g = m_defs.movement.gravity * main->gravity;
         const float s = std::clamp(g * horizontal / (main->speed * main->speed), 0.0f, 1.0f);
-        input.aimPitch = 0.5f * std::asin(s);
+        pitchToTarget = 0.5f * std::asin(s);
     }
+    // A wandering aim error, re-rolled a few times a second.
+    bot.errorTimer -= dt;
+    if (bot.errorTimer <= 0.0f) {
+        bot.errorTimer = 0.25f + 0.35f * random();
+        bot.errorYaw = (random() * 2.0f - 1.0f) * skill.aimError;
+        bot.errorPitch = (random() * 2.0f - 1.0f) * skill.aimError * 0.4f;
+    }
+    const float wantYaw = yawToTarget + bot.errorYaw;
+    const float wantPitch = pitchToTarget + bot.errorPitch;
+    bot.aimYaw = approachAngle(bot.aimYaw, wantYaw, turretStep);
+    bot.aimPitch += std::clamp(wantPitch - bot.aimPitch, -turretStep, turretStep);
+    input.aimYaw = bot.aimYaw;
+    input.aimPitch = bot.aimPitch;
     if (!goal) {
         const float hullError = wrapAngle(yawToTarget - self->hullYaw);
         input.turn = std::clamp(hullError * 2.0f, -1.0f, 1.0f) * 0.7f + bot.wanderTurn * 0.3f;
         input.forward = best > 25.0f ? 0.8f : 0.2f;
     }
-    const bool inRange = best < kBotFireRange;
-    input.fire = inRange && random() < 0.5f;
+
+    // Fire in bursts, once reacted, in range and roughly on target.
+    bot.burstTimer -= dt;
+    if (bot.burstTimer < -skill.pause)
+        bot.burstTimer = skill.burst * (0.7f + 0.6f * random());
+    const bool onTarget = std::abs(wrapAngle(bot.aimYaw - yawToTarget)) < skill.fireCone;
+    const bool inRange = best < skill.range;
+    const bool canShoot = inRange && onTarget && bot.reaction <= 0.0f && bot.burstTimer > 0.0f;
+    input.fire = canShoot;
 
     // Alternate weapon: attack weapons at range, shields up close, heals when hurt.
     const float health = self->hitPoints / std::max(1.0f, self->stats.maxHitPoints);
     if (const sim::WeaponDef* alt = self->weapons[1]) {
         switch (alt->type) {
         case sim::WeaponType::Projectile:
-            input.fireAlt = inRange && alt->gravity == 0.0f && random() < 0.3f;
+            input.fireAlt = canShoot && alt->gravity == 0.0f && random() < 0.3f;
             break;
         case sim::WeaponType::Hitscan:
-            input.fireAlt = inRange && (alt->damage > 0.0f || alt->designate > 0.0f) && random() < 0.3f;
+            input.fireAlt = canShoot && (alt->damage > 0.0f || alt->designate > 0.0f) && random() < 0.3f;
             break;
         case sim::WeaponType::Shield:
             input.fireAlt = best < 30.0f && health < 0.6f;

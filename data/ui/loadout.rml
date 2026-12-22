@@ -5,8 +5,8 @@
     <style>
         body { background-color: #05090ccc; }
         #window {
-            position: absolute; left: 50%; top: 50%; width: 1080dp; height: 620dp;
-            margin-left: -540dp; margin-top: -310dp;
+            position: absolute; left: 50%; top: 50%; width: 1080dp; height: 650dp;
+            margin-left: -540dp; margin-top: -325dp;
             padding: 18dp 22dp; background-color: #141d24f2; border-radius: 8dp;
             border: 1dp #2c3d4a;
         }
@@ -19,8 +19,15 @@
         }
         .chip:hover { background-color: #2f4554; }
         .chip.selected { background-color: #3a7bd5; color: #ffffff; }
-        #columns { display: flex; height: 470dp; }
-        .column { flex: 1; margin-right: 12dp; overflow-y: auto; }
+        #columns { display: flex; height: 500dp; }
+        /* Fixed widths: a column that needs a scrollbar must not shrink to its content. */
+        .column { flex: 0 0 196dp; width: 196dp; margin-right: 11dp; overflow-y: auto; }
+        .option { width: auto; }
+        scrollbarvertical { width: 8dp; margin-left: 4dp; }
+        scrollbarvertical slidertrack { background-color: #0f161c; border-radius: 4dp; }
+        scrollbarvertical sliderbar { background-color: #3a4c5a; border-radius: 4dp; min-height: 24dp; }
+        scrollbarvertical sliderbar:hover { background-color: #4f6577; }
+        scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0; height: 0; }
         .column:last-child { margin-right: 0; }
         .column h2 { margin: 6dp 0 6dp 0; }
         .option {

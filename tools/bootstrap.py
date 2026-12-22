@@ -49,6 +49,9 @@ def build_sdl(generator):
     configure = [cmake, "-S", SDL_SRC, "-B", SDL_BUILD,
                  "-DSDL_SHARED=ON", "-DSDL_STATIC=OFF", "-DSDL_TEST_LIBRARY=OFF",
                  "-DSDL_TESTS=OFF", "-DSDL_EXAMPLES=OFF", f"-DCMAKE_BUILD_TYPE={SDL_CONFIG}"]
+    if not IS_WINDOWS:
+        # XTest only fakes input events; the game doesn't need it (one less -dev package).
+        configure += ["-DSDL_X11_XTEST=OFF"]
     if generator:
         configure += ["-G", generator]
     elif IS_WINDOWS:

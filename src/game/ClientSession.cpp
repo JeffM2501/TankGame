@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace tg::game {
@@ -306,13 +307,59 @@ ClientView ClientSession::view(float alpha) const
         v.tanks.push_back(local);
     }
 
-    // Projectiles fly in straight lines, so place them exactly at render time.
+    // Where a projectile from snapshot tick `tick` is at time `at` (ticks): its flight
+    // extrapolated, or nothing if it isn't fired yet, has expired, or would be past a wall.
+    const float gravity = m_defs.movement.gravity;
+    auto place = [&](const sim::Projectile& p, std::uint64_t tick, double at) -> std::optional<glm::vec3> {
+        const float dt = static_cast<float>((at - static_cast<double>(tick)) * tickSeconds);
+        const float age = p.weapon ? std::max(0.0f, p.weapon->lifetime - p.timeLeft) : 1e9f;
+        if (dt < -age || dt > p.timeLeft)
+            return std::nullopt;
+        glm::vec3 position = p.position + p.velocity * dt;
+        if (p.weapon && p.weapon->gravity > 0.0f)
+            position.y -= 0.5f * gravity * p.weapon->gravity * dt * dt;
+        if (dt > 0.0f) {
+            const glm::vec3 step = position - p.position;
+            const float length = glm::length(step);
+            if (length > 1e-4f && m_world->raycastStatic(p.position, step / length, length) < length)
+                return std::nullopt;
+        }
+        return position;
+    };
+
+    // Our own projectiles live on the predicted timeline, like our tank, so they
+    // leave the muzzle as drawn instead of trailing ~100 ms behind it. The
+    // prediction is the newest snapshot plus the inputs the server hasn't applied.
+    const std::uint32_t me = localTankId();
+    const bool ownAhead = m_hasPredicted && me != 0;
+    if (ownAhead) {
+        const WorldSnapshot& newest = m_snapshots.back();
+        const double predictedTick =
+            static_cast<double>(newest.tick) + static_cast<double>(m_pendingInputs.size()) - 1.0 + alpha;
+        for (const sim::Projectile& p : newest.projectiles) {
+            if (p.owner != me)
+                continue;
+            if (const auto position = place(p, newest.tick, predictedTick)) {
+                sim::Projectile q = p;
+                q.position = *position;
+                v.projectiles.push_back(q);
+            }
+        }
+    }
+
+    // Everyone else's fly in straight lines (or arcs), so place them exactly at
+    // render time; one first seen in `b` may not have been fired yet at `rt`.
     for (const sim::Projectile& pb : b->projectiles) {
+        if (ownAhead && pb.owner == me)
+            continue;
         sim::Projectile p = pb;
-        if (const sim::Projectile* pa = a->findProjectile(pb.id))
+        if (const sim::Projectile* pa = a->findProjectile(pb.id)) {
             p.position = glm::mix(pa->position, pb.position, std::clamp(t, 0.0f, 1.0f));
-        else
-            p.position = pb.position + pb.velocity * static_cast<float>((rt - b->tick) * tickSeconds);
+        } else if (const auto position = place(pb, b->tick, rt)) {
+            p.position = *position;
+        } else {
+            continue;
+        }
         v.projectiles.push_back(p);
     }
     v.drones = b->drones;
@@ -326,7 +373,7 @@ ClientView ClientSession::view(float alpha) const
                 if (carrier.id == f.carrier)
                     f.position = carrier.position;
     for (const sim::Projectile& pa : a->projectiles) {
-        if (b->findProjectile(pa.id) || a == b)
+        if (b->findProjectile(pa.id) || a == b || (ownAhead && pa.owner == me))
             continue;
         // Gone by `b` (it hit something): keep it until it would have arrived.
         if (t < 0.5f) {

@@ -59,6 +59,8 @@ struct HudMatch {
     bool showCaptures = false;
     bool scoreboard = false; // held key or intermission
     std::vector<HudScoreRow> rows; // sorted
+    bool sideList = false;           // compact always-on list, top right
+    std::vector<HudScoreRow> side;   // its rows (the leaders, plus you)
     std::string banner;    // match result, during the intermission
     std::string bannerSub; // "Next match in 7 s"
 };
