@@ -73,7 +73,7 @@ Each phase ends with something playable or testable.
 - Default loadouts, role presets, armor and ammo drops on death, Scavenger pickup radius.
 - Loadout UI in RmlUi and a combat HUD.
 
-**Phase 5 — Visibility and radar** (planned in detail below)
+**Phase 5 — Visibility and radar** ✅ done (details below)
 - Server-side line-of-sight occlusion for radar contacts, sent on their own message channel.
 - Interest management: clients don't receive state for entities they shouldn't know about.
 - Enhanced Sensors, Jamming and Target Designator built on that system.
@@ -158,13 +158,13 @@ sight before shooting.
    ✅ Done along the way: contacts, jamming and outlines follow the rules. A test
    follows a jammed client's radar from the server's visibility through the wire
    to the client's radar view (static, and only teammates and what it sees
-   itself). Left for a playtest: whether the accessories feel right.
+   itself). A playtest confirmed the accessories feel right.
 5. **Hardening**: extend the wall-hack test (done in milestone 2) to the radar
    message and to marks and sensors; bandwidth and
    CPU measurements with 32 players (line-of-sight checks per snapshot; a spatial
    grid for the map if needed, which Phase 6 needs anyway); tests for the grace
    period, jamming, sensors, marks and flag carriers; a playtest.
-   ✅ Done except the playtest. `tests/test_load.cpp` runs a full 32-tank
+   ✅ Done, playtested. `tests/test_load.cpp` runs a full 32-tank
    capture-the-flag room (16 clients, 16 bots) for a minute; it is skipped by
    default (run `tests --test-case="*32 players*" --no-skip` in Release). On
    this machine a server tick averages 0.85 ms (p99 2.7 ms) and the visibility
