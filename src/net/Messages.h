@@ -22,6 +22,10 @@ enum class MessageType : std::uint8_t {
     LoadoutRequest = 6, // client -> server, reliable: change build
     LoadoutResult = 7,  // server -> client, reliable: applied, pending respawn, or refused
     RadarUpdate = 8,    // server -> client, unreliable (radar channel): radar contacts
+    ContentRequest = 9, // client -> server, reliable: manifest entries the client doesn't have
+    ContentChunk = 10,  // server -> client, reliable (content channel): part of a requested file
+    Ready = 11,         // client -> server, reliable: content loaded, put me in the game
+    Joined = 12,        // server -> client, reliable: your tank
 };
 
 // A tank build as part ids (validated by the server against the game data).
@@ -51,14 +55,30 @@ struct LoadoutResult {
     std::string reason; // why it was refused
 };
 
+// One file a client needs to play: the compiled map, or a model it places.
+struct ManifestEntry {
+    enum class Kind : std::uint8_t { Map = 0, Model = 1 };
+    Kind kind = Kind::Map;
+    std::string name; // the map's name (data/maps/<name>.json), or a model's under data/models/
+    std::uint64_t size = 0;
+    ContentHash hash;
+
+    bool operator==(const ManifestEntry&) const = default;
+};
+inline constexpr std::size_t kMaxManifestEntries = 4097;                  // a map and its models
+inline constexpr std::uint64_t kMaxContentFileBytes = 64ull << 20;        // any one file
+inline constexpr std::uint64_t kMaxContentTotalBytes = 256ull << 20;      // a whole manifest
+inline constexpr std::size_t kContentChunkBytes = 8 * 1024;
+
+// Accepted: the client fetches what the manifest lists (from its own data,
+// its cache or the server), then sends Ready and gets its tank in Joined.
 struct Welcome {
     std::uint32_t clientId = 0;
-    std::uint32_t tankId = 0;
     std::uint16_t tickRate = 0;
     std::uint8_t snapshotInterval = 0; // server ticks between snapshots
-    std::uint32_t serverTick = 0;
     std::string mapName;
-    ContentHash contentHash; // defs + map; client must have identical data
+    ContentHash contentHash; // defs + compiled map; the client's defs must match
+    std::vector<ManifestEntry> manifest; // entry 0 is the map
     std::uint8_t teams = 2;  // 1 = free-for-all
     bool friendlyFire = false;
     std::uint8_t mode = 1;   // sim::GameMode
@@ -68,6 +88,26 @@ struct Welcome {
 
 struct Reject {
     std::string reason;
+};
+
+// Manifest entries (indices into the Welcome's manifest) to send.
+struct ContentRequest {
+    std::vector<std::uint16_t> entries;
+};
+
+// Bytes [offset, offset + data.size()) of a manifest entry. An entry's chunks
+// arrive in order, back to back.
+struct ContentChunk {
+    std::uint16_t entry = 0;
+    std::uint64_t offset = 0;
+    std::vector<std::uint8_t> data;
+};
+
+struct Ready {};
+
+struct Joined {
+    std::uint32_t tankId = 0;
+    std::uint32_t serverTick = 0;
 };
 
 // One tank on a client's radar, quantized: position to kRadarUnit metres in
@@ -127,6 +167,10 @@ std::vector<std::uint8_t> encode(const InputMessage& msg);
 std::vector<std::uint8_t> encode(const LoadoutRequest& msg);
 std::vector<std::uint8_t> encode(const LoadoutResult& msg);
 std::vector<std::uint8_t> encode(const RadarUpdate& msg);
+std::vector<std::uint8_t> encode(const ContentRequest& msg);
+std::vector<std::uint8_t> encode(const ContentChunk& msg);
+std::vector<std::uint8_t> encode(const Ready& msg);
+std::vector<std::uint8_t> encode(const Joined& msg);
 
 // Return nullopt if the packet is the wrong type, truncated, or has trailing bytes.
 std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet);
@@ -136,5 +180,9 @@ std::optional<InputMessage> decodeInput(std::span<const std::uint8_t> packet);
 std::optional<LoadoutRequest> decodeLoadoutRequest(std::span<const std::uint8_t> packet);
 std::optional<LoadoutResult> decodeLoadoutResult(std::span<const std::uint8_t> packet);
 std::optional<RadarUpdate> decodeRadarUpdate(std::span<const std::uint8_t> packet);
+std::optional<ContentRequest> decodeContentRequest(std::span<const std::uint8_t> packet);
+std::optional<ContentChunk> decodeContentChunk(std::span<const std::uint8_t> packet);
+std::optional<Ready> decodeReady(std::span<const std::uint8_t> packet);
+std::optional<Joined> decodeJoined(std::span<const std::uint8_t> packet);
 
 } // namespace tg::net

@@ -75,6 +75,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
                 opt.game.passives->push_back(argv[i]);
         } else if (arg == "--map" && hasValue) {
             opt.game.map = argv[++i];
+        } else if (arg == "--cache" && hasValue) {
+            opt.game.cacheDir = argv[++i];
         } else if (arg == "--mode" && hasValue) {
             opt.game.mode = argv[++i];
         } else if (arg == "--no-sound") {
@@ -102,7 +104,7 @@ int main(int argc, char** argv)
         std::fputs("usage: client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]\n"
                    "              [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...\n"
                    "              [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound]\n"
-                   "              [--connect host[:port]] [--name NAME] [--frames N] [-v]\n"
+                   "              [--connect host[:port]] [--name NAME] [--cache DIR] [--frames N] [-v]\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",
                    stderr);
         return 2;

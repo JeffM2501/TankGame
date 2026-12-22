@@ -77,7 +77,7 @@ ENetPacket* makePacket(std::span<const std::uint8_t> bytes, bool reliable)
 std::uint8_t channelFor(std::span<const std::uint8_t> bytes, bool reliable)
 {
     if (reliable)
-        return kChannelReliable;
+        return peekType(bytes) == MessageType::ContentChunk ? kChannelContent : kChannelReliable;
     if (peekType(bytes) == MessageType::RadarUpdate)
         return kChannelRadar;
     return kChannelUnreliable;

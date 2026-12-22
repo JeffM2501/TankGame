@@ -43,6 +43,10 @@ struct NodePose {
 };
 
 std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& file, std::string* error);
+// A .glb in memory (downloaded content): it must carry its own buffers, so no
+// file is ever read on its behalf. `label` names it in errors.
+std::optional<Model> loadModel(Renderer& renderer, std::span<const std::uint8_t> glb, const std::string& label,
+                               std::string* error);
 
 void drawModel(Renderer& renderer, const Model& model, const glm::mat4& root, std::span<const NodePose> poses = {},
                const glm::vec4& tint = glm::vec4(1.0f));

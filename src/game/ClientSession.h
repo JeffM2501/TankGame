@@ -63,7 +63,8 @@ struct ClientStats {
 
 class ClientSession {
 public:
-    enum class State { Connecting, Welcomed, Playing, Rejected };
+    // Connecting -> Welcomed (fetch the manifest's content) -> start() -> Joining -> Joined -> Playing.
+    enum class State { Connecting, Welcomed, Joining, Playing, Rejected };
 
     ClientSession(const sim::Defs& defs, net::Hello hello);
 
@@ -74,9 +75,11 @@ public:
     [[nodiscard]] const net::Welcome& welcome() const { return m_welcome; }
     [[nodiscard]] const std::string& rejectReason() const { return m_rejectReason; }
 
-    // After the Welcome: the owner loads welcome().mapName, verifies the
-    // content hash, then starts play with the map.
-    void start(const sim::Map& map);
+    // After the Welcome: the owner fetches the manifest's content (see
+    // game/Content.h), checks the content hash, then starts with the map.
+    // Returns the Ready packet to send (reliably); play begins when the
+    // server answers with our tank.
+    [[nodiscard]] std::vector<std::uint8_t> start(const sim::Map& map);
 
     // Asks the server for a new build (send reliably). The answer arrives
     // through takeLoadoutResult().
@@ -96,7 +99,7 @@ public:
     std::vector<sim::SimEvent> takeEvents();
 
     [[nodiscard]] const sim::World* world() const { return m_world.get(); }
-    [[nodiscard]] std::uint32_t localTankId() const { return m_welcome.tankId; }
+    [[nodiscard]] std::uint32_t localTankId() const { return m_tankId; }
     [[nodiscard]] const sim::Tank* predictedTank() const { return m_hasPredicted ? &m_predicted : nullptr; }
     [[nodiscard]] ClientStats stats() const;
 
@@ -112,6 +115,7 @@ private:
     net::Hello m_hello;
     State m_state = State::Connecting;
     net::Welcome m_welcome;
+    std::uint32_t m_tankId = 0;
     std::string m_rejectReason;
     std::optional<net::LoadoutResult> m_loadoutResult;
     std::unique_ptr<sim::World> m_world; // map geometry + targets, for prediction and raycasts

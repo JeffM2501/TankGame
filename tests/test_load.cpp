@@ -100,7 +100,7 @@ TEST_CASE("Load: a 32 players capture-the-flag room" * doctest::skip())
         for (int i = 0; i < kClients; ++i) {
             ClientSession& c = *clients[static_cast<std::size_t>(i)];
             if (c.state() == ClientSession::State::Welcomed)
-                c.start(*map);
+                room.onPacket(static_cast<std::uint32_t>(i + 1), c.start(*map));
             if (c.state() == ClientSession::State::Playing) {
                 const float t = static_cast<float>(now) * kDt + static_cast<float>(i) * 1.7f;
                 TankInput input;

@@ -269,7 +269,7 @@ TEST_CASE("No packet a client receives leaks a hidden enemy (wall-hack test)")
     int hiddenEntries = 0, visibleEnemies = 0, enemyShots = 0, snapshots = 0, radars = 0, radarEnemies = 0;
     for (int now = 0; now < 60 * 40; ++now) {
         if (client.state() == ClientSession::State::Welcomed)
-            client.start(*map);
+            room.onPacket(kClientId, client.start(*map));
         if (client.state() == ClientSession::State::Playing) {
             TankInput input;
             input.forward = now % 600 < 300 ? 1.0f : -1.0f;

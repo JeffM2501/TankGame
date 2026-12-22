@@ -320,6 +320,38 @@ downloads from the game server itself over ENet. Dynamic elements are movers
    a rate limit so it can't starve snapshots, hash checks, size limits, and a
    loading screen with progress. Protocol version bump. Tests over a lossy fake
    link, including a corrupt or oversized file.
+   ✅ Done (Windows and Linux). Protocol 7. Joining is now Hello -> Welcome
+   (with the manifest) -> the client fetches content -> Ready -> Joined (its
+   tank): a loading client has no tank, gets no snapshots, keeps its place in
+   the room and is dropped after two minutes. The manifest is the compiled
+   map (entry 0) and each model it places, with size and BLAKE3 hash
+   (`game::ContentPackage`, built by the server at start-up; a model file that
+   isn't the one the map was compiled with stops the server). The client
+   (`game::ContentDownload`) takes each entry from its own `data/` when the
+   hash matches (a stock map is compiled locally), then from its cache
+   (`game::ContentCache`: `<hash>.tgmap` / `<hash>.glb` in the user's app data
+   folder or `--cache DIR`, checked on every read, written via a temporary
+   file), and requests the rest. The server sends 8 KB chunks on a fourth
+   ENet channel (reliable, so they never hold up the game's other reliable
+   messages) from a per-client token bucket (`--content-rate`, default
+   256 KB/s); asking for more than twice the manifest is refused. The client
+   refuses manifests over 64 MB a file or 256 MB in all, bad names or
+   duplicates, and fails a download on a chunk out of order, past the
+   declared size or not requested, or a file whose hash differs (nothing
+   unverified is cached). Downloaded props are drawn from memory; a glb that
+   refers to an outside buffer is refused. The loading screen shows the
+   progress. *Change from the plan:* the defs are not downloaded; they are
+   the game's rules, part of the build, and must match the server's (the
+   content hash still covers them). Checked over ENet with a client whose
+   data has no props: 7 files (92 KB) downloaded in 0.35 s, the next join
+   came from the cache, a `.tgmap` only the server had downloaded alone, and
+   at 8 KB/s the download took 11 s. Tests in `tests/test_content.cpp`: the
+   package and manifest checks, a download over a lossy link at a limited
+   rate (worst second within the limit) then a join, own data counting only
+   when identical, corrupt, oversized, out-of-order, unrequested and
+   malformed chunks, damaged cache files, and the server refusing bad
+   requests, repeated requests and clients that never load. The 32-player
+   load test is unchanged (server tick mean 1.45 ms).
 6. **Movers and triggers**: paths of keyframes (position and yaw, looping,
    ping-pong or triggered), riding and pushing, movers in line of sight,
    projectiles and the radar's map drawing; trigger zones with team filters

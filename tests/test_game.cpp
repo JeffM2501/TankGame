@@ -352,6 +352,10 @@ TEST_CASE("Server validates loadouts in hellos and loadout requests")
     const auto welcome = net::decodeWelcome(out.at(0).bytes);
     REQUIRE(welcome);
     CHECK(welcome->teams == 2);
+    room.onPacket(2, net::encode(net::Ready{}));
+    out = room.takeOutgoing();
+    const auto joined = net::decodeJoined(out.at(0).bytes);
+    REQUIRE(joined);
     room.tick(); // spawns in its zone
 
     auto request = [&](const sim::Loadout& l) {
@@ -364,7 +368,7 @@ TEST_CASE("Server validates loadouts in hellos and loadout requests")
     auto result = request(d.defs.presets.at("sniper").loadout);
     REQUIRE(result);
     CHECK(result->status == net::LoadoutResult::Status::Applied);
-    const sim::Tank* t = room.world().findTank(welcome->tankId);
+    const sim::Tank* t = room.world().findTank(joined->tankId);
     REQUIRE(t);
     CHECK(t->weapons[0]->id == "laser");
 
@@ -497,7 +501,7 @@ TEST_CASE("Client prediction converges with the server over a lossy link")
         if (client.state() == ClientSession::State::Welcomed) {
             CHECK(client.welcome().mapName == "proving_ground");
             CHECK(client.welcome().contentHash == d.hash);
-            client.start(d.map);
+            up.send(now, client.start(d.map), true);
         }
         if (client.state() == ClientSession::State::Playing) {
             sim::TankInput input;
@@ -563,7 +567,7 @@ TEST_CASE("Your own projectiles are drawn ahead of your muzzle, not behind it")
         up.deliver(now, [&](const auto& bytes) { room.onPacket(kClientId, bytes); });
         down.deliver(now, [&](const auto& bytes) { client.onPacket(bytes); });
         if (client.state() == ClientSession::State::Welcomed)
-            client.start(d.map);
+            up.send(now, client.start(d.map), true);
         if (client.state() == ClientSession::State::Playing) {
             sim::TankInput input;
             input.forward = 1.0f;

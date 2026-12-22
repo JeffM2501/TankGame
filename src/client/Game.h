@@ -7,6 +7,7 @@
 #include "audio/Audio.h"
 #include "core/FixedTimestep.h"
 #include "game/ClientSession.h"
+#include "game/Content.h"
 #include "net/Transport.h"
 #include "render/Model.h"
 #include "render/Renderer.h"
@@ -48,6 +49,7 @@ struct GameOptions {
     std::string connectHost; // empty = offline
     std::uint16_t port = 0;
     std::string playerName = "player";
+    std::filesystem::path cacheDir; // downloaded maps and models; empty = the user's app data folder
     net::LinkSimulation link;
 };
 
@@ -82,6 +84,12 @@ private:
     };
 
     bool connect(std::string* error);
+    // Polls the network: content chunks go to the download, the rest to the
+    // session. Returns false (with *error) if the server went away.
+    bool pumpNetwork(std::uint32_t waitMs, std::string* error);
+    bool fetchContent(std::string* error);
+    // A frame of the loading screen: text, and a progress bar unless progress < 0.
+    void drawLoading(const std::string& text, float progress);
     bool loadMap(const std::string& name, std::optional<sim::CompiledMap>& map, std::string* error);
     std::optional<sim::Loadout> buildLoadout(std::string* error) const;
     void requestLoadout(const sim::Loadout& loadout, const std::string& label);
@@ -145,6 +153,8 @@ private:
     // Online.
     std::unique_ptr<net::EnetClientTransport> m_transport;
     std::unique_ptr<game::ClientSession> m_session;
+    std::unique_ptr<game::ContentCache> m_cache;
+    std::unique_ptr<game::ContentDownload> m_content; // what the server's manifest listed, online
     std::vector<net::TransportEvent> m_netEvents;
 
     // Match state as last drawn (online it comes from snapshots).

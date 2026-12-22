@@ -133,8 +133,9 @@ std::string ServerRoom::tankName(std::uint32_t tankId) const
 
 std::size_t ServerRoom::playerCount() const
 {
-    return static_cast<std::size_t>(
-        std::count_if(m_clients.begin(), m_clients.end(), [](const auto& kv) { return kv.second.joined; }));
+    // Loading clients count: their place is kept while they download.
+    return static_cast<std::size_t>(std::count_if(m_clients.begin(), m_clients.end(),
+                                                  [](const auto& kv) { return kv.second.joined || kv.second.welcomed; }));
 }
 
 std::uint32_t ServerRoom::tankOf(std::uint32_t clientId) const
@@ -188,6 +189,14 @@ void ServerRoom::onPacket(std::uint32_t clientId, std::span<const std::uint8_t> 
         if (client.joined)
             handleLoadoutRequest(client, bytes);
         break;
+    case net::MessageType::ContentRequest:
+        if (client.welcomed)
+            handleContentRequest(client, bytes);
+        break;
+    case net::MessageType::Ready:
+        if (client.welcomed)
+            handleReady(client, bytes);
+        break;
     default:
         TG_DEBUG("client {}: ignoring unexpected packet ({} bytes)", clientId, bytes.size());
         break;
@@ -203,50 +212,132 @@ int ServerRoom::pickTeam() const
     return static_cast<int>(std::min_element(counts.begin(), counts.end()) - counts.begin());
 }
 
+void ServerRoom::reject(Client& client, const std::string& reason)
+{
+    TG_WARN("client {} rejected: {}", client.id, reason);
+    send(client.id, net::encode(net::Reject{reason}), true, true);
+    client.welcomed = false;
+    client.downloads.clear();
+}
+
 void ServerRoom::handleHello(Client& client, std::span<const std::uint8_t> bytes)
 {
-    if (client.joined)
+    if (client.joined || client.welcomed)
         return;
     const auto hello = net::decodeHello(bytes);
-    auto reject = [&](const std::string& reason) {
-        TG_WARN("client {} rejected: {}", client.id, reason);
-        send(client.id, net::encode(net::Reject{reason}), true, true);
-    };
     if (!hello)
-        return reject("malformed hello");
+        return reject(client, "malformed hello");
     if (hello->protocolVersion != net::kProtocolVersion)
-        return reject("protocol " + std::to_string(hello->protocolVersion) + " != server protocol " +
+        return reject(client, "protocol " + std::to_string(hello->protocolVersion) + " != server protocol " +
                       std::to_string(net::kProtocolVersion));
     if (hello->playerName.empty())
-        return reject("empty player name");
+        return reject(client, "empty player name");
     const sim::Loadout loadout = fromWire(hello->loadout);
     if (const std::string why = sim::validateLoadout(m_defs, loadout); !why.empty())
-        return reject("invalid loadout: " + why);
+        return reject(client, "invalid loadout: " + why);
     if (playerCount() + m_bots.size() >= static_cast<std::size_t>(sim::kMaxPlayersPerRoom))
-        return reject("room is full");
+        return reject(client, "room is full");
 
-    client.tankId = m_world.addTank(loadout, pickTeam());
-    client.joined = true;
+    client.welcomed = true;
+    client.welcomedTick = m_world.tickCount();
+    client.loadout = loadout;
     client.name = hello->playerName;
-    m_world.setTankName(client.tankId, client.name);
-    client.viewTick = static_cast<std::uint32_t>(m_world.tickCount());
 
     net::Welcome welcome;
     welcome.clientId = client.id;
-    welcome.tankId = client.tankId;
     welcome.tickRate = static_cast<std::uint16_t>(sim::kTickRate);
     welcome.snapshotInterval = kSnapshotInterval;
-    welcome.serverTick = static_cast<std::uint32_t>(m_world.tickCount());
     welcome.mapName = m_config.mapName;
     welcome.contentHash = m_config.contentHash;
+    if (m_config.content)
+        welcome.manifest = m_config.content->manifest;
     welcome.teams = static_cast<std::uint8_t>(std::clamp(m_config.teams, 1, 255));
     welcome.friendlyFire = m_config.friendlyFire;
     welcome.mode = static_cast<std::uint8_t>(m_config.mode);
     welcome.scoreLimit = static_cast<std::uint16_t>(std::clamp(m_config.scoreLimit, 0, 65535));
     welcome.timeLimit = m_config.timeLimit;
     send(client.id, net::encode(welcome), true);
-    TG_INFO("'{}' joined as tank {} ({}: {} / {}), client {}", client.name, client.tankId, loadout.chassis,
-            loadout.main, loadout.alt.empty() ? "-" : loadout.alt, client.id);
+    TG_INFO("'{}' connected (client {}), loading", client.name, client.id);
+}
+
+void ServerRoom::handleContentRequest(Client& client, std::span<const std::uint8_t> bytes)
+{
+    const auto request = net::decodeContentRequest(bytes);
+    if (!request)
+        return reject(client, "malformed content request");
+    const std::size_t entries = m_config.content ? m_config.content->manifest.size() : 0;
+    for (const std::uint16_t e : request->entries) {
+        if (e >= entries)
+            return reject(client, "requested content that isn't in the manifest");
+        if (std::find(client.downloads.begin(), client.downloads.end(), e) == client.downloads.end())
+            client.downloads.push_back(e);
+    }
+    // Asking for everything over and over is not loading, it's a bandwidth drain.
+    std::uint64_t queued = 0;
+    for (const std::uint16_t e : client.downloads)
+        queued += m_config.content->manifest[e].size;
+    if (client.bytesServed + queued > 2 * m_config.content->totalBytes() + net::kContentChunkBytes)
+        return reject(client, "too many content requests");
+    TG_INFO("client {} downloading {} file{} ({} bytes)", client.id, request->entries.size(),
+            request->entries.size() == 1 ? "" : "s", queued);
+}
+
+void ServerRoom::handleReady(Client& client, std::span<const std::uint8_t> bytes)
+{
+    if (!net::decodeReady(bytes))
+        return reject(client, "malformed ready");
+    client.welcomed = false;
+    client.downloads.clear();
+    client.joined = true;
+    client.tankId = m_world.addTank(client.loadout, pickTeam());
+    m_world.setTankName(client.tankId, client.name);
+    client.viewTick = static_cast<std::uint32_t>(m_world.tickCount());
+    send(client.id, net::encode(net::Joined{client.tankId, static_cast<std::uint32_t>(m_world.tickCount())}), true);
+    TG_INFO("'{}' joined as tank {} ({}: {} / {}), client {}", client.name, client.tankId, client.loadout.chassis,
+            client.loadout.main, client.loadout.alt.empty() ? "-" : client.loadout.alt, client.id);
+}
+
+void ServerRoom::sendContent()
+{
+    const double perTick = static_cast<double>(m_config.contentBytesPerSecond) / sim::kTickRate;
+    const auto timeoutTicks = static_cast<std::uint64_t>(std::max(0.0f, m_config.loadTimeout) * sim::kTickRate);
+    for (auto& [id, client] : m_clients) {
+        if (!client.welcomed)
+            continue;
+        if (m_world.tickCount() - client.welcomedTick > timeoutTicks) {
+            reject(client, "took too long to load");
+            continue;
+        }
+        if (client.downloads.empty()) {
+            client.downloadBudget = 0.0;
+            continue;
+        }
+        // A token bucket: at most a few chunks' burst, then the configured rate.
+        client.downloadBudget = std::min(client.downloadBudget + perTick, std::max(perTick, 4.0 * net::kContentChunkBytes));
+        while (!client.downloads.empty() && client.downloadBudget > 0.0) {
+            const std::uint16_t entry = client.downloads.front();
+            const std::vector<std::uint8_t>& file = m_config.content->files[entry];
+            if (file.empty()) { // nothing to send (clients don't ask for empty files)
+                client.downloads.pop_front();
+                continue;
+            }
+            const std::size_t n = static_cast<std::size_t>(
+                std::min<std::uint64_t>(net::kContentChunkBytes, file.size() - client.downloadOffset));
+            net::ContentChunk chunk;
+            chunk.entry = entry;
+            chunk.offset = client.downloadOffset;
+            chunk.data.assign(file.begin() + static_cast<std::ptrdiff_t>(client.downloadOffset),
+                              file.begin() + static_cast<std::ptrdiff_t>(client.downloadOffset + n));
+            send(id, net::encode(chunk), true);
+            client.downloadOffset += n;
+            client.bytesServed += n;
+            client.downloadBudget -= static_cast<double>(n);
+            if (client.downloadOffset >= file.size()) {
+                client.downloads.pop_front();
+                client.downloadOffset = 0;
+            }
+        }
+    }
 }
 
 void ServerRoom::handleInput(Client& client, std::span<const std::uint8_t> bytes)
@@ -671,6 +762,7 @@ void ServerRoom::tick()
         m_world.setInput(bot.tankId, botInput(bot));
 
     m_world.step(static_cast<float>(1.0 / sim::kTickRate));
+    sendContent();
     const auto& events = m_world.events();
     logMatchEvents(events);
     m_pendingEvents.insert(m_pendingEvents.end(), events.begin(), events.end());

@@ -2,6 +2,7 @@
 
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "core/Version.h"
 #include "game/Interest.h"
 #include "game/Protocol.h"
 #include "game/ServerRoom.h"
@@ -16,6 +17,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <fstream>
+#include <iterator>
 
 namespace tg::client {
 
@@ -351,40 +354,164 @@ bool Game::connect(std::string* error)
             return false;
         }
         SDL_PumpEvents();
-        m_netEvents.clear();
-        m_transport->poll(m_netEvents, 10);
-        for (const auto& ev : m_netEvents) {
-            if (ev.type == net::TransportEvent::Type::Connected)
-                m_transport->send(m_session->helloPacket(), true);
-            else if (ev.type == net::TransportEvent::Type::Disconnected && !m_session->rejectReason().empty())
-                break;
-            else if (ev.type == net::TransportEvent::Type::Disconnected) {
-                *error = "server closed the connection";
-                return false;
-            } else
-                m_session->onPacket(ev.bytes);
-        }
+        if (!pumpNetwork(10, error))
+            return false;
     }
     if (m_session->state() == game::ClientSession::State::Rejected) {
         *error = "server rejected us: " + m_session->rejectReason();
         return false;
     }
 
-    // The server tells us the map; our copy of the data must match its exactly.
+    // Fetch what the manifest lists, then join.
+    if (!fetchContent(error))
+        return false;
     const net::Welcome& welcome = m_session->welcome();
     std::optional<sim::CompiledMap> map;
-    if (!loadMap(welcome.mapName, map, error))
-        return false;
-    const auto hash = game::hashGameContent(m_dataDir, *map);
-    if (!hash || *hash != welcome.contentHash) {
-        *error = "game data differs from the server's (map '" + welcome.mapName + "')";
+    if (m_content) {
+        map = sim::loadCompiledMap(m_content->file(0), error);
+        if (!map) {
+            *error = "the server's map: " + *error;
+            return false;
+        }
+    } else if (!loadMap(welcome.mapName, map, error)) { // a server without a manifest: we need the map ourselves
         return false;
     }
-    m_session->start(map->map);
+    const auto hash = game::hashGameContent(m_dataDir, *map);
+    if (!hash || *hash != welcome.contentHash) {
+        *error = m_content ? "game rules (data/defs) differ from the server's"
+                           : "game data differs from the server's (map '" + welcome.mapName + "')";
+        return false;
+    }
+    m_transport->send(m_session->start(map->map), true);
+    const double joinDeadline = monotonicSeconds() + kConnectTimeoutSeconds;
+    while (m_session->state() == game::ClientSession::State::Joining) {
+        if (monotonicSeconds() > joinDeadline) {
+            *error = "timed out joining";
+            return false;
+        }
+        drawLoading("Joining " + map->map.name + "...", -1.0f);
+        if (!pumpNetwork(10, error))
+            return false;
+    }
+    if (m_session->state() != game::ClientSession::State::Playing) {
+        *error = "server rejected us: " + m_session->rejectReason();
+        return false;
+    }
     m_clock = FixedTimestep(static_cast<double>(welcome.tickRate));
-    TG_INFO("joined as client {}, tank {} ({} teams{})", welcome.clientId, welcome.tankId, int{welcome.teams},
-            welcome.friendlyFire ? ", friendly fire" : "");
+    TG_INFO("joined as client {}, tank {} ({} teams{})", welcome.clientId, m_session->localTankId(),
+            int{welcome.teams}, welcome.friendlyFire ? ", friendly fire" : "");
     return true;
+}
+
+bool Game::pumpNetwork(std::uint32_t waitMs, std::string* error)
+{
+    m_netEvents.clear();
+    m_transport->poll(m_netEvents, waitMs);
+    for (const auto& ev : m_netEvents) {
+        if (ev.type == net::TransportEvent::Type::Connected) {
+            m_transport->send(m_session->helloPacket(), true);
+        } else if (ev.type == net::TransportEvent::Type::Disconnected) {
+            if (m_session->state() == game::ClientSession::State::Rejected)
+                return true; // the caller reports the reason
+            *error = "server closed the connection";
+            return false;
+        } else if (!m_content || !m_content->onPacket(ev.bytes)) {
+            m_session->onPacket(ev.bytes);
+        }
+    }
+    return true;
+}
+
+bool Game::fetchContent(std::string* error)
+{
+    const net::Welcome& welcome = m_session->welcome();
+    if (welcome.manifest.empty())
+        return true;
+
+    if (!m_cache) {
+        std::filesystem::path dir = m_options.cacheDir;
+        if (dir.empty()) {
+            char* pref = SDL_GetPrefPath(kGameName, kGameName);
+            dir = pref ? std::filesystem::path(pref) / "cache" : m_dataDir.parent_path() / "cache";
+            SDL_free(pref);
+        }
+        m_cache = std::make_unique<game::ContentCache>(dir);
+    }
+    // Our own data counts when it is exactly the server's: stock maps and models need no download.
+    const auto local = [this](const net::ManifestEntry& e) -> std::optional<std::vector<std::uint8_t>> {
+        if (e.kind == net::ManifestEntry::Kind::Map) {
+            const auto file = m_dataDir / "maps" / (e.name + ".json");
+            std::error_code ec;
+            if (!std::filesystem::exists(file, ec))
+                return std::nullopt;
+            auto compiled = sim::compileMapFile(file);
+            return compiled ? std::optional(std::move(compiled->bytes)) : std::nullopt;
+        }
+        std::ifstream in(sim::modelFile(m_dataDir / "models", e.name), std::ios::binary);
+        if (!in)
+            return std::nullopt;
+        return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    m_content = std::make_unique<game::ContentDownload>(welcome.manifest, local, m_cache.get());
+    const auto request = m_content->begin();
+    if (!request) {
+        *error = "bad content from the server: " + m_content->error();
+        return false;
+    }
+    if (request->empty())
+        return true;
+    TG_INFO("downloading {} file{} ({} KB) from the server into {}", m_content->filesToDownload(),
+            m_content->filesToDownload() == 1 ? "" : "s", (m_content->bytesToDownload() + 1023) / 1024,
+            m_cache->dir().string());
+    m_transport->send(*request, true);
+
+    // Give up only when nothing arrives for a while, not on a slow but steady download.
+    constexpr double kStallSeconds = 15.0;
+    double lastProgressAt = monotonicSeconds();
+    std::uint64_t lastBytes = 0;
+    while (!m_content->done()) {
+        if (m_content->failed()) {
+            *error = "download failed: " + m_content->error();
+            return false;
+        }
+        if (m_session->state() == game::ClientSession::State::Rejected) {
+            *error = "server rejected us: " + m_session->rejectReason();
+            return false;
+        }
+        if (m_content->bytesDownloaded() != lastBytes) {
+            lastBytes = m_content->bytesDownloaded();
+            lastProgressAt = monotonicSeconds();
+        } else if (monotonicSeconds() - lastProgressAt > kStallSeconds) {
+            *error = "download stalled";
+            return false;
+        }
+        drawLoading(std::format("Downloading {}: {} / {} KB", welcome.mapName, (m_content->bytesDownloaded() + 1023) / 1024,
+                                (m_content->bytesToDownload() + 1023) / 1024),
+                    m_content->progress());
+        if (!pumpNetwork(5, error))
+            return false;
+    }
+    if (!m_content->warning().empty())
+        TG_WARN("content cache: {}", m_content->warning());
+    TG_INFO("download complete");
+    return true;
+}
+
+void Game::drawLoading(const std::string& text, float progress)
+{
+    SDL_PumpEvents();
+    ui::HudState hud;
+    hud.notice = text;
+    m_ui.update(1.0f / 60.0f, hud);
+    if (progress >= 0.0f) {
+        const glm::vec2 size = glm::vec2(m_renderer.pixelSize());
+        const glm::vec2 barMin{size.x * 0.3f, size.y * 0.6f};
+        const glm::vec2 barMax{size.x * 0.7f, size.y * 0.6f + 14.0f};
+        m_renderer.drawRect(barMin - 2.0f, barMax + 2.0f, {0.0f, 0.0f, 0.0f, 0.6f});
+        m_renderer.drawRect(barMin, {barMin.x + (barMax.x - barMin.x) * std::clamp(progress, 0.0f, 1.0f), barMax.y},
+                            {0.35f, 0.75f, 1.0f, 0.9f});
+    }
+    m_renderer.render(glm::mat4(1.0f), glm::vec3(0.0f));
 }
 
 const sim::World& Game::world() const
@@ -1004,7 +1131,10 @@ const render::Model& Game::propModel(const std::string& name)
     if (const auto it = m_propModels.find(name); it != m_propModels.end())
         return it->second;
     std::string error;
-    auto model = render::loadModel(m_renderer, sim::modelFile(m_dataDir / "models", name), &error);
+    // Online, props come from the server's manifest (our data or a download); offline from our data.
+    const std::vector<std::uint8_t>* bytes = m_content ? m_content->model(name) : nullptr;
+    auto model = bytes ? render::loadModel(m_renderer, *bytes, "model '" + name + "'", &error)
+                       : render::loadModel(m_renderer, sim::modelFile(m_dataDir / "models", name), &error);
     if (!model)
         TG_WARN("prop model '{}': {}", name, error);
     return m_propModels.emplace(name, model ? std::move(*model) : render::Model{}).first->second;

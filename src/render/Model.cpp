@@ -58,25 +58,8 @@ bool readPrimitive(const cgltf_primitive& prim, MeshData& out, std::string* erro
     return true;
 }
 
-} // namespace
-
-std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& file, std::string* error)
+std::optional<Model> build(Renderer& renderer, const cgltf_data* data, const std::string& path, std::string* error)
 {
-    const std::string path = file.string();
-    cgltf_options options{};
-    cgltf_data* data = nullptr;
-    if (cgltf_parse_file(&options, path.c_str(), &data) != cgltf_result_success) {
-        *error = "cannot parse " + path;
-        return std::nullopt;
-    }
-    // Ensures `data` is freed on every return path.
-    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> guard(data, &cgltf_free);
-    if (cgltf_load_buffers(&options, data, path.c_str()) != cgltf_result_success ||
-        cgltf_validate(data) != cgltf_result_success) {
-        *error = "invalid glTF buffers in " + path;
-        return std::nullopt;
-    }
-
     Model model;
     model.nodes.resize(data->nodes_count);
     for (cgltf_size i = 0; i < data->nodes_count; ++i) {
@@ -104,6 +87,51 @@ std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& 
         }
     }
     return model;
+}
+
+} // namespace
+
+std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& file, std::string* error)
+{
+    const std::string path = file.string();
+    cgltf_options options{};
+    cgltf_data* data = nullptr;
+    if (cgltf_parse_file(&options, path.c_str(), &data) != cgltf_result_success) {
+        *error = "cannot parse " + path;
+        return std::nullopt;
+    }
+    // Ensures `data` is freed on every return path.
+    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> guard(data, &cgltf_free);
+    if (cgltf_load_buffers(&options, data, path.c_str()) != cgltf_result_success ||
+        cgltf_validate(data) != cgltf_result_success) {
+        *error = "invalid glTF buffers in " + path;
+        return std::nullopt;
+    }
+    return build(renderer, data, path, error);
+}
+
+std::optional<Model> loadModel(Renderer& renderer, std::span<const std::uint8_t> glb, const std::string& label,
+                               std::string* error)
+{
+    cgltf_options options{};
+    options.type = cgltf_file_type_glb;
+    cgltf_data* data = nullptr;
+    if (cgltf_parse(&options, glb.data(), glb.size(), &data) != cgltf_result_success) {
+        *error = "cannot parse " + label;
+        return std::nullopt;
+    }
+    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> guard(data, &cgltf_free);
+    for (cgltf_size i = 0; i < data->buffers_count; ++i)
+        if (data->buffers[i].uri != nullptr) {
+            *error = label + ": refers to an outside buffer";
+            return std::nullopt;
+        }
+    if (cgltf_load_buffers(&options, data, nullptr) != cgltf_result_success ||
+        cgltf_validate(data) != cgltf_result_success) {
+        *error = "invalid glTF buffers in " + label;
+        return std::nullopt;
+    }
+    return build(renderer, data, label, error);
 }
 
 void drawModel(Renderer& renderer, const Model& model, const glm::mat4& root, std::span<const NodePose> poses,

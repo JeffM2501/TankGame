@@ -42,6 +42,7 @@ struct Options {
     std::string mode;       // ffa, tdm, ctf; empty = tdm (ffa with --teams 1)
     int scoreLimit = -1;    // -1 = defs/modes.json default, 0 = none
     double timeLimitMinutes = -1.0;
+    std::uint32_t contentKBps = 256; // per client
     tg::net::LinkSimulation link;
     bool verbose = false;
 };
@@ -60,6 +61,9 @@ bool parseOptions(int argc, char** argv, Options& opt)
         const bool hasValue = i + 1 < argc;
         if (arg == "--port" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.port))
+                return false;
+        } else if (arg == "--content-rate" && hasValue) {
+            if (!parseNumber(std::string_view(argv[++i]), opt.contentKBps) || opt.contentKBps == 0)
                 return false;
         } else if (arg == "--ticks" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.maxTicks))
@@ -116,6 +120,7 @@ int main(int argc, char** argv)
         std::fputs("usage: server [--port N] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]\n"
                    "              [--score-limit N] [--time-limit MINUTES]   (0 = no limit)\n"
                    "              [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]\n"
+                   "              [--content-rate KB/S]   (map downloads, per client; default 256)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT] [-v]\n",
                    stderr);
         return 2;
@@ -140,7 +145,16 @@ int main(int argc, char** argv)
         return 1;
     }
     const tg::sim::Map* map = &compiled->map;
-    TG_INFO("compiled map: {} bytes, {} assets, hash {}", compiled->bytes.size(), map->assets.size(),
+    // What clients may download: the compiled map and the models it places.
+    const auto modelDir = mapPath.extension() == tg::sim::kCompiledMapExtension ? *dataDir / "models"
+                                                                                : tg::sim::modelDirForMap(mapPath);
+    auto content = tg::game::buildContentPackage(*compiled, mapPath.stem().string(), modelDir, &error);
+    if (!content) {
+        TG_ERROR("{}", error);
+        return 1;
+    }
+    TG_INFO("content: map {} bytes + {} model{}, {} KB in all, hash {}", compiled->bytes.size(), map->assets.size(),
+            map->assets.size() == 1 ? "" : "s", (content->totalBytes() + 1023) / 1024,
             compiled->hash.toHex().substr(0, 16));
 
     // Mode and teams: free-for-all has one team, the team modes 2-4.
@@ -167,6 +181,8 @@ int main(int argc, char** argv)
     tg::game::RoomConfig config;
     config.mapName = mapPath.stem().string();
     config.contentHash = *contentHash;
+    config.content = std::make_shared<const tg::game::ContentPackage>(std::move(*content));
+    config.contentBytesPerSecond = opt.contentKBps * 1024;
     config.teams = teams;
     config.friendlyFire = opt.friendlyFire;
     config.mode = mode;

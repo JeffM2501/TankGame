@@ -70,6 +70,14 @@ void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
             }
         }
         break;
+    case net::MessageType::Joined:
+        if (m_state == State::Joining) {
+            if (const auto joined = net::decodeJoined(bytes)) {
+                m_tankId = joined->tankId;
+                m_state = State::Playing;
+            }
+        }
+        break;
     case net::MessageType::Reject:
         if (const auto reject = net::decodeReject(bytes)) {
             m_rejectReason = reject->reason;
@@ -93,7 +101,7 @@ void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
     }
 }
 
-void ClientSession::start(const sim::Map& map)
+std::vector<std::uint8_t> ClientSession::start(const sim::Map& map)
 {
     sim::WorldRules rules;
     rules.teams = std::max(1, int{m_welcome.teams});
@@ -102,7 +110,8 @@ void ClientSession::start(const sim::Map& map)
     rules.scoreLimit = m_welcome.scoreLimit;
     rules.timeLimit = m_welcome.timeLimit;
     m_world = std::make_unique<sim::World>(m_defs, map, rules);
-    m_state = State::Playing;
+    m_state = State::Joining;
+    return net::encode(net::Ready{});
 }
 
 const WorldSnapshot* ClientSession::findSnapshot(std::uint32_t tick) const

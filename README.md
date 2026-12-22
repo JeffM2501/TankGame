@@ -45,11 +45,12 @@ Extra options go through environment variables, e.g. `set SERVER_ARGS=--time-lim
 ```
 server [--port 27650] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]
        [--score-limit N] [--time-limit MINUTES]
-       [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N] [-v]
+       [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]
+       [--content-rate KB/S] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
        [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound]
-       [--connect host[:port]] [--name NAME] [--frames N] [-v]
+       [--connect host[:port]] [--name NAME] [--cache DIR] [--frames N] [-v]
 
 # both accept a network-condition simulator (applied in each direction):
        [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]
@@ -68,8 +69,12 @@ client --connect 127.0.0.1 --preset sniper
 server --map twin_bases --mode ctf --bots 7     # capture the flag
 ```
 `--map` takes a name in `data/maps/`, a `.json` map (compiled at start-up) or a
-`.tgmap` compiled by `mapc`. Server and client must agree on the defs and the
-compiled map, model hashes included.
+`.tgmap` compiled by `mapc`. Clients don't need the server's map or props: on
+joining they get a manifest (the compiled map and its models, by hash), use
+their own `data/` where it matches, then their cache (the user's app data
+folder, or `--cache DIR`), and download the rest from the server, at most
+`--content-rate` KB/s each (default 256). The game rules (`data/defs/`) must
+still match the server's.
 Without `--preset`, the client uses the chosen chassis' starter build, with any
 `--main/--alt/--active/--passive` overrides; the build must pass the slot rules
 (ids are the keys in `data/defs/weapons.json` and `accessories.json`). Bots cycle

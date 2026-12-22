@@ -6,7 +6,7 @@
 namespace tg::net {
 
 inline constexpr std::uint16_t kDefaultPort = 27650;
-inline constexpr std::uint32_t kProtocolVersion = 6;
+inline constexpr std::uint32_t kProtocolVersion = 7;
 
 // ENet channels.
 inline constexpr std::uint8_t kChannelReliable = 0;
@@ -15,7 +15,10 @@ inline constexpr std::uint8_t kChannelUnreliable = 1;
 // arrives after a newer one on the same channel, so sharing one with
 // snapshots would make them discard each other.
 inline constexpr std::uint8_t kChannelRadar = 2;
-inline constexpr std::size_t kChannelCount = 3;
+// Content downloads: reliable, but on their own channel so a large transfer
+// doesn't hold up the game's reliable messages behind it.
+inline constexpr std::uint8_t kChannelContent = 3;
+inline constexpr std::size_t kChannelCount = 4;
 
 // RAII wrapper around enet_initialize / enet_deinitialize.
 class EnetLibrary {

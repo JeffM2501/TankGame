@@ -6,6 +6,7 @@
 // takeOutgoing() returns. Phase 8 hosts several rooms per process.
 
 #include "core/Hash.h"
+#include "game/Content.h"
 #include "game/Snapshot.h"
 #include "net/Messages.h"
 #include "sim/Defs.h"
@@ -46,6 +47,11 @@ struct RoomConfig {
     int scoreLimit = 0;     // 0 = none
     float timeLimit = 0.0f; // seconds, 0 = none
     BotSkill botSkill = BotSkill::Normal;
+    // What clients may download: the map and its models. Without it the
+    // Welcome's manifest is empty and clients must have the map already.
+    std::shared_ptr<const ContentPackage> content = nullptr;
+    std::uint32_t contentBytesPerSecond = 256 * 1024; // per client, so downloads can't starve snapshots
+    float loadTimeout = 120.0f;                       // seconds from Welcome to Ready before a client is dropped
 };
 
 // Why a map can't host this mode (capture the flag needs a flag base for
@@ -56,6 +62,8 @@ class ServerRoom {
 public:
     ServerRoom(const sim::Defs& defs, const sim::Map& map, RoomConfig config);
 
+    // A client connects, says Hello, gets the Welcome and its manifest,
+    // downloads what it lacks, sends Ready, and only then gets a tank (Joined).
     void onConnect(std::uint32_t clientId);
     void onDisconnect(std::uint32_t clientId);
     void onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes);
@@ -78,8 +86,16 @@ public:
 private:
     struct Client {
         std::uint32_t id = 0;
-        bool joined = false;
+        bool welcomed = false; // loading content; no tank yet
+        bool joined = false;   // has a tank
+        std::uint64_t welcomedTick = 0;
+        sim::Loadout loadout;  // from the Hello, used on Ready
         std::string name;
+        // Downloads: manifest entries queued, the offset into the front one, and the send budget.
+        std::deque<std::uint16_t> downloads;
+        std::uint64_t downloadOffset = 0;
+        double downloadBudget = 0.0;
+        std::uint64_t bytesServed = 0;
         std::uint32_t tankId = 0;
         std::deque<std::pair<std::uint32_t, net::InputFrame>> pending; // (seq, frame), ascending
         std::uint32_t lastQueuedSeq = 0;
@@ -116,6 +132,10 @@ private:
     void handleHello(Client& client, std::span<const std::uint8_t> bytes);
     void handleInput(Client& client, std::span<const std::uint8_t> bytes);
     void handleLoadoutRequest(Client& client, std::span<const std::uint8_t> bytes);
+    void handleContentRequest(Client& client, std::span<const std::uint8_t> bytes);
+    void handleReady(Client& client, std::span<const std::uint8_t> bytes);
+    void sendContent();
+    void reject(Client& client, const std::string& reason);
     sim::TankInput nextInput(Client& client);
     sim::TankInput botInput(Bot& bot);
     [[nodiscard]] std::optional<glm::vec3> botObjective(const Bot& bot, const sim::Tank& self) const;

@@ -23,21 +23,20 @@ TEST_CASE("Hello and Welcome round-trip")
 
     Welcome w;
     w.clientId = 42;
-    w.tankId = 7;
     w.tickRate = 60;
     w.snapshotInterval = 2;
-    w.serverTick = 123456;
     w.mapName = "proving_ground";
     w.contentHash = tg::hashBytes(std::vector<std::uint8_t>{1, 2, 3});
+    w.manifest = {{ManifestEntry::Kind::Map, "proving_ground", 3477, tg::hashBytes(std::vector<std::uint8_t>{4})},
+                  {ManifestEntry::Kind::Model, "props/crate", 11404, tg::hashBytes(std::vector<std::uint8_t>{5})}};
     const auto welcome = decodeWelcome(encode(w));
     REQUIRE(welcome);
     CHECK(welcome->clientId == 42);
-    CHECK(welcome->tankId == 7);
     CHECK(welcome->tickRate == 60);
     CHECK(welcome->snapshotInterval == 2);
-    CHECK(welcome->serverTick == 123456);
     CHECK(welcome->mapName == "proving_ground");
     CHECK(welcome->contentHash == w.contentHash);
+    CHECK(welcome->manifest == w.manifest);
     CHECK(welcome->teams == 2);
 
     const auto reject = decodeReject(encode(Reject{"room is full"}));

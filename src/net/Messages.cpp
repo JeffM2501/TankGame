@@ -78,18 +78,105 @@ std::vector<std::uint8_t> encode(const Welcome& msg)
 {
     BinaryWriter out = begin(MessageType::Welcome);
     out.writeU32(msg.clientId);
-    out.writeU32(msg.tankId);
     out.writeU16(msg.tickRate);
     out.writeU8(msg.snapshotInterval);
-    out.writeU32(msg.serverTick);
     out.writeString(msg.mapName);
     out.writeBytes(msg.contentHash.bytes);
+    out.writeVarU64(msg.manifest.size());
+    for (const ManifestEntry& e : msg.manifest) {
+        out.writeU8(static_cast<std::uint8_t>(e.kind));
+        out.writeString(e.name);
+        out.writeU64(e.size);
+        out.writeBytes(e.hash.bytes);
+    }
     out.writeU8(msg.teams);
     out.writeBool(msg.friendlyFire);
     out.writeU8(msg.mode);
     out.writeU16(msg.scoreLimit);
     out.writeF32(msg.timeLimit);
     return out.data();
+}
+
+std::vector<std::uint8_t> encode(const ContentRequest& msg)
+{
+    BinaryWriter out = begin(MessageType::ContentRequest);
+    out.writeVarU64(msg.entries.size());
+    for (const std::uint16_t e : msg.entries)
+        out.writeU16(e);
+    return out.data();
+}
+
+std::vector<std::uint8_t> encode(const ContentChunk& msg)
+{
+    BinaryWriter out = begin(MessageType::ContentChunk);
+    out.writeU16(msg.entry);
+    out.writeVarU64(msg.offset);
+    out.writeVarU64(msg.data.size());
+    out.writeBytes(msg.data);
+    return out.data();
+}
+
+std::vector<std::uint8_t> encode(const Ready&)
+{
+    return begin(MessageType::Ready).data();
+}
+
+std::vector<std::uint8_t> encode(const Joined& msg)
+{
+    BinaryWriter out = begin(MessageType::Joined);
+    out.writeU32(msg.tankId);
+    out.writeU32(msg.serverTick);
+    return out.data();
+}
+
+std::optional<ContentRequest> decodeContentRequest(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::ContentRequest))
+        return std::nullopt;
+    const std::uint64_t count = in.readVarU64();
+    if (!in.ok() || count > kMaxManifestEntries)
+        return std::nullopt;
+    ContentRequest msg;
+    msg.entries.resize(static_cast<std::size_t>(count));
+    for (std::uint16_t& e : msg.entries)
+        e = in.readU16();
+    return finish(in, std::move(msg));
+}
+
+std::optional<ContentChunk> decodeContentChunk(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::ContentChunk))
+        return std::nullopt;
+    ContentChunk msg;
+    msg.entry = in.readU16();
+    msg.offset = in.readVarU64();
+    const std::uint64_t size = in.readVarU64();
+    if (!in.ok() || size > kContentChunkBytes || size > in.remaining())
+        return std::nullopt;
+    msg.data.resize(static_cast<std::size_t>(size));
+    in.readBytes(msg.data);
+    return finish(in, std::move(msg));
+}
+
+std::optional<Ready> decodeReady(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::Ready))
+        return std::nullopt;
+    return finish(in, Ready{});
+}
+
+std::optional<Joined> decodeJoined(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::Joined))
+        return std::nullopt;
+    Joined msg;
+    msg.tankId = in.readU32();
+    msg.serverTick = in.readU32();
+    return finish(in, std::move(msg));
 }
 
 std::vector<std::uint8_t> encode(const Reject& msg)
@@ -216,12 +303,25 @@ std::optional<Welcome> decodeWelcome(std::span<const std::uint8_t> packet)
         return std::nullopt;
     Welcome msg;
     msg.clientId = in.readU32();
-    msg.tankId = in.readU32();
     msg.tickRate = in.readU16();
     msg.snapshotInterval = in.readU8();
-    msg.serverTick = in.readU32();
     msg.mapName = in.readString(256);
     in.readBytes(msg.contentHash.bytes);
+    const std::uint64_t entries = in.readVarU64();
+    if (!in.ok() || entries > kMaxManifestEntries)
+        return std::nullopt;
+    msg.manifest.resize(static_cast<std::size_t>(entries));
+    for (ManifestEntry& e : msg.manifest) {
+        const std::uint8_t kind = in.readU8();
+        if (kind > static_cast<std::uint8_t>(ManifestEntry::Kind::Model))
+            return std::nullopt;
+        e.kind = static_cast<ManifestEntry::Kind>(kind);
+        e.name = in.readString(256);
+        e.size = in.readU64();
+        in.readBytes(e.hash.bytes);
+        if (!in.ok())
+            return std::nullopt;
+    }
     msg.teams = in.readU8();
     msg.friendlyFire = in.readBool();
     msg.mode = in.readU8();
