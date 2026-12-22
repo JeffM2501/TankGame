@@ -10,6 +10,7 @@
 #include "net/Messages.h"
 #include "sim/Defs.h"
 #include "sim/Map.h"
+#include "sim/Visibility.h"
 #include "sim/World.h"
 
 #include <cstdint>
@@ -69,6 +70,8 @@ public:
     std::vector<OutgoingPacket> takeOutgoing();
 
     [[nodiscard]] const sim::World& world() const { return m_world; }
+    // Who sees whom and radar contacts, refreshed at the snapshot rate.
+    [[nodiscard]] const sim::Visibility& visibility() const { return m_visibility; }
     [[nodiscard]] std::size_t playerCount() const;
     [[nodiscard]] std::uint32_t tankOf(std::uint32_t clientId) const;
 
@@ -122,6 +125,7 @@ private:
     const sim::Defs& m_defs;
     RoomConfig m_config;
     sim::World m_world;
+    sim::Visibility m_visibility;
     std::map<std::uint32_t, Client> m_clients;
     std::vector<Bot> m_bots;
     std::vector<sim::SimEvent> m_pendingEvents;               // since the last snapshot

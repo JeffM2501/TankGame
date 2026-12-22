@@ -358,10 +358,13 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
     const float dt = 1.0f / static_cast<float>(sim::kTickRate);
     const BotSkillParams& skill = skillParams(m_config.botSkill);
 
-    // Target: the nearest enemy the bot can actually see (with a single team,
-    // everyone is an enemy). It keeps its current target while that stays in
-    // sight, unless another is much closer; a new target takes a moment to react to.
-    auto visible = [&](const sim::Tank& t) {
+    // Target: the nearest enemy the bot can see, by the same rules as a player
+    // (with a single team, everyone is an enemy). It keeps its current target
+    // while that stays in sight, unless another is much closer; a new target
+    // takes a moment to react to.
+    auto visible = [&](const sim::Tank& t) { return m_visibility.visible(self->id, t.id); };
+    // Seen is not enough to shoot: the gun needs a clear line to the turret.
+    auto clearShot = [&](const sim::Tank& t) {
         const glm::vec3 from = self->turretPivot();
         const glm::vec3 to = t.turretPivot() - from;
         const float d = glm::length(to);
@@ -373,9 +376,11 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
     for (const sim::Tank& t : m_world.tanks()) {
         if (!t.alive || !m_world.isEnemy(self->team, self->id, t.team, t.id))
             continue;
-        const float d = glm::distance(t.position, self->position);
+        float d = glm::distance(t.position, self->position);
         if (d > 150.0f || !visible(t))
             continue;
+        if (!clearShot(t))
+            d *= 2.0f; // seen over a wall: only worth it if nothing else is
         if (t.id == bot.targetId)
             current = &t;
         if (d < best) {
@@ -383,10 +388,10 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
             target = &t;
         }
     }
-    if (current && target != current && best > 0.6f * glm::distance(current->position, self->position)) {
+    if (current && target != current && best > 0.6f * glm::distance(current->position, self->position))
         target = current;
-        best = glm::distance(current->position, self->position);
-    }
+    if (target)
+        best = glm::distance(target->position, self->position);
     if (!target) {
         bot.targetId = 0;
     } else if (target->id != bot.targetId) {
@@ -511,7 +516,7 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
         bot.burstTimer = skill.burst * (0.7f + 0.6f * random());
     const bool onTarget = std::abs(wrapAngle(bot.aimYaw - yawToTarget)) < skill.fireCone;
     const bool inRange = best < skill.range;
-    const bool canShoot = inRange && onTarget && bot.reaction <= 0.0f && bot.burstTimer > 0.0f;
+    const bool canShoot = inRange && onTarget && bot.reaction <= 0.0f && bot.burstTimer > 0.0f && clearShot(*target);
     input.fire = canShoot;
 
     // Alternate weapon: attack weapons at range, shields up close, heals when hurt.
@@ -667,8 +672,10 @@ void ServerRoom::tick()
     logMatchEvents(events);
     m_pendingEvents.insert(m_pendingEvents.end(), events.begin(), events.end());
 
-    if (m_world.tickCount() % kSnapshotInterval == 0)
+    if (m_world.tickCount() % kSnapshotInterval == 0) {
+        m_visibility.update(m_world, m_pendingEvents, static_cast<float>(kSnapshotInterval / sim::kTickRate));
         sendSnapshots();
+    }
 }
 
 void ServerRoom::sendSnapshots()

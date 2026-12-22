@@ -5,6 +5,7 @@
 #include "game/Protocol.h"
 #include "game/ServerRoom.h"
 #include "net/Net.h"
+#include "sim/Visibility.h"
 
 #include <SDL3/SDL.h>
 
@@ -973,13 +974,10 @@ void Game::draw(const game::ClientView& view)
     const sim::World& w = world();
 
     // Third-person camera behind the turret, pulled in if a wall is in the way.
-    const glm::vec3 pivot = player.turretPivot();
-    const glm::vec3 camDir = sim::directionFromYawPitch(player.aimYaw, player.aimPitch * 0.6f - 0.2f);
-    const glm::vec3 lift{0.0f, 1.2f, 0.0f};
-    float camDistance = 4.0f + player.chassis->hitbox.z * 1.6f;
-    camDistance = std::min(camDistance, w.raycastStatic(pivot + lift, -camDir, camDistance) - 0.4f);
-    glm::vec3 camPos = pivot + lift - camDir * std::max(camDistance, 1.0f);
-    camPos.y = std::max(camPos.y, 0.4f);
+    // The server checks line of sight from the same place (sim/Visibility).
+    const sim::CameraPose camera = sim::thirdPersonCamera(w, player);
+    const glm::vec3 camPos = camera.position;
+    const glm::vec3 camDir = camera.direction;
 
     const glm::ivec2 px = m_renderer.pixelSize();
     const float aspect = px.y > 0 ? static_cast<float>(px.x) / static_cast<float>(px.y) : 16.0f / 9.0f;

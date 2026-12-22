@@ -112,6 +112,15 @@ sight before shooting.
    sharing, jamming, sensors, marks and flag carriers. Deterministic and run at
    the snapshot rate, not every tick. Bots switch to it, so they know only what a
    player on their team would.
+   ✅ Done (Windows and Linux). `sim/Visibility` runs in `ServerRoom` at the
+   snapshot rate; the client's camera placement moved into it
+   (`thirdPersonCamera`) so both use the same eye. Bots pick targets from it and
+   prefer ones they have a clear shot at (seeing over a wall is not a shot).
+   Details settled while building it: Target Designator marks, flag carriers and
+   firing still show on radar through enemy jamming (jamming hides from spotting
+   and sensors only); a jammed viewer's radar keeps teammates, what it sees itself
+   and flag carriers; a dead tank still looks out from its wreck but does not spot
+   for its team. Tests in `tests/test_visibility.cpp`.
 2. **Per-client snapshots**: the server builds one filtered snapshot per client,
    with a delta baseline history per client. A *roster* (id, name, team, score,
    kills, deaths, alive) is always sent for every tank, so the scoreboard keeps

@@ -291,6 +291,9 @@ public:
     // Like raycast but against map geometry only.
     [[nodiscard]] float raycastStatic(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const;
 
+    // True if nothing that blocks shots (map boxes, live targets) lies between a and b.
+    [[nodiscard]] bool lineOfSight(const glm::vec3& a, const glm::vec3& b) const;
+
     [[nodiscard]] bool isEnemy(int teamA, std::uint32_t idA, int teamB, std::uint32_t idB) const;
 
     [[nodiscard]] const std::vector<Tank>& tanks() const { return m_tanks; }
@@ -359,7 +362,6 @@ private:
     void killTank(Tank& victim, std::uint32_t attacker);
     void heal(Tank& tank, float amount, std::uint32_t healer);
     bool canDamage(std::uint32_t owner, int team, const Tank& victim) const;
-    bool lineOfSight(const glm::vec3& a, const glm::vec3& b) const;
     float random01();
     void addPickup(PickupType type, const glm::vec3& position, float timeLeft, int spawner);
     bool collect(Tank& tank, PickupType type);
