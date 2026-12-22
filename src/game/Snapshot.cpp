@@ -17,7 +17,7 @@ enum : std::uint32_t {
     kTankVelocity = 1u << 2,
     kTankHullYaw = 1u << 3,
     kTankAim = 1u << 4,
-    kTankFlags = 1u << 5, // grounded, alive, activeOn, activeHeld, shieldUp, jammed
+    kTankFlags = 1u << 5, // grounded, alive, activeOn, activeHeld, shieldUp, jammed, hidden
     kTankHitPoints = 1u << 6,
     kTankCharge = 1u << 7,
     kTankCooldown = 1u << 8,
@@ -90,7 +90,8 @@ glm::vec3 readVec3(BinaryReader& in)
 std::uint8_t tankFlags(const sim::Tank& t)
 {
     return static_cast<std::uint8_t>((t.grounded ? 1 : 0) | (t.alive ? 2 : 0) | (t.activeOn ? 4 : 0) |
-                                     (t.activeHeld ? 8 : 0) | (t.shieldUp ? 16 : 0) | (t.jammed ? 32 : 0));
+                                     (t.activeHeld ? 8 : 0) | (t.shieldUp ? 16 : 0) | (t.jammed ? 32 : 0) |
+                                     (t.hidden ? 64 : 0));
 }
 
 std::uint32_t tankDiff(const sim::Tank& t, const sim::Tank* b)
@@ -221,6 +222,7 @@ bool readTank(BinaryReader& in, sim::Tank& t, std::uint32_t m, const sim::Defs& 
         t.activeHeld = (flags & 8) != 0;
         t.shieldUp = (flags & 16) != 0;
         t.jammed = (flags & 32) != 0;
+        t.hidden = (flags & 64) != 0;
     }
     if (m & kTankHitPoints)
         t.hitPoints = in.readF32();

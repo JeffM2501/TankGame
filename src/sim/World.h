@@ -126,6 +126,9 @@ struct Tank {
     std::uint32_t markedBy = 0;
     bool alive = false;
     float respawnTimer = 0.0f;
+    // Client side: an enemy this client can't see. Only its roster entry (name,
+    // team, build, score, alive) is known; position and motion are not.
+    bool hidden = false;
 
     std::optional<Loadout> pendingLoadout; // server only: applied at the next spawn
 
@@ -216,7 +219,7 @@ struct SimEvent {
         ShotFired,       // a = tank, weapon, position = muzzle
         ProjectileHit,   // a = projectile owner, weapon, position = impact
         TankDamaged,     // a = victim, b = attacker, amount
-        TankDestroyed,   // a = victim, b = attacker
+        TankDestroyed,   // a = victim, b = attacker; index = kUnseen if the client wasn't told where
         TankSpawned,     // a = tank
         TargetDamaged,   // index = target, b = attacker, amount
         TargetDestroyed, // index = target, b = attacker
@@ -240,6 +243,7 @@ struct SimEvent {
         Last = MatchStarted,
     };
     static constexpr std::uint16_t kNoWeapon = 0xFFFF;
+    static constexpr std::size_t kUnseen = 1;
 
     Type type{};
     std::uint32_t a = 0;

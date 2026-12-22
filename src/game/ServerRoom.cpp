@@ -1,6 +1,7 @@
 #include "game/ServerRoom.h"
 
 #include "core/Log.h"
+#include "game/Interest.h"
 #include "game/Protocol.h"
 #include "net/Net.h"
 #include "sim/SimConfig.h"
@@ -18,7 +19,7 @@ namespace tg::game {
 
 namespace {
 
-constexpr std::size_t kSnapshotHistory = 64;     // ~2 s of baselines at 30 Hz
+constexpr std::size_t kSnapshotHistory = 64;     // ~2 s of baselines at 30 Hz, per client
 constexpr std::size_t kMaxPendingInputs = 8;     // beyond this the client is too far ahead
 constexpr std::size_t kPendingAfterTrim = 3;
 
@@ -680,25 +681,27 @@ void ServerRoom::tick()
 
 void ServerRoom::sendSnapshots()
 {
-    auto snapshot = std::make_shared<const WorldSnapshot>(captureSnapshot(m_world, std::exchange(m_pendingEvents, {})));
-
-    for (const auto& [id, client] : m_clients) {
+    // One snapshot per client, cut down to what that client may know.
+    const WorldSnapshot full = captureSnapshot(m_world, std::exchange(m_pendingEvents, {}));
+    for (auto& [id, client] : m_clients) {
         if (!client.joined)
             continue;
+        WorldSnapshot snapshot = filterSnapshot(full, m_world, m_visibility, client.tankId);
         const WorldSnapshot* baseline = nullptr;
-        for (const auto& past : m_history)
-            if (past->tick == client.ackSnapshotTick)
-                baseline = past.get();
+        for (const WorldSnapshot& past : client.history)
+            if (past.tick == client.ackSnapshotTick)
+                baseline = &past;
         SnapshotHeader header;
-        header.tick = snapshot->tick;
+        header.tick = snapshot.tick;
         header.baselineTick = baseline ? baseline->tick : 0;
         header.ackInputSeq = client.lastAppliedSeq;
-        send(id, encodeSnapshot(header, *snapshot, baseline), false);
-    }
+        send(id, encodeSnapshot(header, snapshot, baseline), false);
 
-    m_history.push_back(std::move(snapshot));
-    while (m_history.size() > kSnapshotHistory)
-        m_history.pop_front();
+        snapshot.events.clear(); // baselines never need events
+        client.history.push_back(std::move(snapshot));
+        while (client.history.size() > kSnapshotHistory)
+            client.history.pop_front();
+    }
 }
 
 } // namespace tg::game

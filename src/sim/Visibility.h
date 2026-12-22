@@ -79,6 +79,9 @@ public:
     [[nodiscard]] std::span<const RadarContact> radar(std::uint32_t viewer) const;
     // True if the tank fired within kFireRevealTime.
     [[nodiscard]] bool revealed(std::uint32_t tank) const;
+    // True if the viewer has line of sight to a point (from either eye, as of
+    // the last update). Used for projectiles, drones and events.
+    [[nodiscard]] bool seesPoint(const World& world, std::uint32_t viewer, const glm::vec3& point) const;
 
 private:
     struct Timer {
@@ -87,6 +90,7 @@ private:
     };
     struct Viewer {
         std::uint32_t id = 0;
+        glm::vec3 eyes[2]{};
         std::vector<Timer> sight;          // enemies seen recently, by id
         std::vector<std::uint32_t> known;  // visible(): self, teammates, seen enemies, sorted
         std::vector<RadarContact> contacts; // sorted by id

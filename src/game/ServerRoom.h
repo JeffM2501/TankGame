@@ -87,6 +87,9 @@ private:
         sim::TankInput lastInput;
         std::uint32_t ackSnapshotTick = 0;
         std::uint32_t viewTick = 0;
+        // Snapshots sent to this client (each filtered for it), oldest first:
+        // the baselines its deltas are encoded against.
+        std::deque<WorldSnapshot> history;
     };
     struct Bot {
         std::uint32_t tankId = 0;
@@ -129,7 +132,6 @@ private:
     std::map<std::uint32_t, Client> m_clients;
     std::vector<Bot> m_bots;
     std::vector<sim::SimEvent> m_pendingEvents;               // since the last snapshot
-    std::deque<std::shared_ptr<const WorldSnapshot>> m_history; // recent snapshots, oldest first
     std::vector<OutgoingPacket> m_outgoing;
     std::uint32_t m_rng = 12345;
     int m_botCount = 0;

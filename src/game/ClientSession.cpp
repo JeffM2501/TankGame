@@ -41,8 +41,9 @@ sim::Tank lerpTank(const sim::Tank& a, const sim::Tank& b, float t)
     r.hullYaw = lerpAngle(a.hullYaw, b.hullYaw, t);
     r.aimYaw = lerpAngle(a.aimYaw, b.aimYaw, t);
     r.aimPitch = glm::mix(a.aimPitch, b.aimPitch, t);
-    // A respawn is a teleport: don't slide across the map.
-    if (a.alive != b.alive || glm::distance(a.position, b.position) > 10.0f)
+    // A respawn is a teleport, and a tank coming into or out of view has no
+    // position on one side: don't slide across the map.
+    if (a.alive != b.alive || a.hidden != b.hidden || glm::distance(a.position, b.position) > 10.0f)
         r = t < 0.5f ? a : b;
     return r;
 }
@@ -231,7 +232,7 @@ void ClientSession::predictShot(int slot)
     float distance = m_world->raycastStatic(muzzle, dir, w->range);
     const glm::vec3 end = muzzle + dir * distance;
     for (const sim::Tank& t : view(1.0f).tanks) {
-        if (t.id == localTankId() || !t.alive || !t.chassis)
+        if (t.id == localTankId() || !t.alive || t.hidden || !t.chassis)
             continue;
         if (const auto hit = sim::sweepSphereBox(muzzle, end, 0.0f, t.hitbox()))
             distance = std::min(distance, *hit * glm::distance(muzzle, end));
@@ -370,7 +371,7 @@ ClientView ClientSession::view(float alpha) const
     for (sim::Flag& f : v.flags)
         if (f.state == sim::Flag::State::Carried)
             for (const sim::Tank& carrier : v.tanks)
-                if (carrier.id == f.carrier)
+                if (carrier.id == f.carrier && !carrier.hidden)
                     f.position = carrier.position;
     for (const sim::Projectile& pa : a->projectiles) {
         if (b->findProjectile(pa.id) || a == b || (ownAhead && pa.owner == me))

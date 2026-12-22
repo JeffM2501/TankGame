@@ -130,6 +130,15 @@ sight before shooting.
    when their position is in view. Pickups and flags stay public. The client
    handles tanks appearing and disappearing (no interpolation from nowhere).
    Protocol version 5.
+   ✅ Done (Windows and Linux). `game/Interest` filters the snapshot per client;
+   each client has its own baseline history (64 snapshots). Hidden enemies stay
+   on the roster flagged `hidden` (no position, motion or health). A kill out of
+   sight still reaches the kill list, flagged so the client draws no explosion.
+   Shots and explosions are also delivered within hearing range. Until milestone
+   3, marked and sensed enemies keep their positions in the snapshot so their
+   outlines still draw (walls hide the tanks themselves); milestone 3 moves them
+   to radar data. Tests in `tests/test_interest.cpp`, including a wall-hack test
+   that decodes every snapshot of a 40 s bot match as a modified client would.
 3. **Radar channel**: a `RadarUpdate` message about 10 times a second on its own
    unreliable ENet channel: quantized 2D contacts (id, x, z, heading, kind flags:
    seen / teammate / marked / sensed / carrier), jam state. The client interpolates
@@ -138,8 +147,8 @@ sight before shooting.
    when jammed. Through-wall outlines for marks and sensors move to radar data.
 4. **Accessories on the new system**: Enhanced Sensors, Jamming and Target
    Designator as in the rules above, replacing the client-side stand-ins.
-5. **Hardening**: a wall-hack test that decodes every packet a client receives and
-   checks that no hidden enemy's position or private stats appear; bandwidth and
+5. **Hardening**: extend the wall-hack test (done in milestone 2) to the radar
+   message and to marks and sensors; bandwidth and
    CPU measurements with 32 players (line-of-sight checks per snapshot; a spatial
    grid for the map if needed, which Phase 6 needs anyway); tests for the grace
    period, jamming, sensors, marks and flag carriers; a playtest.

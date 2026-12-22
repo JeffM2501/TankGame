@@ -77,6 +77,8 @@ void Visibility::update(const World& world, std::span<const SimEvent> events, fl
 
     // Pass 1: each tank's own line of sight, with the grace period. A dead
     // tank still looks out from its wreck (its player's camera stays there).
+    // A target that dies stays seen until its grace runs out, so its death is
+    // seen too.
     std::vector<Viewer> viewers;
     viewers.reserve(tanks.size());
     std::vector<std::vector<glm::vec3>> points(tanks.size());
@@ -87,13 +89,15 @@ void Visibility::update(const World& world, std::span<const SimEvent> events, fl
         Viewer viewer;
         viewer.id = v.id;
         const Viewer* old = find(v.id);
-        const glm::vec3 eyes[2] = {v.turretPivot(), thirdPersonCamera(world, v).position};
+        viewer.eyes[0] = v.turretPivot();
+        viewer.eyes[1] = thirdPersonCamera(world, v).position;
+        const auto& eyes = viewer.eyes;
         for (std::size_t i = 0; i < tanks.size(); ++i) {
             const Tank& t = tanks[i];
-            if (!t.alive || t.id == v.id || !enemies(v, t))
+            if (t.id == v.id || !enemies(v, t))
                 continue;
             bool inSight = false;
-            if (glm::distance(v.position, t.position) <= kSightRange)
+            if (t.alive && glm::distance(v.position, t.position) <= kSightRange)
                 for (const glm::vec3& eye : eyes) {
                     for (const glm::vec3& p : points[i])
                         if (world.lineOfSight(eye, p)) {
@@ -141,13 +145,14 @@ void Visibility::update(const World& world, std::span<const SimEvent> events, fl
                     viewer.contacts.push_back({t.id, kContactTeammate});
                 continue;
             }
+            const bool seen = findTimer(viewer.sight, t.id) > 0.0f;
+            if (seen)
+                viewer.known.push_back(t.id);
             if (!t.alive)
                 continue;
             std::uint8_t flags = 0;
-            if (findTimer(viewer.sight, t.id) > 0.0f) {
+            if (seen)
                 flags |= kContactSeen;
-                viewer.known.push_back(t.id);
-            }
             if (world.carriedFlag(t.id))
                 flags |= kContactCarrier;
             if (!v.jammed) {
@@ -206,6 +211,17 @@ std::span<const RadarContact> Visibility::radar(std::uint32_t viewer) const
 {
     const Viewer* v = find(viewer);
     return v ? std::span<const RadarContact>(v->contacts) : std::span<const RadarContact>();
+}
+
+bool Visibility::seesPoint(const World& world, std::uint32_t viewer, const glm::vec3& point) const
+{
+    const Viewer* v = find(viewer);
+    if (!v || glm::distance(v->eyes[0], point) > kSightRange)
+        return false;
+    for (const glm::vec3& eye : v->eyes)
+        if (world.lineOfSight(eye, point))
+            return true;
+    return false;
 }
 
 bool Visibility::revealed(std::uint32_t tank) const

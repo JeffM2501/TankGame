@@ -635,8 +635,9 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
                 m_damageFlash = 0.25f;
             break;
         case Type::TankDestroyed:
-            m_effects.push_back({Effect::Kind::Sphere, e.position + glm::vec3(0, 1, 0), {}, {1.0f, 0.4f, 0.1f, 0.6f},
-                                 7.0f, 0.0f, 0.6f});
+            if (e.index != sim::SimEvent::kUnseen) // out of sight: the kill list only
+                m_effects.push_back({Effect::Kind::Sphere, e.position + glm::vec3(0, 1, 0), {},
+                                     {1.0f, 0.4f, 0.1f, 0.6f}, 7.0f, 0.0f, 0.6f});
             if (e.b == me && e.a != me)
                 notify(ui::MessageKind::Good, "You destroyed " + tankName(e.a));
             else if (e.a == me)
@@ -720,7 +721,8 @@ void Game::playSound(const sim::SimEvent& e)
             m_audio.play(Sound::Hit, e.position, e.a == me ? 0.9f : 0.6f);
         break;
     case Type::TankDestroyed:
-        m_audio.play(Sound::Explosion, e.position, 1.3f, 0.75f);
+        if (e.index != sim::SimEvent::kUnseen)
+            m_audio.play(Sound::Explosion, e.position, 1.3f, 0.75f);
         break;
     case Type::TargetDestroyed:
     case Type::DroneDestroyed:
@@ -1010,7 +1012,7 @@ void Game::draw(const game::ClientView& view)
 
     // Tanks.
     for (const sim::Tank& tank : view.tanks)
-        if (tank.alive && tank.chassis)
+        if (tank.alive && !tank.hidden && tank.chassis)
             drawTank(tank.id == me ? player : tank);
 
     // Drones: a base and a small turret.
@@ -1073,7 +1075,7 @@ void Game::draw(const game::ClientView& view)
     const glm::vec3 aimDir = player.aimDirection();
     float aimDistance = w.raycastStatic(muzzle, aimDir, 300.0f);
     for (const sim::Tank& t : view.tanks) {
-        if (t.id == me || !t.alive || !t.chassis)
+        if (t.id == me || !t.alive || t.hidden || !t.chassis)
             continue;
         if (const auto hit = sim::sweepSphereBox(muzzle, muzzle + aimDir * aimDistance, 0.0f, t.hitbox()))
             aimDistance *= *hit;
@@ -1095,7 +1097,7 @@ void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::v
     // Marks and sensor contacts, drawn through walls.
     const bool sensors = player.effectOn(sim::AccessoryEffect::Sensors) && !player.jammed;
     for (const sim::Tank& t : view.tanks) {
-        if (t.id == player.id || !t.alive || !t.chassis || !isEnemy(player, t.id, t.team))
+        if (t.id == player.id || !t.alive || t.hidden || !t.chassis || !isEnemy(player, t.id, t.team))
             continue;
         const glm::vec3 head = t.hitbox().center() + glm::vec3(0, t.chassis->hitbox.y, 0);
         const bool markedForUs =
@@ -1197,7 +1199,7 @@ void Game::drawFlags(const game::ClientView& view)
         float pole = 4.0f;
         if (f.state == sim::Flag::State::Carried) {
             const sim::Tank* carrier = findById(view.tanks, f.carrier);
-            if (carrier && carrier->chassis)
+            if (carrier && !carrier->hidden && carrier->chassis)
                 base.y += carrier->chassis->hitbox.y;
             pole = 2.6f;
         }
