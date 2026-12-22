@@ -508,11 +508,32 @@ editor, graphs are hand-written JSON checked by a command-line tool.
    each mistake above reported on the right node, entity ids checked against
    a map, the shipped scripts checking without warnings, the listing and
    diagram, and 3000 randomly damaged scripts (none crash the checker).
-2. **Compiler and VM**: bytecode, registers, events with arguments, pure
+2. ✅ **Compiler and VM**: bytecode, registers, events with arguments, pure
    nodes, branch, sequence, for-each, delay and gate, room and per-tank
    variables, the budgets, and deterministic random numbers. Tests for
    evaluation, budgets (an infinite loop aborts cleanly), variables, and
    damaged graphs (refused, never crashing the server).
+   *Done:* `Program.h` compiles a checked graph to bytecode: every data
+   output has a register, unlinked inputs get constant registers (literal,
+   default or zero, entity ids resolved to the map's indices), and each exec
+   node is a block that first works out the pure nodes it needs (afresh each
+   time, so they see current values) and then jumps on. Int-to-float links
+   get a conversion; sequences and for-each push return addresses so a
+   chain's end comes back to them. `Runtime.h` runs programs in layers:
+   events run in every layer in order, hooks ask the top handler and
+   `hook.call_previous` the next one down, ending at the host's default.
+   It keeps room and per-tank variables, gate and do-once state (reset per
+   match), delays (the run's registers and return stack are kept and
+   resumed by `update`), named timers (one-shot or repeating, raising
+   `event.timer`). Limits: 20,000 instructions a run, 200,000 a tick, runs
+   nested 8 deep, 256 waiting delays and 64 timers per script; each overrun
+   stops that run and is reported through `onError`. Arithmetic never
+   traps (ints wrap, division by zero gives 0, floats stay finite). Game
+   queries and actions go to a `Host` interface, which milestone 3 connects
+   to `World`. Tests in `tests/test_script_vm.cpp` run against a fake host:
+   the kill-streak example, maths/logic/text/lists, every flow node, delays
+   and timers, layered hooks, each budget and limit, determinism, entity
+   ids, and 2000 damaged scripts that still check (none crash the VM).
 3. **The game API**: the events, hooks and actions wired into `World` and
    `ServerRoom`, script loading in layers (mode, map, `server --script
    NAME`), the HUD message (a new network message, protocol bump), and

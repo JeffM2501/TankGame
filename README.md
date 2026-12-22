@@ -168,7 +168,7 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `src/render` | SDL_GPU renderer, glTF model loading, HLSL shaders |
 | `src/ui` | RmlUi integration: HUD panel, message feed, match bar, scoreboard, loadout screen |
 | `src/audio` | Positional sound: software mixer on an SDL3 audio stream, synthesized placeholder sounds |
-| `src/script` | Node-graph scripts: value types, the node registry (the scripting API), loading and checking graphs, text listings and HTML diagrams |
+| `src/script` | Node-graph scripts: value types, the node registry (the scripting API), loading and checking graphs, text listings and HTML diagrams, the bytecode compiler and the VM that runs scripts in layers |
 | `src/net` | Protocol messages, ENet transports and the link simulator |
 | `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots, loadout editor rules |
 | `src/server`, `src/client`, `src/editor` | Applications |
