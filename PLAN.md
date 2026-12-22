@@ -145,13 +145,38 @@ sight before shooting.
    contacts and draws a radar in the bottom-right corner: the map's walls from the
    static map, contacts in team colours, marks and carriers highlighted, static
    when jammed. Through-wall outlines for marks and sensors move to radar data.
+   ✅ Done (Windows and Linux). `RadarUpdate` (0.25 m positions, 1/256-turn
+   headings, ContactFlags) every 6 ticks on ENet channel 2; the transport picks
+   the channel from the message type. The radar is heading-up (the turret points
+   up), 100 m to the edge, with walls and flags from the map; reported-only
+   contacts are dimmer, carriers ringed yellow, marks orange, recent shooters
+   flash. Marked and sensed enemies no longer keep positions in the snapshot.
+   The renderer gained clipped screen-space quads. Offline play builds its radar
+   locally. The wall-hack test also checks every radar packet against the rules.
 4. **Accessories on the new system**: Enhanced Sensors, Jamming and Target
    Designator as in the rules above, replacing the client-side stand-ins.
+   ✅ Done along the way: contacts, jamming and outlines follow the rules. A test
+   follows a jammed client's radar from the server's visibility through the wire
+   to the client's radar view (static, and only teammates and what it sees
+   itself). Left for a playtest: whether the accessories feel right.
 5. **Hardening**: extend the wall-hack test (done in milestone 2) to the radar
    message and to marks and sensors; bandwidth and
    CPU measurements with 32 players (line-of-sight checks per snapshot; a spatial
    grid for the map if needed, which Phase 6 needs anyway); tests for the grace
    period, jamming, sensors, marks and flag carriers; a playtest.
+   ✅ Done except the playtest. `tests/test_load.cpp` runs a full 32-tank
+   capture-the-flag room (16 clients, 16 bots) for a minute; it is skipped by
+   default (run `tests --test-case="*32 players*" --no-skip` in Release). On
+   this machine a server tick averages 0.85 ms (p99 2.7 ms) and the visibility
+   update 1 ms every second tick, so no spatial grid is needed yet. Bandwidth
+   was 38 KB/s a client; snapshots are now *compact*: other tanks' and
+   projectiles' positions, motion, angles and lifetimes go as fixed-point deltas
+   (4 mm, 0.25 mrad, power-of-two scales so client and server agree on every
+   baseline), while the client's own tank and projectiles stay bit-exact for
+   prediction. That halved it to about 20 KB/s (delta snapshots 600 bytes on
+   average, radar 190 bytes ten times a second). Protocol version 6. The grace
+   period, jamming, sensors, marks and carriers are covered in
+   `tests/test_visibility.cpp`; the wall-hack test checks every radar packet.
 
 *Not in Phase 5:* spectators who see everything, hearing hidden tanks' engines,
 fog or night lighting, a view-frustum cut (turning the camera is too fast for it).

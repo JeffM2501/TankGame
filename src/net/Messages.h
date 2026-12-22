@@ -21,6 +21,7 @@ enum class MessageType : std::uint8_t {
     Snapshot = 5, // server -> client, unreliable: world state (delta compressed)
     LoadoutRequest = 6, // client -> server, reliable: change build
     LoadoutResult = 7,  // server -> client, reliable: applied, pending respawn, or refused
+    RadarUpdate = 8,    // server -> client, unreliable (radar channel): radar contacts
 };
 
 // A tank build as part ids (validated by the server against the game data).
@@ -69,6 +70,26 @@ struct Reject {
     std::string reason;
 };
 
+// One tank on a client's radar, quantized: position to kRadarUnit metres in
+// the ground plane, heading to 1/256 of a turn. Flags are sim::ContactFlags.
+struct RadarContact {
+    std::uint32_t id = 0;
+    std::int16_t x = 0;
+    std::int16_t z = 0;
+    std::uint8_t heading = 0;
+    std::uint8_t flags = 0;
+
+    bool operator==(const RadarContact&) const = default;
+};
+inline constexpr float kRadarUnit = 0.25f; // metres
+
+struct RadarUpdate {
+    std::uint32_t tick = 0; // server tick the contacts are from
+    bool jammed = false;    // the client's tank is jammed: its radar shows static
+    std::vector<RadarContact> contacts;
+};
+inline constexpr std::size_t kMaxRadarContacts = 256;
+
 // One client tick of input, quantized exactly as the server will see it.
 struct InputFrame {
     std::int8_t forward = 0; // -127..127
@@ -105,6 +126,7 @@ std::vector<std::uint8_t> encode(const Reject& msg);
 std::vector<std::uint8_t> encode(const InputMessage& msg);
 std::vector<std::uint8_t> encode(const LoadoutRequest& msg);
 std::vector<std::uint8_t> encode(const LoadoutResult& msg);
+std::vector<std::uint8_t> encode(const RadarUpdate& msg);
 
 // Return nullopt if the packet is the wrong type, truncated, or has trailing bytes.
 std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet);
@@ -113,5 +135,6 @@ std::optional<Reject> decodeReject(std::span<const std::uint8_t> packet);
 std::optional<InputMessage> decodeInput(std::span<const std::uint8_t> packet);
 std::optional<LoadoutRequest> decodeLoadoutRequest(std::span<const std::uint8_t> packet);
 std::optional<LoadoutResult> decodeLoadoutResult(std::span<const std::uint8_t> packet);
+std::optional<RadarUpdate> decodeRadarUpdate(std::span<const std::uint8_t> packet);
 
 } // namespace tg::net

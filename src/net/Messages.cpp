@@ -142,6 +142,46 @@ std::optional<LoadoutRequest> decodeLoadoutRequest(std::span<const std::uint8_t>
     return finish(in, std::move(msg));
 }
 
+std::vector<std::uint8_t> encode(const RadarUpdate& msg)
+{
+    BinaryWriter out = begin(MessageType::RadarUpdate);
+    out.writeU32(msg.tick);
+    out.writeBool(msg.jammed);
+    const std::size_t count = std::min(msg.contacts.size(), kMaxRadarContacts);
+    out.writeVarU64(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const RadarContact& c = msg.contacts[i];
+        out.writeVarU64(c.id);
+        out.writeU16(static_cast<std::uint16_t>(c.x));
+        out.writeU16(static_cast<std::uint16_t>(c.z));
+        out.writeU8(c.heading);
+        out.writeU8(c.flags);
+    }
+    return out.data();
+}
+
+std::optional<RadarUpdate> decodeRadarUpdate(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::RadarUpdate))
+        return std::nullopt;
+    RadarUpdate msg;
+    msg.tick = in.readU32();
+    msg.jammed = in.readBool();
+    const std::uint64_t count = in.readVarU64();
+    if (!in.ok() || count > kMaxRadarContacts)
+        return std::nullopt;
+    msg.contacts.resize(static_cast<std::size_t>(count));
+    for (RadarContact& c : msg.contacts) {
+        c.id = static_cast<std::uint32_t>(in.readVarU64());
+        c.x = static_cast<std::int16_t>(in.readU16());
+        c.z = static_cast<std::int16_t>(in.readU16());
+        c.heading = in.readU8();
+        c.flags = in.readU8();
+    }
+    return finish(in, std::move(msg));
+}
+
 std::optional<LoadoutResult> decodeLoadoutResult(std::span<const std::uint8_t> packet)
 {
     BinaryReader in(packet);

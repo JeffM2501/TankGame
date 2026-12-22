@@ -318,7 +318,23 @@ void Renderer::drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& co
 
 void Renderer::drawRect(glm::vec2 minPx, glm::vec2 maxPx, const glm::vec4& color)
 {
-    m_rects.push_back({minPx, maxPx, color});
+    m_rects.push_back({minPx, {maxPx.x - minPx.x, 0.0f}, {0.0f, maxPx.y - minPx.y}, color, m_currentClip});
+}
+
+void Renderer::drawQuad(glm::vec2 originPx, glm::vec2 uPx, glm::vec2 vPx, const glm::vec4& color)
+{
+    m_rects.push_back({originPx, uPx, vPx, color, m_currentClip});
+}
+
+void Renderer::setClip(glm::vec2 minPx, glm::vec2 maxPx)
+{
+    m_clips.push_back({minPx, maxPx});
+    m_currentClip = static_cast<int>(m_clips.size()) - 1;
+}
+
+void Renderer::clearClip()
+{
+    m_currentClip = -1;
 }
 
 bool Renderer::ensureDepthTexture(std::uint32_t width, std::uint32_t height)
@@ -362,6 +378,8 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         m_draws.clear();
         m_transparent.clear();
         m_rects.clear();
+        m_clips.clear();
+        m_currentClip = -1;
         return true;
     }
 
@@ -425,12 +443,28 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
     if (!m_rects.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, m_overlayPipeline);
         const glm::vec2 size{static_cast<float>(width), static_cast<float>(height)};
+        const SDL_Rect full{0, 0, static_cast<int>(width), static_cast<int>(height)};
+        int clip = -1;
         for (const RectItem& r : m_rects) {
-            // Pixels (top-left origin) -> NDC (bottom-left origin, -1..1).
-            const glm::vec2 a{r.min.x / size.x * 2.0f - 1.0f, 1.0f - r.max.y / size.y * 2.0f};
-            const glm::vec2 b{r.max.x / size.x * 2.0f - 1.0f, 1.0f - r.min.y / size.y * 2.0f};
-            glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(a, 0.0f));
-            m = glm::scale(m, glm::vec3(b - a, 1.0f));
+            if (r.clip != clip) {
+                clip = r.clip;
+                SDL_Rect rect = full;
+                if (clip >= 0) {
+                    const ClipRect& c = m_clips[static_cast<std::size_t>(clip)];
+                    rect.x = std::clamp(static_cast<int>(c.min.x), 0, rect.w);
+                    rect.y = std::clamp(static_cast<int>(c.min.y), 0, rect.h);
+                    rect.w = std::clamp(static_cast<int>(c.max.x), rect.x, full.w) - rect.x;
+                    rect.h = std::clamp(static_cast<int>(c.max.y), rect.y, full.h) - rect.y;
+                }
+                SDL_SetGPUScissor(pass, &rect);
+            }
+            // The unit quad's (x, y) -> pixels origin + u x + v y -> NDC
+            // (bottom-left origin, -1..1).
+            const glm::vec2 k{2.0f / size.x, -2.0f / size.y};
+            glm::mat4 m(1.0f);
+            m[0] = glm::vec4(r.u * k, 0.0f, 0.0f);
+            m[1] = glm::vec4(r.v * k, 0.0f, 0.0f);
+            m[3] = glm::vec4(r.origin.x * k.x - 1.0f, 1.0f + r.origin.y * k.y, 0.0f, 1.0f);
             const VSUniforms vs{m, m};
             fs.color = r.color;
             fs.params = glm::vec4(static_cast<float>(Material::Unlit), 0.0f, 0.0f, 0.0f);
@@ -440,6 +474,10 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         }
     }
 
+    if (!m_rects.empty()) {
+        const SDL_Rect full{0, 0, static_cast<int>(width), static_cast<int>(height)};
+        SDL_SetGPUScissor(pass, &full);
+    }
     SDL_EndGPURenderPass(pass);
     if (m_uiLayer)
         m_uiLayer(cmd, swapchain, width, height);
@@ -447,6 +485,8 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
     m_draws.clear();
     m_transparent.clear();
     m_rects.clear();
+    m_clips.clear();
+    m_currentClip = -1;
     return true;
 }
 

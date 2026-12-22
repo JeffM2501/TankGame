@@ -73,6 +73,12 @@ public:
                   float gridCellSize = 2.0f);
     // Screen-space rectangle in pixels (origin top-left).
     void drawRect(glm::vec2 minPx, glm::vec2 maxPx, const glm::vec4& color);
+    // Screen-space parallelogram: corners origin, origin + u, origin + u + v, origin + v.
+    void drawQuad(glm::vec2 originPx, glm::vec2 uPx, glm::vec2 vPx, const glm::vec4& color);
+    // Rectangles and quads queued after this are clipped to the given pixel
+    // rectangle until clearClip().
+    void setClip(glm::vec2 minPx, glm::vec2 maxPx);
+    void clearClip();
 
     // Renders queued draws and presents. Returns false on a fatal GPU error.
     bool render(const glm::mat4& viewProj, const glm::vec3& cameraPos);
@@ -103,9 +109,15 @@ private:
         float gridCellSize;
     };
     struct RectItem {
+        glm::vec2 origin;
+        glm::vec2 u;
+        glm::vec2 v;
+        glm::vec4 color;
+        int clip; // index into m_clips, -1 = none
+    };
+    struct ClipRect {
         glm::vec2 min;
         glm::vec2 max;
-        glm::vec4 color;
     };
 
     bool ensureDepthTexture(std::uint32_t width, std::uint32_t height);
@@ -125,6 +137,8 @@ private:
     std::vector<DrawItem> m_draws;
     std::vector<DrawItem> m_transparent;
     std::vector<RectItem> m_rects;
+    std::vector<ClipRect> m_clips;
+    int m_currentClip = -1;
 };
 
 } // namespace tg::render

@@ -81,6 +81,23 @@ TEST_CASE("Input messages round-trip")
     CHECK_FALSE(decodeInput(encode(msg)));
 }
 
+TEST_CASE("Radar updates round-trip")
+{
+    RadarUpdate r;
+    r.tick = 123456;
+    r.jammed = true;
+    r.contacts = {{7, -400, 32000, 255, 5}, {300000, 0, -1, 0, 64}};
+    const auto bytes = encode(r);
+    CHECK(peekType(bytes) == MessageType::RadarUpdate);
+    const auto back = decodeRadarUpdate(bytes);
+    REQUIRE(back);
+    CHECK(back->tick == r.tick);
+    CHECK(back->jammed);
+    CHECK(back->contacts == r.contacts);
+    CHECK_FALSE(decodeRadarUpdate(std::span(bytes).first(bytes.size() - 1)));
+    CHECK_FALSE(decodeInput(bytes)); // wrong type
+}
+
 TEST_CASE("Malformed messages are rejected")
 {
     auto bytes = encode(Hello{kProtocolVersion, "x", {"medium", "blaster", "", {}, ""}});

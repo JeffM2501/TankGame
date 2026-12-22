@@ -36,6 +36,22 @@ struct ClientView {
     std::vector<sim::Flag> flags;
 };
 
+// What the radar shows: contacts placed at render time (interpolated between
+// the server's radar updates, like everything else drawn).
+struct RadarBlip {
+    std::uint32_t id = 0;
+    glm::vec3 position{0.0f}; // ground plane (y = 0)
+    float heading = 0.0f;     // hull yaw, radians
+    std::uint8_t flags = 0;   // sim::ContactFlags
+};
+struct RadarView {
+    bool valid = false;  // a radar update has arrived
+    bool jammed = false; // show static
+    std::vector<RadarBlip> blips;
+};
+// One radar update as it stands (no interpolation): offline play, tests.
+RadarView toRadarView(const net::RadarUpdate& update);
+
 struct ClientStats {
     std::uint32_t newestSnapshotTick = 0;
     double renderTick = 0.0;
@@ -74,6 +90,7 @@ public:
 
     // What to draw. `alpha` (0..1) interpolates the local tank between client ticks.
     [[nodiscard]] ClientView view(float alpha) const;
+    [[nodiscard]] RadarView radar() const;
     // Events whose time has come (server events are released at render time;
     // the local tank's own shots are predicted and released immediately).
     std::vector<sim::SimEvent> takeEvents();
@@ -85,6 +102,7 @@ public:
 
 private:
     void handleSnapshot(std::span<const std::uint8_t> bytes);
+    void handleRadar(std::span<const std::uint8_t> bytes);
     void reconcile(const WorldSnapshot& snapshot, std::uint32_t ackInputSeq);
     void predictShot(int slot);
     [[nodiscard]] const WorldSnapshot* findSnapshot(std::uint32_t tick) const;
@@ -100,6 +118,7 @@ private:
     float m_dt = 1.0f / 60.0f;
 
     std::deque<WorldSnapshot> m_snapshots; // oldest first
+    std::deque<net::RadarUpdate> m_radar;  // newest few, oldest first
     double m_serverTime = 0.0;             // estimated server tick (fractional)
     bool m_haveTime = false;
 

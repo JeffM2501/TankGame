@@ -2,6 +2,7 @@
 
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "game/Interest.h"
 #include "game/Protocol.h"
 #include "game/ServerRoom.h"
 #include "net/Net.h"
@@ -774,8 +775,99 @@ void Game::stepOffline(double elapsedSeconds)
         m_prevProjectiles = m_world->projectiles();
         m_world->setInput(m_offlineTankId, sampleInput());
         m_world->step(step);
+        m_offlineVisibility.update(*m_world, m_world->events(), step);
         consumeEvents(m_world->events());
     }
+}
+
+game::RadarView Game::currentRadar() const
+{
+    if (m_session)
+        return m_session->radar();
+    return game::toRadarView(game::buildRadar(*m_world, m_offlineVisibility, m_offlineTankId));
+}
+
+void Game::drawRadar(const game::ClientView& view, const game::RadarView& radar, const sim::Tank& player, float scale)
+{
+    // Bottom-right, above the key hints. Heading-up: where the turret points is up.
+    constexpr float kRange = 100.0f; // metres from the centre to the edge
+    const glm::vec2 screen = glm::vec2(m_renderer.pixelSize());
+    const float half = 100.0f * scale;
+    const glm::vec2 centre{screen.x - half - 16.0f * scale, screen.y - half - 40.0f * scale};
+    const glm::vec2 lo = centre - glm::vec2(half), hi = centre + glm::vec2(half);
+    const float ppm = half / kRange;
+
+    const glm::vec3 forward = sim::forwardFromYaw(player.aimYaw);
+    const glm::vec3 right{-forward.z, 0.0f, forward.x}; // screen-right when looking along forward
+    auto toPixel = [&](const glm::vec3& world) {
+        const glm::vec3 rel = world - player.position;
+        return centre + glm::vec2(glm::dot(rel, right), -glm::dot(rel, forward)) * ppm;
+    };
+    auto toPixelVec = [&](const glm::vec3& w) { return glm::vec2(glm::dot(w, right), -glm::dot(w, forward)) * ppm; };
+    // A heading-aligned square of `size` pixels centred on `p`.
+    auto marker = [&](glm::vec2 p, float yaw, float size, const glm::vec4& color) {
+        const glm::vec2 u = glm::normalize(toPixelVec(sim::rotateY({1, 0, 0}, yaw))) * size;
+        const glm::vec2 v = glm::normalize(toPixelVec(sim::rotateY({0, 0, 1}, yaw))) * size;
+        m_renderer.drawQuad(p - 0.5f * (u + v), u, v, color);
+    };
+    auto nose = [&](glm::vec2 p, float yaw, float size, const glm::vec4& color) {
+        const glm::vec2 dir = glm::normalize(toPixelVec(sim::forwardFromYaw(yaw)));
+        marker(p + dir * size, yaw, size * 0.5f, color);
+    };
+
+    m_renderer.drawRect(lo, hi, {0.05f, 0.07f, 0.09f, 0.88f});
+    m_renderer.setClip(lo, hi);
+    for (const sim::SolidBox& s : world().solids()) {
+        const sim::CollisionBox& b = s.box;
+        const glm::vec3 ax = sim::rotateY({1, 0, 0}, b.yaw) * (2.0f * b.half.x);
+        const glm::vec3 az = sim::rotateY({0, 0, 1}, b.yaw) * (2.0f * b.half.z);
+        const glm::vec3 corner = glm::vec3(b.base.x, 0.0f, b.base.z) - 0.5f * (ax + az);
+        m_renderer.drawQuad(toPixel(corner), toPixelVec(ax), toPixelVec(az), {0.55f, 0.58f, 0.62f, 0.8f});
+    }
+    for (const sim::Flag& f : view.flags)
+        marker(toPixel(f.position), 0.0f, 5.0f * scale, glm::vec4(teamColor(f.team), 1.0f));
+
+    const bool ffa = teamCount() <= 1;
+    for (const game::RadarBlip& b : radar.blips) {
+        const sim::Tank* t = findById(view.tanks, b.id);
+        const int team = t ? t->team : 0;
+        const bool enemy = !(b.flags & sim::kContactTeammate);
+        glm::vec3 rgb = ffa ? glm::vec3(1.0f, 0.3f, 0.25f) : teamColor(team);
+        // Only reported (not in your own sight): dimmer.
+        const float alpha = (b.flags & (sim::kContactSeen | sim::kContactTeammate)) ? 1.0f : 0.55f;
+        const glm::vec2 p = toPixel(b.position);
+        if (b.flags & sim::kContactCarrier)
+            marker(p, b.heading, 13.0f * scale, {1.0f, 0.9f, 0.2f, 0.9f});
+        if (enemy && (b.flags & sim::kContactMarked))
+            marker(p, b.heading, 11.0f * scale, {1.0f, 0.55f, 0.1f, 0.9f});
+        if (enemy && (b.flags & sim::kContactFired) && std::fmod(m_time, 0.4f) < 0.2f)
+            rgb = glm::vec3(1.0f);
+        marker(p, b.heading, 7.0f * scale, glm::vec4(rgb, alpha));
+        nose(p, b.heading, 4.0f * scale, glm::vec4(rgb, alpha));
+    }
+    // You, in the middle.
+    marker(centre, player.hullYaw, 8.0f * scale, {1.0f, 1.0f, 1.0f, 1.0f});
+    nose(centre, player.hullYaw, 4.5f * scale, {1.0f, 1.0f, 1.0f, 1.0f});
+
+    if (radar.jammed) { // static
+        std::uint32_t seed = static_cast<std::uint32_t>(m_time * 30.0f) * 2654435761u;
+        for (int i = 0; i < 90; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            const float x = static_cast<float>((seed >> 8) % 1000) / 1000.0f;
+            seed = seed * 1664525u + 1013904223u;
+            const float y = static_cast<float>((seed >> 8) % 1000) / 1000.0f;
+            const glm::vec2 q = lo + glm::vec2(x, y) * (hi - lo);
+            m_renderer.drawRect(q, q + glm::vec2(6.0f, 2.0f) * scale, {0.8f, 0.8f, 0.8f, 0.5f});
+        }
+    }
+    m_renderer.clearClip();
+
+    const glm::vec4 frame{0.8f, 0.85f, 0.9f, 0.7f};
+    const float w = 1.5f * scale;
+    m_renderer.drawRect(lo, {hi.x, lo.y + w}, frame);
+    m_renderer.drawRect({lo.x, hi.y - w}, hi, frame);
+    m_renderer.drawRect(lo, {lo.x + w, hi.y}, frame);
+    m_renderer.drawRect({hi.x - w, lo.y}, hi, frame);
 }
 
 bool Game::stepOnline(double elapsedSeconds)
@@ -1094,23 +1186,29 @@ void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::v
         m_renderer.drawRect({c.x + half - thick, c.y - half}, {c.x + half, c.y + half}, color);
     };
 
-    // Marks and sensor contacts, drawn through walls.
-    const bool sensors = player.effectOn(sim::AccessoryEffect::Sensors) && !player.jammed;
-    for (const sim::Tank& t : view.tanks) {
-        if (t.id == player.id || !t.alive || t.hidden || !t.chassis || !isEnemy(player, t.id, t.team))
+    // Marks and sensor contacts, drawn through walls. Positions come from the
+    // radar (the snapshot has none for enemies behind walls), or from the tank
+    // as drawn when it is in sight.
+    const game::RadarView radar = currentRadar();
+    for (const game::RadarBlip& b : radar.blips) {
+        if (!(b.flags & (sim::kContactMarked | sim::kContactSensed)))
             continue;
-        const glm::vec3 head = t.hitbox().center() + glm::vec3(0, t.chassis->hitbox.y, 0);
-        const bool markedForUs =
-            t.markedTimer > 0.0f && (teamCount() <= 1 ? t.markedBy == player.id : t.markedByTeam == player.team);
-        if (markedForUs)
-            if (const auto p = project(head)) {
+        const sim::Tank* t = findById(view.tanks, b.id);
+        if (!t || !t->chassis)
+            continue;
+        const glm::vec3 base = t->hidden || !t->alive ? b.position : t->position;
+        const float height = t->chassis->hitbox.y;
+        if (b.flags & sim::kContactMarked)
+            if (const auto p = project(base + glm::vec3(0, 1.5f * height, 0))) {
                 const float s = 7.0f * scale;
                 m_renderer.drawRect(*p - glm::vec2(s), *p + glm::vec2(s), {1.0f, 0.55f, 0.1f, 0.9f});
             }
-        if (sensors && glm::distance(t.position, player.position) <= player.active->radius)
-            if (const auto p = project(t.hitbox().center()))
+        if (b.flags & sim::kContactSensed)
+            if (const auto p = project(base + glm::vec3(0, 0.5f * height, 0)))
                 frameRect(*p, 14.0f * scale, 2.0f * scale, {1.0f, 0.25f, 0.2f, 0.9f});
     }
+    if (radar.valid)
+        drawRadar(view, radar, player, scale);
 
     // Crosshair at the projected aim point.
     if (const auto c = project(aimPoint); c && player.alive) {

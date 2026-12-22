@@ -154,6 +154,25 @@ TEST_CASE("A client's snapshot hides enemies it can't see")
     CHECK(find(theirs, me).hidden);
     CHECK_FALSE(find(theirs, seen).hidden);
 
+    // My radar: my teammate, the enemy I see, and the hidden enemy because it fired.
+    const net::RadarUpdate radar = buildRadar(world, vis, me);
+    CHECK_FALSE(radar.jammed);
+    REQUIRE(radar.contacts.size() == 3);
+    for (const net::RadarContact& c : radar.contacts) {
+        const Tank& truth = *world.findTank(c.id);
+        CHECK(glm::distance(radarPosition(c), glm::vec3(truth.position.x, 0.0f, truth.position.z)) <= 0.2f);
+        if (c.id == mate)
+            CHECK(c.flags == kContactTeammate);
+        else if (c.id == seen)
+            CHECK((c.flags & kContactSeen) != 0);
+        else
+            CHECK(c.flags == kContactFired);
+    }
+    const auto radarBack = net::decodeRadarUpdate(net::encode(radar));
+    REQUIRE(radarBack);
+    CHECK(radarBack->contacts == radar.contacts);
+    CHECK(radarBack->tick == radar.tick);
+
     // Hidden roster entries survive the wire, deltas included.
     const auto bytes = encodeSnapshot({mine.tick, 0, 0}, mine, nullptr);
     const auto back = decodeSnapshot(bytes, nullptr, defs());
@@ -161,6 +180,65 @@ TEST_CASE("A client's snapshot hides enemies it can't see")
     CHECK(find(*back, hidden).hidden);
     CHECK_FALSE(find(*back, seen).hidden);
 }
+
+TEST_CASE("A jammed client's radar shows static and only what it may still know")
+{
+    for (const bool jam : {false, true}) {
+        CAPTURE(jam);
+        WorldRules rules;
+        rules.teams = 2;
+        World world(defs(), arena(), rules);
+        const std::uint32_t me = place(world, 0, {0, 0, -15});      // behind the wall
+        const std::uint32_t spotter = place(world, 0, {60, 0, -20}); // sees round the side
+        const std::uint32_t seen = place(world, 1, {40, 0, -10}, 180);
+        const std::uint32_t spotted = place(world, 1, {50, 0, 40}, 180); // out of the jammer's radius
+        const std::uint32_t jammer =
+            world.addTank(Loadout{"medium", "blaster", "", {}, jam ? "jamming" : ""}, 1);
+        REQUIRE(jammer != 0);
+        world.setTankState(jammer, {0, 0, 15}, glm::pi<float>()); // 30 m from me, behind the wall
+        TankInput hold;
+        hold.aimYaw = glm::pi<float>();
+        hold.active = jam;
+        world.setInput(jammer, hold);
+        for (int i = 0; i < 5; ++i)
+            world.step(kDt);
+        REQUIRE(world.findTank(jammer)->effectOn(AccessoryEffect::Jamming) == jam);
+        REQUIRE(world.findTank(me)->jammed == jam);
+
+        Visibility vis;
+        vis.update(world, {}, 1.0f / 30.0f);
+        REQUIRE(vis.visible(me, seen));
+        REQUIRE_FALSE(vis.visible(me, spotted));
+        REQUIRE_FALSE(vis.visible(me, jammer));
+
+        // Over the wire and into the client's view, as Game draws it.
+        const auto back = net::decodeRadarUpdate(net::encode(buildRadar(world, vis, me)));
+        REQUIRE(back);
+        const RadarView radar = toRadarView(*back);
+        CHECK(radar.jammed == jam);
+        std::map<std::uint32_t, std::uint8_t> blips;
+        for (const RadarBlip& b : radar.blips)
+            blips[b.id] = b.flags;
+        CHECK(blips.at(spotter) == kContactTeammate);
+        CHECK((blips.at(seen) & kContactSeen) != 0);
+        if (jam) {
+            // Teammates and what I see myself; nothing my team or sensors report.
+            CHECK(blips.size() == 2);
+            CHECK(blips.at(seen) == kContactSeen);
+        } else {
+            CHECK(blips.size() == 4);
+            CHECK(blips.at(spotted) == kContactSpotted);
+            CHECK(blips.at(jammer) == kContactSpotted);
+        }
+
+        // The snapshot never had them either way.
+        const WorldSnapshot mine = filterSnapshot(captureSnapshot(world, {}), world, vis, me);
+        CHECK(find(mine, spotted).hidden);
+        CHECK(find(mine, jammer).hidden);
+        CHECK_FALSE(find(mine, seen).hidden);
+    }
+}
+
 
 TEST_CASE("No packet a client receives leaks a hidden enemy (wall-hack test)")
 {
@@ -186,7 +264,7 @@ TEST_CASE("No packet a client receives leaks a hidden enemy (wall-hack test)")
     room.onPacket(kClientId, client.helloPacket());
 
     std::map<std::uint32_t, WorldSnapshot> decoded; // what a modified client could read
-    int hiddenEntries = 0, visibleEnemies = 0, enemyShots = 0, snapshots = 0;
+    int hiddenEntries = 0, visibleEnemies = 0, enemyShots = 0, snapshots = 0, radars = 0, radarEnemies = 0;
     for (int now = 0; now < 60 * 40; ++now) {
         if (client.state() == ClientSession::State::Welcomed)
             client.start(*map);
@@ -228,8 +306,7 @@ TEST_CASE("No packet a client receives leaks a hidden enemy (wall-hack test)")
                         CHECK(t.hitPoints == 0.0f);
                         ++hiddenEntries;
                     } else if (enemy && t.alive) {
-                        const std::uint8_t c = vis.contact(me, t.id);
-                        CHECK((vis.visible(me, t.id) || (c & (kContactMarked | kContactSensed))));
+                        CHECK(vis.visible(me, t.id));
                         ++visibleEnemies;
                     }
                 }
@@ -252,6 +329,21 @@ TEST_CASE("No packet a client receives leaks a hidden enemy (wall-hack test)")
                 while (decoded.size() > 80)
                     decoded.erase(decoded.begin());
             }
+            if (const auto radar = net::decodeRadarUpdate(packet.bytes)) {
+                // Exactly the contacts the rules allow, where they really are.
+                ++radars;
+                const auto expected = vis.radar(me);
+                REQUIRE(radar->contacts.size() == expected.size());
+                for (std::size_t i = 0; i < expected.size(); ++i) {
+                    const net::RadarContact& c = radar->contacts[i];
+                    CHECK(c.id == expected[i].id);
+                    CHECK(c.flags == expected[i].flags);
+                    const Tank* t = world.findTank(c.id);
+                    REQUIRE(t);
+                    CHECK(glm::distance(radarPosition(c), glm::vec3(t->position.x, 0.0f, t->position.z)) <= 0.2f);
+                    radarEnemies += (c.flags & kContactTeammate) == 0;
+                }
+            }
             client.onPacket(packet.bytes);
         }
         client.advanceTime(kDt);
@@ -263,4 +355,10 @@ TEST_CASE("No packet a client receives leaks a hidden enemy (wall-hack test)")
     CHECK(visibleEnemies > 0); // ...and in sight at others
     const ClientView view = client.view(1.0f);
     CHECK(view.tanks.size() == 8); // the client still lists everyone
+    MESSAGE(radars, " radar updates, ", radarEnemies, " enemy contacts");
+    CHECK(radars > 350); // about 10 a second
+    CHECK(radarEnemies > 0);
+    const RadarView radar = client.radar();
+    CHECK(radar.valid);
+    CHECK_FALSE(radar.blips.empty());
 }

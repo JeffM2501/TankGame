@@ -120,6 +120,7 @@ private:
     sim::TankInput botInput(Bot& bot);
     [[nodiscard]] std::optional<glm::vec3> botObjective(const Bot& bot, const sim::Tank& self) const;
     void sendSnapshots();
+    void sendRadar();
     int pickTeam() const;
     void logMatchEvents(const std::vector<sim::SimEvent>& events);
     [[nodiscard]] std::string tankName(std::uint32_t tankId) const;

@@ -47,6 +47,10 @@ struct SnapshotHeader {
     std::uint32_t tick = 0;
     std::uint32_t baselineTick = 0; // 0 = full snapshot
     std::uint32_t ackInputSeq = 0;  // newest input of this client the server has applied
+    // Not sent: how to encode. Compact sends positions, motion and angles as
+    // fixed-point deltas, except for exactTank's own tank and projectiles.
+    bool compact = false;
+    std::uint32_t exactTank = 0;
 };
 
 // Writes a complete Snapshot message (type byte included).

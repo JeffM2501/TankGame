@@ -408,6 +408,72 @@ TEST_CASE("Snapshots carry drones, pickups and combat state")
     }
 }
 
+TEST_CASE("Compact snapshots: own tank exact, the rest on a fine grid, no drift along a delta chain")
+{
+    const GameData& d = gameData();
+    sim::World world(d.defs, d.map);
+    const std::uint32_t me = world.addTank({"medium", "blaster", "", {}, ""}, 0);
+    const std::uint32_t other = world.addTank({"light", "machinegun", "", {}, ""}, 1);
+    sim::TankInput drive;
+    drive.forward = 1.0f;
+    drive.turn = 0.4f;
+    drive.fire = true;
+    world.setInput(me, drive);
+    world.setInput(other, drive);
+
+    // The client decodes a chain of deltas, each against the previous decoded
+    // snapshot; the server deltas against its own (exact) copy of that tick.
+    std::optional<WorldSnapshot> serverBase, clientBase;
+    std::size_t compactBytes = 0, exactBytes = 0;
+    for (int i = 0; i < 120; ++i) {
+        world.setInput(me, drive);
+        world.setInput(other, drive);
+        world.step(kDt);
+        if (i % 2)
+            continue;
+        const WorldSnapshot now = captureSnapshot(world, {});
+        SnapshotHeader header{now.tick, serverBase ? serverBase->tick : 0, 0};
+        header.compact = true;
+        header.exactTank = me;
+        const auto bytes = encodeSnapshot(header, now, serverBase ? &*serverBase : nullptr);
+        compactBytes += bytes.size();
+        exactBytes += encodeSnapshot({now.tick, serverBase ? serverBase->tick : 0, 0}, now,
+                                     serverBase ? &*serverBase : nullptr)
+                          .size();
+        auto back = decodeSnapshot(bytes, clientBase ? &*clientBase : nullptr, d.defs);
+        REQUIRE(back);
+
+        const sim::Tank* mine = back->findTank(me);
+        const sim::Tank* theirs = back->findTank(other);
+        REQUIRE(mine);
+        REQUIRE(theirs);
+        const sim::Tank& truth = *world.findTank(other);
+        CHECK(mine->position == world.findTank(me)->position); // bit-exact for prediction
+        CHECK(mine->hullYaw == world.findTank(me)->hullYaw);
+        CHECK(glm::distance(theirs->position, truth.position) <= 0.5f / 256.0f * 1.8f);
+        CHECK(glm::distance(theirs->velocity, truth.velocity) <= 0.5f / 256.0f * 1.8f);
+        CHECK(std::abs(theirs->hullYaw - truth.hullYaw) <= 0.5f / 4096.0f + 1e-6f);
+        CHECK(std::abs(theirs->aimYaw - truth.aimYaw) <= 0.5f / 4096.0f + 1e-6f);
+        CHECK(theirs->hitPoints == truth.hitPoints);
+        REQUIRE(back->projectiles.size() == now.projectiles.size());
+        for (std::size_t p = 0; p < now.projectiles.size(); ++p) {
+            const sim::Projectile& got = back->projectiles[p];
+            const sim::Projectile& want = now.projectiles[p];
+            if (want.owner == me) {
+                CHECK(got.position == want.position);
+                CHECK(got.timeLeft == want.timeLeft);
+            } else {
+                CHECK(glm::distance(got.position, want.position) <= 0.5f / 256.0f * 1.8f);
+                CHECK(std::abs(got.timeLeft - want.timeLeft) <= 0.5f / 512.0f + 1e-6f);
+            }
+        }
+        serverBase = now;
+        clientBase = std::move(*back);
+    }
+    MESSAGE("compact ", compactBytes, " bytes vs exact ", exactBytes);
+    CHECK(compactBytes < exactBytes);
+}
+
 TEST_CASE("Client prediction converges with the server over a lossy link")
 {
     const GameData& d = gameData();

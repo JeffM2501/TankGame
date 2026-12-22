@@ -19,6 +19,7 @@ namespace tg::game {
 
 namespace {
 
+constexpr std::uint32_t kRadarInterval = 6;      // 10 radar updates/s; a multiple of the snapshot interval
 constexpr std::size_t kSnapshotHistory = 64;     // ~2 s of baselines at 30 Hz, per client
 constexpr std::size_t kMaxPendingInputs = 8;     // beyond this the client is too far ahead
 constexpr std::size_t kPendingAfterTrim = 3;
@@ -676,7 +677,16 @@ void ServerRoom::tick()
     if (m_world.tickCount() % kSnapshotInterval == 0) {
         m_visibility.update(m_world, m_pendingEvents, static_cast<float>(kSnapshotInterval / sim::kTickRate));
         sendSnapshots();
+        if (m_world.tickCount() % kRadarInterval == 0)
+            sendRadar();
     }
+}
+
+void ServerRoom::sendRadar()
+{
+    for (const auto& [id, client] : m_clients)
+        if (client.joined)
+            send(id, net::encode(buildRadar(m_world, m_visibility, client.tankId)), false);
 }
 
 void ServerRoom::sendSnapshots()
@@ -695,6 +705,8 @@ void ServerRoom::sendSnapshots()
         header.tick = snapshot.tick;
         header.baselineTick = baseline ? baseline->tick : 0;
         header.ackInputSeq = client.lastAppliedSeq;
+        header.compact = true;
+        header.exactTank = client.tankId;
         send(id, encodeSnapshot(header, snapshot, baseline), false);
 
         snapshot.events.clear(); // baselines never need events

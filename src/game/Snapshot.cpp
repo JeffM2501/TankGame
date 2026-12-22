@@ -55,6 +55,22 @@ enum : std::uint32_t {
     kPickupAll = (1u << 2) - 1,
 };
 
+// Compact encoding, used for the snapshots a server sends its clients:
+// positions, velocities, angles and projectile lifetimes of everything except
+// the client's own tank and projectiles go as fixed-point deltas from the
+// baseline (or from a default-constructed entity when there is none). The
+// scales are powers of two, so a decoded value lies exactly on the grid and
+// server and client quantize the baseline the same way. Entities sent with
+// the "exact" bit carry full floats: client prediction needs those bit-exact.
+enum : std::uint32_t {
+    kTankExact = 1u << 14,
+    kProjExact = 1u << 4,
+};
+constexpr float kPositionScale = 256.0f; // 4 mm
+constexpr float kVelocityScale = 256.0f; // 4 mm/s
+constexpr float kAngleScale = 4096.0f;   // 0.25 mrad
+constexpr float kTimeScale = 512.0f;     // 2 ms
+
 constexpr std::size_t kMaxEntities = 4096;
 constexpr std::size_t kMaxIdLength = 32;
 constexpr std::size_t kMaxNameLength = 32;
@@ -84,6 +100,50 @@ glm::vec3 readVec3(BinaryReader& in)
     v.x = in.readF32();
     v.y = in.readF32();
     v.z = in.readF32();
+    return v;
+}
+
+std::int64_t quantize(float v, float scale)
+{
+    constexpr double kLimit = 1 << 23; // grid values stay exact in a float
+    if (!std::isfinite(v))
+        return 0;
+    return std::llround(std::clamp(static_cast<double>(v) * scale, -kLimit, kLimit));
+}
+
+bool sameQ(float a, float b, float scale)
+{
+    return quantize(a, scale) == quantize(b, scale);
+}
+
+bool sameQ(const glm::vec3& a, const glm::vec3& b, float scale)
+{
+    return sameQ(a.x, b.x, scale) && sameQ(a.y, b.y, scale) && sameQ(a.z, b.z, scale);
+}
+
+void writeQ(BinaryWriter& out, float v, float base, float scale)
+{
+    out.writeVarI64(quantize(v, scale) - quantize(base, scale));
+}
+
+float readQ(BinaryReader& in, float current, float scale)
+{
+    return static_cast<float>(quantize(current, scale) + in.readVarI64()) / scale;
+}
+
+void writeQ(BinaryWriter& out, const glm::vec3& v, const glm::vec3& base, float scale)
+{
+    writeQ(out, v.x, base.x, scale);
+    writeQ(out, v.y, base.y, scale);
+    writeQ(out, v.z, base.z, scale);
+}
+
+glm::vec3 readQ(BinaryReader& in, const glm::vec3& current, float scale)
+{
+    glm::vec3 v;
+    v.x = readQ(in, current.x, scale);
+    v.y = readQ(in, current.y, scale);
+    v.z = readQ(in, current.z, scale);
     return v;
 }
 
@@ -130,8 +190,29 @@ std::uint32_t tankDiff(const sim::Tank& t, const sim::Tank* b)
     return m;
 }
 
-void writeTank(BinaryWriter& out, const sim::Tank& t, std::uint32_t m)
+// tankDiff for a compactly sent tank: changes below the grid are no change.
+std::uint32_t compactTankDiff(const sim::Tank& t, const sim::Tank* b)
 {
+    std::uint32_t m = tankDiff(t, b);
+    if (!b)
+        return m;
+    if (sameQ(t.position, b->position, kPositionScale))
+        m &= ~kTankPosition;
+    if (sameQ(t.velocity, b->velocity, kVelocityScale))
+        m &= ~kTankVelocity;
+    if (sameQ(t.hullYaw, b->hullYaw, kAngleScale))
+        m &= ~kTankHullYaw;
+    if (sameQ(t.aimYaw, b->aimYaw, kAngleScale) && sameQ(t.aimPitch, b->aimPitch, kAngleScale))
+        m &= ~kTankAim;
+    return m;
+}
+
+void writeTank(BinaryWriter& out, const sim::Tank& t, std::uint32_t m, const sim::Tank* base)
+{
+    static const sim::Tank kFresh{};
+    const sim::Tank& b = base ? *base : kFresh;
+    const bool exact = (m & kTankExact) != 0;
+
     out.writeVarU64(t.id);
     out.writeVarU64(m);
     if (m & kTankIdentity) {
@@ -145,15 +226,28 @@ void writeTank(BinaryWriter& out, const sim::Tank& t, std::uint32_t m)
             out.writeString(p);
         out.writeString(t.loadout.active);
     }
-    if (m & kTankPosition)
-        writeVec3(out, t.position);
-    if (m & kTankVelocity)
-        writeVec3(out, t.velocity);
-    if (m & kTankHullYaw)
-        out.writeF32(t.hullYaw);
-    if (m & kTankAim) {
-        out.writeF32(t.aimYaw);
-        out.writeF32(t.aimPitch);
+    if (exact) {
+        if (m & kTankPosition)
+            writeVec3(out, t.position);
+        if (m & kTankVelocity)
+            writeVec3(out, t.velocity);
+        if (m & kTankHullYaw)
+            out.writeF32(t.hullYaw);
+        if (m & kTankAim) {
+            out.writeF32(t.aimYaw);
+            out.writeF32(t.aimPitch);
+        }
+    } else {
+        if (m & kTankPosition)
+            writeQ(out, t.position, b.position, kPositionScale);
+        if (m & kTankVelocity)
+            writeQ(out, t.velocity, b.velocity, kVelocityScale);
+        if (m & kTankHullYaw)
+            writeQ(out, t.hullYaw, b.hullYaw, kAngleScale);
+        if (m & kTankAim) {
+            writeQ(out, t.aimYaw, b.aimYaw, kAngleScale);
+            writeQ(out, t.aimPitch, b.aimPitch, kAngleScale);
+        }
     }
     if (m & kTankFlags)
         out.writeU8(tankFlags(t));
@@ -204,15 +298,28 @@ bool readTank(BinaryReader& in, sim::Tank& t, std::uint32_t m, const sim::Defs& 
         if (!in.ok() || !sim::applyLoadout(defs, l, t))
             return false;
     }
-    if (m & kTankPosition)
-        t.position = readVec3(in);
-    if (m & kTankVelocity)
-        t.velocity = readVec3(in);
-    if (m & kTankHullYaw)
-        t.hullYaw = in.readF32();
-    if (m & kTankAim) {
-        t.aimYaw = in.readF32();
-        t.aimPitch = in.readF32();
+    if (m & kTankExact) {
+        if (m & kTankPosition)
+            t.position = readVec3(in);
+        if (m & kTankVelocity)
+            t.velocity = readVec3(in);
+        if (m & kTankHullYaw)
+            t.hullYaw = in.readF32();
+        if (m & kTankAim) {
+            t.aimYaw = in.readF32();
+            t.aimPitch = in.readF32();
+        }
+    } else {
+        if (m & kTankPosition)
+            t.position = readQ(in, t.position, kPositionScale);
+        if (m & kTankVelocity)
+            t.velocity = readQ(in, t.velocity, kVelocityScale);
+        if (m & kTankHullYaw)
+            t.hullYaw = readQ(in, t.hullYaw, kAngleScale);
+        if (m & kTankAim) {
+            t.aimYaw = readQ(in, t.aimYaw, kAngleScale);
+            t.aimPitch = readQ(in, t.aimPitch, kAngleScale);
+        }
     }
     if (m & kTankFlags) {
         const std::uint8_t flags = in.readU8();
@@ -270,8 +377,24 @@ std::uint32_t projectileDiff(const sim::Projectile& p, const sim::Projectile* b)
     return m;
 }
 
-void writeProjectile(BinaryWriter& out, const sim::Projectile& p, std::uint32_t m)
+std::uint32_t compactProjectileDiff(const sim::Projectile& p, const sim::Projectile* b)
 {
+    std::uint32_t m = projectileDiff(p, b);
+    if (!b)
+        return m;
+    if (sameQ(p.position, b->position, kPositionScale))
+        m &= ~kProjPosition;
+    if (sameQ(p.velocity, b->velocity, kVelocityScale))
+        m &= ~kProjVelocity;
+    if (sameQ(p.timeLeft, b->timeLeft, kTimeScale))
+        m &= ~kProjTimeLeft;
+    return m;
+}
+
+void writeProjectile(BinaryWriter& out, const sim::Projectile& p, std::uint32_t m, const sim::Projectile* base)
+{
+    static const sim::Projectile kFresh{};
+    const sim::Projectile& b = base ? *base : kFresh;
     out.writeVarU64(p.id);
     out.writeVarU64(m);
     if (m & kProjIdentity) {
@@ -280,12 +403,21 @@ void writeProjectile(BinaryWriter& out, const sim::Projectile& p, std::uint32_t 
         out.writeVarU64(p.weapon ? p.weapon->index : sim::SimEvent::kNoWeapon);
         out.writeVarU64(p.homingTarget);
     }
-    if (m & kProjPosition)
-        writeVec3(out, p.position);
-    if (m & kProjVelocity)
-        writeVec3(out, p.velocity);
-    if (m & kProjTimeLeft)
-        out.writeF32(p.timeLeft);
+    if (m & kProjExact) {
+        if (m & kProjPosition)
+            writeVec3(out, p.position);
+        if (m & kProjVelocity)
+            writeVec3(out, p.velocity);
+        if (m & kProjTimeLeft)
+            out.writeF32(p.timeLeft);
+    } else {
+        if (m & kProjPosition)
+            writeQ(out, p.position, b.position, kPositionScale);
+        if (m & kProjVelocity)
+            writeQ(out, p.velocity, b.velocity, kVelocityScale);
+        if (m & kProjTimeLeft)
+            writeQ(out, p.timeLeft, b.timeLeft, kTimeScale);
+    }
 }
 
 bool readProjectile(BinaryReader& in, sim::Projectile& p, std::uint32_t m, const sim::Defs& defs)
@@ -299,12 +431,21 @@ bool readProjectile(BinaryReader& in, sim::Projectile& p, std::uint32_t m, const
             return false;
         p.radius = p.weapon->radius;
     }
-    if (m & kProjPosition)
-        p.position = readVec3(in);
-    if (m & kProjVelocity)
-        p.velocity = readVec3(in);
-    if (m & kProjTimeLeft)
-        p.timeLeft = in.readF32();
+    if (m & kProjExact) {
+        if (m & kProjPosition)
+            p.position = readVec3(in);
+        if (m & kProjVelocity)
+            p.velocity = readVec3(in);
+        if (m & kProjTimeLeft)
+            p.timeLeft = in.readF32();
+    } else {
+        if (m & kProjPosition)
+            p.position = readQ(in, p.position, kPositionScale);
+        if (m & kProjVelocity)
+            p.velocity = readQ(in, p.velocity, kVelocityScale);
+        if (m & kProjTimeLeft)
+            p.timeLeft = readQ(in, p.timeLeft, kTimeScale);
+    }
     return in.ok() && p.weapon;
 }
 
@@ -326,7 +467,7 @@ std::uint32_t droneDiff(const sim::Drone& d, const sim::Drone* b)
     return m;
 }
 
-void writeDrone(BinaryWriter& out, const sim::Drone& d, std::uint32_t m)
+void writeDrone(BinaryWriter& out, const sim::Drone& d, std::uint32_t m, const sim::Drone*)
 {
     out.writeVarU64(d.id);
     out.writeVarU64(m);
@@ -378,7 +519,7 @@ std::uint32_t pickupDiff(const sim::Pickup& p, const sim::Pickup* b)
     return m;
 }
 
-void writePickup(BinaryWriter& out, const sim::Pickup& p, std::uint32_t m)
+void writePickup(BinaryWriter& out, const sim::Pickup& p, std::uint32_t m, const sim::Pickup*)
 {
     out.writeVarU64(p.id);
     out.writeVarU64(m);
@@ -417,9 +558,10 @@ void writeEntityList(BinaryWriter& out, const std::vector<T>& current, const std
     BinaryWriter body;
     std::size_t changed = 0;
     for (const T& e : current) {
-        const std::uint32_t m = diff(e, findBase(e.id));
+        const T* base = findBase(e.id);
+        const std::uint32_t m = diff(e, base);
         if (m != 0) {
-            write(body, e, m);
+            write(body, e, m, base);
             ++changed;
         }
     }
@@ -650,8 +792,20 @@ std::vector<std::uint8_t> encodeSnapshot(const SnapshotHeader& header, const Wor
     out.writeU32(baseline ? header.baselineTick : 0);
     out.writeU32(header.ackInputSeq);
 
-    writeEntityList(out, snapshot.tanks, baseline ? &baseline->tanks : nullptr, tankDiff, writeTank);
-    writeEntityList(out, snapshot.projectiles, baseline ? &baseline->projectiles : nullptr, projectileDiff,
+    // Compact snapshots send exact values only for the client's own tank and projectiles.
+    const auto exactFor = [&](std::uint32_t tankId) { return !header.compact || (tankId != 0 && tankId == header.exactTank); };
+    const auto tankFields = [&](const sim::Tank& t, const sim::Tank* b) -> std::uint32_t {
+        const bool exact = exactFor(t.id);
+        const std::uint32_t m = exact ? tankDiff(t, b) : compactTankDiff(t, b);
+        return m != 0 && exact ? m | kTankExact : m;
+    };
+    const auto projectileFields = [&](const sim::Projectile& p, const sim::Projectile* b) -> std::uint32_t {
+        const bool exact = exactFor(p.owner);
+        const std::uint32_t m = exact ? projectileDiff(p, b) : compactProjectileDiff(p, b);
+        return m != 0 && exact ? m | kProjExact : m;
+    };
+    writeEntityList(out, snapshot.tanks, baseline ? &baseline->tanks : nullptr, tankFields, writeTank);
+    writeEntityList(out, snapshot.projectiles, baseline ? &baseline->projectiles : nullptr, projectileFields,
                     writeProjectile);
     writeEntityList(out, snapshot.drones, baseline ? &baseline->drones : nullptr, droneDiff, writeDrone);
     writeEntityList(out, snapshot.pickups, baseline ? &baseline->pickups : nullptr, pickupDiff, writePickup);

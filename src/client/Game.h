@@ -12,6 +12,7 @@
 #include "render/Renderer.h"
 #include "sim/Defs.h"
 #include "sim/Map.h"
+#include "sim/Visibility.h"
 #include "sim/World.h"
 #include "ui/Ui.h"
 
@@ -102,6 +103,8 @@ private:
     void draw(const game::ClientView& view);
     void drawTank(const sim::Tank& t);
     void drawHud(const game::ClientView& view, const sim::Tank& player, glm::vec3 aimPoint);
+    [[nodiscard]] game::RadarView currentRadar() const;
+    void drawRadar(const game::ClientView& view, const game::RadarView& radar, const sim::Tank& player, float scale);
     void drawFlags(const game::ClientView& view);
     void fillMatchHud(const game::ClientView& view, const sim::Tank& player);
     [[nodiscard]] bool matchPlaying() const;
@@ -129,6 +132,7 @@ private:
     // Offline.
     std::unique_ptr<sim::World> m_world;
     std::uint32_t m_offlineTankId = 0;
+    sim::Visibility m_offlineVisibility; // offline play builds its own radar
     std::vector<sim::Tank> m_prevTanks;
     std::vector<sim::Projectile> m_prevProjectiles;
 

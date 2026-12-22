@@ -1,6 +1,7 @@
 #include "game/ClientSession.h"
 
 #include "core/Log.h"
+#include "game/Interest.h"
 #include "game/Protocol.h"
 
 #include <glm/common.hpp>
@@ -79,6 +80,10 @@ void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
         if (m_state == State::Playing)
             handleSnapshot(bytes);
         break;
+    case net::MessageType::RadarUpdate:
+        if (m_state == State::Playing)
+            handleRadar(bytes);
+        break;
     case net::MessageType::LoadoutResult:
         if (auto result = net::decodeLoadoutResult(bytes))
             m_loadoutResult = std::move(*result);
@@ -142,6 +147,57 @@ void ClientSession::handleSnapshot(std::span<const std::uint8_t> bytes)
     m_snapshots.push_back(std::move(*snapshot));
     while (m_snapshots.size() > kSnapshotBuffer)
         m_snapshots.pop_front();
+}
+
+void ClientSession::handleRadar(std::span<const std::uint8_t> bytes)
+{
+    auto update = net::decodeRadarUpdate(bytes);
+    if (!update || (!m_radar.empty() && update->tick <= m_radar.back().tick))
+        return; // undecodable, late or duplicate
+    m_radar.push_back(std::move(*update));
+    while (m_radar.size() > 4)
+        m_radar.pop_front();
+}
+
+RadarView toRadarView(const net::RadarUpdate& update)
+{
+    RadarView v;
+    v.valid = true;
+    v.jammed = update.jammed;
+    for (const net::RadarContact& c : update.contacts)
+        v.blips.push_back({c.id, radarPosition(c), radarHeading(c), c.flags});
+    return v;
+}
+
+RadarView ClientSession::radar() const
+{
+    if (m_radar.empty())
+        return {};
+    // The pair of updates around the render time; past the newest, hold it.
+    const double rt = renderTick();
+    const net::RadarUpdate* a = &m_radar.back();
+    const net::RadarUpdate* b = &m_radar.back();
+    if (rt <= m_radar.front().tick)
+        a = b = &m_radar.front();
+    for (std::size_t i = 0; i + 1 < m_radar.size(); ++i)
+        if (m_radar[i].tick <= rt && m_radar[i + 1].tick >= rt) {
+            a = &m_radar[i];
+            b = &m_radar[i + 1];
+        }
+    const float t = b->tick > a->tick ? std::clamp(static_cast<float>((rt - a->tick) / (b->tick - a->tick)), 0.0f, 1.0f)
+                                      : 1.0f;
+    RadarView v = toRadarView(*b);
+    for (RadarBlip& blip : v.blips)
+        for (const net::RadarContact& c : a->contacts)
+            if (c.id == blip.id) {
+                const glm::vec3 from = radarPosition(c);
+                if (glm::distance(from, blip.position) < 10.0f) { // not a respawn
+                    blip.position = glm::mix(from, blip.position, t);
+                    blip.heading = lerpAngle(radarHeading(c), blip.heading, t);
+                }
+                break;
+            }
+    return v;
 }
 
 void ClientSession::reconcile(const WorldSnapshot& snapshot, std::uint32_t ackInputSeq)

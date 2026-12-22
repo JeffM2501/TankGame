@@ -1,6 +1,10 @@
 #include "game/Interest.h"
 
 #include <glm/geometric.hpp>
+#include <glm/gtc/constants.hpp>
+
+#include <algorithm>
+#include <cmath>
 
 namespace tg::game {
 
@@ -37,6 +41,48 @@ sim::Tank filterTank(const sim::Tank& tank, std::uint32_t viewerTank, bool visib
     return t;
 }
 
+namespace {
+
+std::int16_t quantizeRadar(float metres)
+{
+    const float units = std::round(metres / net::kRadarUnit);
+    return static_cast<std::int16_t>(std::clamp(units, -32767.0f, 32767.0f));
+}
+
+} // namespace
+
+net::RadarUpdate buildRadar(const sim::World& world, const sim::Visibility& visibility, std::uint32_t viewerTank)
+{
+    net::RadarUpdate radar;
+    radar.tick = static_cast<std::uint32_t>(world.tickCount());
+    const sim::Tank* viewer = world.findTank(viewerTank);
+    radar.jammed = viewer && viewer->alive && viewer->jammed;
+    for (const sim::RadarContact& c : visibility.radar(viewerTank)) {
+        const sim::Tank* t = world.findTank(c.id);
+        if (!t)
+            continue;
+        net::RadarContact out;
+        out.id = c.id;
+        out.x = quantizeRadar(t->position.x);
+        out.z = quantizeRadar(t->position.z);
+        const float turns = t->hullYaw / glm::two_pi<float>();
+        out.heading = static_cast<std::uint8_t>(static_cast<int>(std::round(turns * 256.0f)) & 0xFF);
+        out.flags = c.flags;
+        radar.contacts.push_back(out);
+    }
+    return radar;
+}
+
+glm::vec3 radarPosition(const net::RadarContact& contact)
+{
+    return {static_cast<float>(contact.x) * net::kRadarUnit, 0.0f, static_cast<float>(contact.z) * net::kRadarUnit};
+}
+
+float radarHeading(const net::RadarContact& contact)
+{
+    return static_cast<float>(contact.heading) / 256.0f * glm::two_pi<float>();
+}
+
 WorldSnapshot filterSnapshot(const WorldSnapshot& full, const sim::World& world, const sim::Visibility& visibility,
                              std::uint32_t viewerTank)
 {
@@ -65,13 +111,8 @@ WorldSnapshot filterSnapshot(const WorldSnapshot& full, const sim::World& world,
     s.tick = full.tick;
     s.tanks.reserve(full.tanks.size());
     for (const sim::Tank& t : full.tanks) {
-        // Until the radar message carries them (milestone 3), marked and sensed
-        // enemies keep their positions so their outlines can be drawn; walls
-        // still hide the tanks themselves.
-        const std::uint8_t contact = visibility.contact(viewerTank, t.id);
-        const bool visible = visibility.visible(viewerTank, t.id) ||
-                             (contact & (sim::kContactMarked | sim::kContactSensed)) != 0;
-        s.tanks.push_back(filterTank(t, viewerTank, visible));
+        // Marked and sensed enemies behind walls come through the radar only.
+        s.tanks.push_back(filterTank(t, viewerTank, visibility.visible(viewerTank, t.id)));
     }
     for (const sim::Projectile& p : full.projectiles)
         if (friendlyTeam(p.owner, p.team) || sees(p.position))

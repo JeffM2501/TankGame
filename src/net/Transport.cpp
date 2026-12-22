@@ -2,6 +2,7 @@
 
 #include "core/FixedTimestep.h"
 #include "core/Log.h"
+#include "net/Messages.h"
 #include "net/Net.h"
 
 #include <enet/enet.h>
@@ -73,9 +74,13 @@ ENetPacket* makePacket(std::span<const std::uint8_t> bytes, bool reliable)
     return enet_packet_create(bytes.data(), bytes.size(), reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
 }
 
-std::uint8_t channelFor(bool reliable)
+std::uint8_t channelFor(std::span<const std::uint8_t> bytes, bool reliable)
 {
-    return reliable ? kChannelReliable : kChannelUnreliable;
+    if (reliable)
+        return kChannelReliable;
+    if (peekType(bytes) == MessageType::RadarUpdate)
+        return kChannelRadar;
+    return kChannelUnreliable;
 }
 
 } // namespace
@@ -150,7 +155,7 @@ void EnetServerTransport::sendNow(std::uint32_t peerId, std::span<const std::uin
 {
     const auto it = m_peers.find(peerId);
     if (it != m_peers.end())
-        enet_peer_send(it->second, channelFor(reliable), makePacket(bytes, reliable));
+        enet_peer_send(it->second, channelFor(bytes, reliable), makePacket(bytes, reliable));
 }
 
 void EnetServerTransport::send(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable)
@@ -263,7 +268,7 @@ void EnetClientTransport::poll(std::vector<TransportEvent>& out, std::uint32_t w
 void EnetClientTransport::sendNow(std::span<const std::uint8_t> bytes, bool reliable)
 {
     if (m_peer && m_connected)
-        enet_peer_send(m_peer, channelFor(reliable), makePacket(bytes, reliable));
+        enet_peer_send(m_peer, channelFor(bytes, reliable), makePacket(bytes, reliable));
 }
 
 void EnetClientTransport::send(std::span<const std::uint8_t> bytes, bool reliable)
