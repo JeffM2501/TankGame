@@ -1,9 +1,11 @@
 {
-  "format": 1,
-  "name": "Proving Ground",
-  "author": "TankGame",
-  "license": "CC0-1.0",
-  "url": "",
+  "format": 2,
+  "header": {
+    "name": "Proving Ground",
+    "author": "TankGame",
+    "license": "CC0-1.0",
+    "url": ""
+  },
   "size": [
     120,
     120
@@ -20,7 +22,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           120,
           5,
@@ -40,7 +43,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           120,
           5,
@@ -60,7 +64,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           2,
           5,
@@ -80,7 +85,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           2,
           5,
@@ -100,7 +106,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           4,
           3,
@@ -120,7 +127,8 @@
         ],
         "yaw": 30
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           4,
           3,
@@ -140,7 +148,8 @@
         ],
         "yaw": 45
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           6,
           3,
@@ -160,7 +169,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           3,
           3,
@@ -180,7 +190,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           16,
           4,
@@ -200,7 +211,8 @@
         ],
         "yaw": 15
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           16,
           4,
@@ -220,7 +232,8 @@
         ],
         "yaw": 90
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           10,
           2.5,
@@ -240,7 +253,8 @@
         ],
         "yaw": -20
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           10,
           2.5,
@@ -260,7 +274,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           4,
           0.3,
@@ -280,7 +295,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           8,
           1.2,
@@ -300,7 +316,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           8,
           2.4,
@@ -320,7 +337,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           2,
           2.5,
@@ -344,7 +362,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           2,
           2.5,
@@ -368,7 +387,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           2,
           2.5,
@@ -392,7 +412,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           2,
           2.5,
@@ -416,7 +437,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           2,
           2.5,
@@ -440,7 +462,8 @@
         ],
         "yaw": 0
       },
-      "box": {
+      "shape": {
+        "type": "box",
         "size": [
           2,
           2.5,

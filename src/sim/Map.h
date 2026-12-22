@@ -1,21 +1,36 @@
 #pragma once
 
-// Map format v1: a list of entities, each with a GUID and optional components.
-// Phase 6 extends this with mesh references, prefabs and the binary wire format.
+// Map format v2: a header, the playable size and a list of entities, each with
+// a GUID and optional components. An entity can instead place a prefab: a
+// JSON file of entities under data/prefabs/, positioned by the instance's
+// transform, with per-child overrides. Prefabs nest. Loading expands them, so
+// the Map holds only plain entities.
 //
 // {
-//   "format": 1, "name": "...", "author": "...", "license": "...", "url": "...",
+//   "format": 2,
+//   "header": { "name": "...", "author": "...", "license": "...", "url": "..." },
 //   "size": [width, depth],            // playable area centred on the origin
 //   "entities": [
 //     { "id": "<guid>", "name": "optional",
 //       "transform": { "position": [x, y, z], "yaw": degrees },
-//       "box": { "size": [w, h, d], "material": "wall" },  // solid; position = bottom centre
+//       "shape": { "type": "box", "size": [w, h, d], "material": "wall" }, // solid; position = bottom centre
 //       "spawn": { "team": 0, "radius": 10 },              // radius: spawn zone for loadout changes
-//       "target": { "hp": 100, "respawn": 3 },             // destructible practice target (needs box)
+//       "target": { "hp": 100, "respawn": 3 },             // destructible practice target (needs a shape)
 //       "pickup": { "type": "armor"|"ammo", "respawn": 20 },  // pickup spawner
-//       "flag": { "team": 0 } }                              // capture-the-flag base (flag + capture zone)
+//       "flag": { "team": 0 } },                             // capture-the-flag base (flag + capture zone)
+//     { "id": "<guid>", "name": "optional", "transform": { ... },
+//       "prefab": { "name": "crates/stack",                  // data/prefabs/crates/stack.json
+//                   "overrides": { "<child guid>": { JSON merge patch of that child } } } }
 //   ]
 // }
+//
+// A prefab file: { "format": 2, "name": "...", "entities": [ ...as above... ] },
+// with transforms relative to the instance. An expanded entity's GUID is
+// derived from the instance's GUID and the child's, so it stays the same when
+// the prefab changes elsewhere; its name is "<instance name>/<child name>".
+//
+// Format v1 (the MVP maps) is still read: header fields at the top level and
+// "box": { "size", "material" } in place of "shape"; it has no prefabs.
 
 #include "core/Guid.h"
 #include "core/Json.h"
@@ -25,8 +40,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace tg::sim {
@@ -36,7 +53,11 @@ struct TransformComponent {
     float yawDegrees = 0.0f;
 };
 
-struct BoxComponent {
+enum class ShapeType : std::uint8_t { Box = 0 };
+
+// A solid collision shape. Its position is the bottom centre.
+struct ShapeComponent {
+    ShapeType type = ShapeType::Box;
     glm::vec3 size{1.0f};
     std::string material = "box";
 };
@@ -65,8 +86,8 @@ struct FlagComponent {
 struct MapEntity {
     Guid id;
     std::string name;
-    TransformComponent transform;
-    std::optional<BoxComponent> box;
+    TransformComponent transform; // world space after loading
+    std::optional<ShapeComponent> shape;
     std::optional<SpawnComponent> spawn;
     std::optional<TargetComponent> target;
     std::optional<PickupComponent> pickup;
@@ -74,7 +95,9 @@ struct MapEntity {
 };
 
 struct Map {
-    inline static constexpr int kFormatVersion = 1;
+    inline static constexpr int kFormatVersion = 2;
+    inline static constexpr int kMaxPrefabDepth = 8;
+    inline static constexpr std::size_t kMaxEntities = 65536;
 
     std::string name;
     std::string author;
@@ -82,9 +105,30 @@ struct Map {
     std::string url;
     glm::vec2 size{200.0f, 200.0f};
     std::vector<MapEntity> entities;
+    std::vector<std::string> prefabs; // names of the prefabs used, sorted
 };
 
+// Returns a prefab's JSON by name, or nullopt with *error set.
+using PrefabSource = std::function<std::optional<Json>(const std::string& name, std::string* error)>;
+
+// Prefab names are relative paths without an extension: letters, digits, '_',
+// '-' and '/' between parts ("crates/stack").
+bool isValidPrefabName(std::string_view name);
+
+// Prefabs as files: <dir>/<name>.json.
+std::filesystem::path prefabFile(const std::filesystem::path& dir, const std::string& name);
+PrefabSource prefabFolder(const std::filesystem::path& dir);
+
+// Parses a map; prefab instances are an error without a source.
 std::optional<Map> parseMap(const Json& json, std::string* error = nullptr);
+std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, std::string* error = nullptr);
+
+// Loads a map file, finding prefabs in the "prefabs" folder next to the map's
+// folder (data/maps/x.json -> data/prefabs/).
 std::optional<Map> loadMapFile(const std::filesystem::path& file, std::string* error = nullptr);
+std::filesystem::path prefabDirForMap(const std::filesystem::path& mapFile);
+
+// The GUID of a prefab child placed by an instance.
+Guid derivedGuid(const Guid& instance, const Guid& child);
 
 } // namespace tg::sim

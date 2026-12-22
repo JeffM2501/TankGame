@@ -1,5 +1,15 @@
 #include "sim/Map.h"
 
+#include "core/Hash.h"
+#include "sim/Collision.h"
+
+#include <glm/trigonometric.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <set>
 #include <unordered_set>
 
 namespace tg::sim {
@@ -13,111 +23,404 @@ bool fail(std::string* error, const std::string& message)
     return false;
 }
 
-bool parseEntity(const Json& j, std::size_t index, MapEntity& e, std::string* error)
+// A prefab instance being expanded: where it sits in the world and what
+// derives its children's ids and names.
+struct Placement {
+    TransformComponent transform; // world space
+    Guid instance;                // null at the map's top level
+    std::string namePrefix;       // "outer/inner/" or empty
+};
+
+// Rotation about Y as rotateY does, exact for quarter turns so mirrored
+// prefab instances line up to the bit.
+glm::vec3 rotateYDegrees(const glm::vec3& v, float degrees)
 {
-    const std::string where = "entity #" + std::to_string(index);
-    if (!j.is_object())
-        return fail(error, where + ": not an object");
+    float r = std::fmod(degrees, 360.0f);
+    if (r < 0.0f)
+        r += 360.0f;
+    float c = 0.0f, s = 0.0f;
+    if (r == 0.0f)
+        c = 1.0f;
+    else if (r == 90.0f)
+        s = 1.0f;
+    else if (r == 180.0f)
+        c = -1.0f;
+    else if (r == 270.0f)
+        s = -1.0f;
+    else
+        return rotateY(v, glm::radians(degrees));
+    return {v.x * c + v.z * s, v.y, -v.x * s + v.z * c};
+}
 
+TransformComponent compose(const TransformComponent& parent, const TransformComponent& local)
+{
+    TransformComponent world;
+    world.position = parent.position + rotateYDegrees(local.position, parent.yawDegrees);
+    world.yawDegrees = parent.yawDegrees + local.yawDegrees;
+    if (parent.yawDegrees != 0.0f) { // keep authored yaws as written; wrap composed ones to (-180, 180]
+        world.yawDegrees = std::fmod(world.yawDegrees, 360.0f);
+        if (world.yawDegrees > 180.0f)
+            world.yawDegrees -= 360.0f;
+        else if (world.yawDegrees <= -180.0f)
+            world.yawDegrees += 360.0f;
+    }
+    return world;
+}
+
+std::optional<Guid> readId(const Json& j, const std::string& where, std::string* error)
+{
     const auto id = j.find("id");
-    if (id == j.end() || !id->is_string())
-        return fail(error, where + ": missing \"id\"");
+    if (id == j.end() || !id->is_string()) {
+        fail(error, where + ": missing \"id\"");
+        return std::nullopt;
+    }
     const auto guid = Guid::parse(id->get<std::string>());
-    if (!guid || guid->isNull())
-        return fail(error, where + ": invalid id");
-    e.id = *guid;
-    e.name = jsonGetOr<std::string>(j, "name", "");
-    const std::string label = e.name.empty() ? where : where + " (" + e.name + ")";
+    if (!guid || guid->isNull()) {
+        fail(error, where + ": invalid id");
+        return std::nullopt;
+    }
+    return guid;
+}
 
-    try {
-        if (const auto t = j.find("transform"); t != j.end()) {
-            // at().get() rather than jsonGetOr so malformed values are reported, not ignored.
-            if (t->contains("position"))
-                e.transform.position = t->at("position").get<glm::vec3>();
-            if (t->contains("yaw"))
-                e.transform.yawDegrees = t->at("yaw").get<float>();
-        }
-        if (const auto b = j.find("box"); b != j.end()) {
-            BoxComponent box;
-            box.size = b->at("size").get<glm::vec3>();
-            box.material = jsonGetOr<std::string>(*b, "material", box.material);
-            if (box.size.x <= 0.0f || box.size.y <= 0.0f || box.size.z <= 0.0f)
-                return fail(error, label + ": box size must be positive");
-            e.box = box;
-        }
-        if (const auto s = j.find("spawn"); s != j.end())
-            e.spawn = SpawnComponent{jsonGetOr(*s, "team", 0), jsonGetOr(*s, "radius", 10.0f)};
-        if (const auto p = j.find("pickup"); p != j.end()) {
-            PickupComponent pickup;
-            const std::string type = p->at("type").get<std::string>();
-            if (type == "armor")
-                pickup.type = PickupType::Armor;
-            else if (type == "ammo")
-                pickup.type = PickupType::Ammo;
-            else
-                return fail(error, label + ": unknown pickup type '" + type + "'");
-            pickup.respawnTime = jsonGetOr(*p, "respawn", pickup.respawnTime);
-            e.pickup = pickup;
-        }
-        if (const auto f = j.find("flag"); f != j.end()) {
-            FlagComponent flag{jsonGetOr(*f, "team", 0)};
-            if (flag.team < 0 || flag.team >= 4)
-                return fail(error, label + ": flag team must be 0-3");
-            e.flag = flag;
-        }
-        if (const auto t = j.find("target"); t != j.end()) {
-            if (!e.box)
-                return fail(error, label + ": target needs a box");
-            TargetComponent target;
-            target.hitPoints = jsonGetOr(*t, "hp", target.hitPoints);
-            target.respawnTime = jsonGetOr(*t, "respawn", target.respawnTime);
-            e.target = target;
-        }
-    } catch (const Json::exception& ex) {
-        return fail(error, label + ": " + ex.what());
+std::optional<TransformComponent> readTransform(const Json& j)
+{
+    TransformComponent t;
+    if (const auto it = j.find("transform"); it != j.end()) {
+        // at().get() rather than jsonGetOr so malformed values are reported, not ignored.
+        if (it->contains("position"))
+            t.position = it->at("position").get<glm::vec3>();
+        if (it->contains("yaw"))
+            t.yawDegrees = it->at("yaw").get<float>();
+    }
+    return t;
+}
+
+// Components of a plain entity (id, name and transform are read by the caller).
+bool parseComponents(const Json& j, const std::string& label, MapEntity& e, std::string* error)
+{
+    if (const auto s = j.find("shape"); s != j.end()) {
+        ShapeComponent shape;
+        const std::string type = jsonGetOr<std::string>(*s, "type", "box");
+        if (type != "box")
+            return fail(error, label + ": unknown shape type '" + type + "'");
+        shape.type = ShapeType::Box;
+        shape.size = s->at("size").get<glm::vec3>();
+        shape.material = jsonGetOr<std::string>(*s, "material", shape.material);
+        if (shape.size.x <= 0.0f || shape.size.y <= 0.0f || shape.size.z <= 0.0f)
+            return fail(error, label + ": shape size must be positive");
+        e.shape = shape;
+    }
+    if (const auto s = j.find("spawn"); s != j.end())
+        e.spawn = SpawnComponent{jsonGetOr(*s, "team", 0), jsonGetOr(*s, "radius", 10.0f)};
+    if (const auto p = j.find("pickup"); p != j.end()) {
+        PickupComponent pickup;
+        const std::string type = p->at("type").get<std::string>();
+        if (type == "armor")
+            pickup.type = PickupType::Armor;
+        else if (type == "ammo")
+            pickup.type = PickupType::Ammo;
+        else
+            return fail(error, label + ": unknown pickup type '" + type + "'");
+        pickup.respawnTime = jsonGetOr(*p, "respawn", pickup.respawnTime);
+        e.pickup = pickup;
+    }
+    if (const auto f = j.find("flag"); f != j.end()) {
+        FlagComponent flag{jsonGetOr(*f, "team", 0)};
+        if (flag.team < 0 || flag.team >= 4)
+            return fail(error, label + ": flag team must be 0-3");
+        e.flag = flag;
+    }
+    if (const auto t = j.find("target"); t != j.end()) {
+        if (!e.shape)
+            return fail(error, label + ": target needs a shape");
+        TargetComponent target;
+        target.hitPoints = jsonGetOr(*t, "hp", target.hitPoints);
+        target.respawnTime = jsonGetOr(*t, "respawn", target.respawnTime);
+        e.target = target;
     }
     return true;
 }
 
-} // namespace
+class Expander {
+public:
+    Expander(const PrefabSource* source, Map& map, std::string* error) : m_source(source), m_map(map), m_error(error)
+    {
+    }
 
-std::optional<Map> parseMap(const Json& json, std::string* error)
+    bool expand(const Json& entities, const Placement& at, const std::string& where)
+    {
+        for (std::size_t i = 0; i < entities.size(); ++i)
+            if (!expandEntity(entities[i], at, where + "entity #" + std::to_string(i)))
+                return false;
+        return true;
+    }
+
+private:
+    bool expandEntity(const Json& j, const Placement& at, const std::string& where)
+    {
+        if (!j.is_object())
+            return fail(m_error, where + ": not an object");
+        const auto localId = readId(j, where, m_error);
+        if (!localId)
+            return false;
+        const std::string localName = jsonGetOr<std::string>(j, "name", "");
+        const std::string label = localName.empty() ? where : where + " (" + localName + ")";
+        const Guid id = at.instance.isNull() ? *localId : derivedGuid(at.instance, *localId);
+        const std::string name = localName.empty() ? std::string() : at.namePrefix + localName;
+
+        try {
+            const auto local = readTransform(j);
+            const TransformComponent world = compose(at.transform, *local);
+            if (const auto p = j.find("prefab"); p != j.end())
+                return expandInstance(j, *p, Placement{world, id, name.empty() ? at.namePrefix : name + "/"}, label);
+
+            MapEntity e;
+            e.id = id;
+            e.name = name;
+            e.transform = world;
+            if (!parseComponents(j, label, e, m_error))
+                return false;
+            return add(std::move(e));
+        } catch (const Json::exception& ex) {
+            return fail(m_error, label + ": " + ex.what());
+        }
+    }
+
+    bool expandInstance(const Json& j, const Json& p, const Placement& at, const std::string& label)
+    {
+        for (const auto& [key, value] : j.items())
+            if (key != "id" && key != "name" && key != "transform" && key != "prefab")
+                return fail(m_error, label + ": a prefab instance can't have \"" + key + "\"");
+        if (!m_source)
+            return fail(m_error, label + ": prefabs are not available here");
+        if (!p.is_object() || !p.contains("name") || !p.at("name").is_string())
+            return fail(m_error, label + ": prefab needs a \"name\"");
+        const std::string prefabName = p.at("name").get<std::string>();
+        if (!isValidPrefabName(prefabName))
+            return fail(m_error, label + ": invalid prefab name '" + prefabName + "'");
+        if (std::find(m_chain.begin(), m_chain.end(), prefabName) != m_chain.end())
+            return fail(m_error, label + ": prefab '" + prefabName + "' contains itself");
+        if (static_cast<int>(m_chain.size()) >= Map::kMaxPrefabDepth)
+            return fail(m_error, label + ": prefabs nested too deeply");
+
+        const Json* prefab = load(prefabName, label);
+        if (!prefab)
+            return false;
+        const Json& children = prefab->at("entities");
+
+        // Overrides: a merge patch per child, keyed by the child's own id.
+        std::map<Guid, const Json*> overrides;
+        if (const auto o = p.find("overrides"); o != p.end()) {
+            if (!o->is_object())
+                return fail(m_error, label + ": \"overrides\" must be an object");
+            std::set<Guid> childIds;
+            for (const Json& c : children)
+                if (c.is_object() && c.contains("id") && c.at("id").is_string())
+                    if (const auto g = Guid::parse(c.at("id").get<std::string>()))
+                        childIds.insert(*g);
+            for (const auto& [key, patch] : o->items()) {
+                const auto g = Guid::parse(key);
+                if (!g || !childIds.contains(*g))
+                    return fail(m_error, label + ": override for '" + key + "', which is not in '" + prefabName + "'");
+                if (!patch.is_object() || patch.contains("id"))
+                    return fail(m_error, label + ": override for '" + key + "' must be an object without \"id\"");
+                overrides[*g] = &patch;
+            }
+        }
+
+        m_chain.push_back(prefabName);
+        const std::string where = "prefab '" + prefabName + "' ";
+        for (std::size_t i = 0; i < children.size(); ++i) {
+            const Json& child = children[i];
+            bool ok = false;
+            const auto childId = child.is_object() && child.contains("id") && child.at("id").is_string()
+                                     ? Guid::parse(child.at("id").get<std::string>())
+                                     : std::nullopt;
+            const auto it = childId ? overrides.find(*childId) : overrides.end();
+            if (it != overrides.end()) {
+                Json patched = child;
+                patched.merge_patch(*it->second);
+                ok = expandEntity(patched, at, where + "entity #" + std::to_string(i));
+            } else {
+                ok = expandEntity(child, at, where + "entity #" + std::to_string(i));
+            }
+            if (!ok) {
+                if (m_error)
+                    *m_error = label + ": " + *m_error;
+                return false;
+            }
+        }
+        m_chain.pop_back();
+        return true;
+    }
+
+    const Json* load(const std::string& name, const std::string& label)
+    {
+        if (const auto it = m_cache.find(name); it != m_cache.end())
+            return &it->second;
+        std::string why;
+        auto json = (*m_source)(name, &why);
+        if (!json) {
+            fail(m_error, label + ": prefab '" + name + "': " + why);
+            return nullptr;
+        }
+        if (!json->is_object() || jsonGetOr(*json, "format", 0) != Map::kFormatVersion) {
+            fail(m_error, label + ": prefab '" + name + "': unsupported format");
+            return nullptr;
+        }
+        if (!json->contains("entities") || !json->at("entities").is_array()) {
+            fail(m_error, label + ": prefab '" + name + "': missing \"entities\" array");
+            return nullptr;
+        }
+        m_map.prefabs.push_back(name);
+        return &m_cache.emplace(name, std::move(*json)).first->second;
+    }
+
+    bool add(MapEntity e)
+    {
+        if (m_map.entities.size() >= Map::kMaxEntities)
+            return fail(m_error, "map: more than " + std::to_string(Map::kMaxEntities) + " entities");
+        if (!m_ids.insert(e.id).second)
+            return fail(m_error, "map: duplicate id " + e.id.toString());
+        m_map.entities.push_back(std::move(e));
+        return true;
+    }
+
+    const PrefabSource* m_source;
+    Map& m_map;
+    std::string* m_error;
+    std::vector<std::string> m_chain;
+    std::map<std::string, Json> m_cache;
+    std::unordered_set<Guid> m_ids;
+};
+
+// v1 -> v2: header fields move into "header", "box" becomes a box "shape".
+std::optional<Json> upgradeV1(const Json& v1, std::string* error)
 {
-    if (!json.is_object()) {
+    Json v2 = v1;
+    v2["format"] = 2;
+    Json header = Json::object();
+    for (const char* key : {"name", "author", "license", "url"})
+        if (v2.contains(key)) {
+            header[key] = v2.at(key);
+            v2.erase(key);
+        }
+    v2["header"] = header;
+    if (v2.contains("entities") && v2.at("entities").is_array())
+        for (Json& e : v2.at("entities")) {
+            if (!e.is_object())
+                continue;
+            if (e.contains("prefab") || e.contains("shape")) {
+                fail(error, "map: format 1 has no prefabs or shapes");
+                return std::nullopt;
+            }
+            if (e.contains("box")) {
+                Json shape = e.at("box");
+                if (shape.is_object())
+                    shape["type"] = "box";
+                e["shape"] = shape;
+                e.erase("box");
+            }
+        }
+    return v2;
+}
+
+std::optional<Map> parse(const Json& input, const PrefabSource* prefabs, std::string* error)
+{
+    if (!input.is_object()) {
         fail(error, "map: root must be an object");
         return std::nullopt;
     }
-    const int format = jsonGetOr(json, "format", 0);
-    if (format != Map::kFormatVersion) {
+    const int format = jsonGetOr(input, "format", 0);
+    std::optional<Json> upgraded;
+    if (format == 1) {
+        upgraded = upgradeV1(input, error);
+        if (!upgraded)
+            return std::nullopt;
+    } else if (format != Map::kFormatVersion) {
         fail(error, "map: unsupported format " + std::to_string(format));
         return std::nullopt;
     }
+    const Json& json = upgraded ? *upgraded : input;
 
     Map map;
-    map.name = jsonGetOr<std::string>(json, "name", "untitled");
-    map.author = jsonGetOr<std::string>(json, "author", "");
-    map.license = jsonGetOr<std::string>(json, "license", "");
-    map.url = jsonGetOr<std::string>(json, "url", "");
-    map.size = jsonGetOr(json, "size", map.size);
+    try {
+        if (const auto h = json.find("header"); h != json.end()) {
+            if (!h->is_object()) {
+                fail(error, "map: \"header\" must be an object");
+                return std::nullopt;
+            }
+            map.name = jsonGetOr<std::string>(*h, "name", "untitled");
+            map.author = jsonGetOr<std::string>(*h, "author", "");
+            map.license = jsonGetOr<std::string>(*h, "license", "");
+            map.url = jsonGetOr<std::string>(*h, "url", "");
+        } else {
+            map.name = "untitled";
+        }
+        map.size = jsonGetOr(json, "size", map.size);
+    } catch (const Json::exception& ex) {
+        fail(error, std::string("map: ") + ex.what());
+        return std::nullopt;
+    }
 
     const auto entities = json.find("entities");
     if (entities == json.end() || !entities->is_array()) {
         fail(error, "map: missing \"entities\" array");
         return std::nullopt;
     }
+    Expander expander(prefabs, map, error);
+    if (!expander.expand(*entities, Placement{}, ""))
+        return std::nullopt;
+    std::sort(map.prefabs.begin(), map.prefabs.end());
+    return map;
+}
 
-    std::unordered_set<Guid> ids;
-    for (std::size_t i = 0; i < entities->size(); ++i) {
-        MapEntity e;
-        if (!parseEntity((*entities)[i], i, e, error))
-            return std::nullopt;
-        if (!ids.insert(e.id).second) {
-            fail(error, "map: duplicate id " + e.id.toString());
+} // namespace
+
+bool isValidPrefabName(std::string_view name)
+{
+    if (name.empty() || name.size() > 128 || name.front() == '/' || name.back() == '/')
+        return false;
+    char previous = 0;
+    for (const char c : name) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
+                        c == '-' || c == '/';
+        if (!ok || (c == '/' && previous == '/'))
+            return false;
+        previous = c;
+    }
+    return true; // no '.' at all, so no ".." either
+}
+
+std::filesystem::path prefabFile(const std::filesystem::path& dir, const std::string& name)
+{
+    return dir / std::filesystem::path(name + ".json");
+}
+
+PrefabSource prefabFolder(const std::filesystem::path& dir)
+{
+    return [dir](const std::string& name, std::string* error) -> std::optional<Json> {
+        if (!isValidPrefabName(name)) {
+            fail(error, "invalid prefab name");
             return std::nullopt;
         }
-        map.entities.push_back(std::move(e));
-    }
-    return map;
+        return loadJsonFile(prefabFile(dir, name), error);
+    };
+}
+
+std::optional<Map> parseMap(const Json& json, std::string* error)
+{
+    return parse(json, nullptr, error);
+}
+
+std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, std::string* error)
+{
+    return parse(json, &prefabs, error);
+}
+
+std::filesystem::path prefabDirForMap(const std::filesystem::path& mapFile)
+{
+    return mapFile.parent_path().parent_path() / "prefabs";
 }
 
 std::optional<Map> loadMapFile(const std::filesystem::path& file, std::string* error)
@@ -125,10 +428,29 @@ std::optional<Map> loadMapFile(const std::filesystem::path& file, std::string* e
     const auto json = loadJsonFile(file, error);
     if (!json)
         return std::nullopt;
-    auto map = parseMap(*json, error);
+    auto map = parseMap(*json, prefabFolder(prefabDirForMap(file)), error);
     if (!map && error)
         *error = file.filename().string() + ": " + *error;
     return map;
+}
+
+Guid derivedGuid(const Guid& instance, const Guid& child)
+{
+    std::array<std::uint8_t, 32> bytes{};
+    const std::uint64_t parts[4] = {instance.hi, instance.lo, child.hi, child.lo};
+    for (int p = 0; p < 4; ++p)
+        for (int b = 0; b < 8; ++b)
+            bytes[static_cast<std::size_t>(p * 8 + b)] = static_cast<std::uint8_t>(parts[p] >> (56 - 8 * b));
+    const ContentHash h = hashBytes(bytes);
+    Guid g;
+    for (int b = 0; b < 8; ++b) {
+        g.hi = (g.hi << 8) | h.bytes[static_cast<std::size_t>(b)];
+        g.lo = (g.lo << 8) | h.bytes[static_cast<std::size_t>(8 + b)];
+    }
+    // Mark it as an RFC 4122 version 4 (random) GUID, like generated ones.
+    g.hi = (g.hi & ~0xF000ull) | 0x4000ull;
+    g.lo = (g.lo & ~(0xC0ull << 56)) | (0x80ull << 56);
+    return g;
 }
 
 } // namespace tg::sim

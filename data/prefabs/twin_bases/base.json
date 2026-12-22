@@ -1,0 +1,274 @@
+{
+  "format": 2,
+  "name": "Twin Bases base",
+  "entities": [
+    {
+      "id": "0d716e5b-edbd-4bf9-b9f5-1389008f137b",
+      "name": "base back wall",
+      "transform": {
+        "position": [
+          -6,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          2,
+          3,
+          26
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "4b414896-bac7-4fd0-8ad4-6d17fed90f99",
+      "name": "base north wall",
+      "transform": {
+        "position": [
+          0,
+          0,
+          12
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          12,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "e97c43d6-5d6e-4b98-ab0b-72d21ae148ba",
+      "name": "base south wall",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -12
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          12,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "d7cb15e5-47ef-4675-a2b7-a09a26f53725",
+      "name": "flag",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "flag": {
+        "team": 0
+      }
+    },
+    {
+      "id": "fa666bc5-7d1c-47d0-bf83-b715344b4dc5",
+      "name": "spawn south",
+      "transform": {
+        "position": [
+          12,
+          0,
+          -6
+        ],
+        "yaw": 90
+      },
+      "spawn": {
+        "team": 0,
+        "radius": 14
+      }
+    },
+    {
+      "id": "1a7edd59-bbe6-47e1-a432-3cb31fc2bcd7",
+      "name": "spawn north",
+      "transform": {
+        "position": [
+          12,
+          0,
+          6
+        ],
+        "yaw": 90
+      },
+      "spawn": {
+        "team": 0,
+        "radius": 14
+      }
+    },
+    {
+      "id": "d92c1135-a6eb-4850-ae7e-53cdd589c360",
+      "name": "base armor",
+      "transform": {
+        "position": [
+          -3,
+          0,
+          8
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "5d06e5a8-926f-4843-bacf-7f80cc64118d",
+      "name": "base ammo",
+      "transform": {
+        "position": [
+          -3,
+          0,
+          -8
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "ammo",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "99304cca-6121-4213-bc41-dd057f80b334",
+      "name": "pillar north",
+      "transform": {
+        "position": [
+          18,
+          0,
+          22
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          3,
+          4,
+          3
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "56981206-7cd8-4a5b-b6bf-b19a6e003828",
+      "name": "pillar south",
+      "transform": {
+        "position": [
+          18,
+          0,
+          -22
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          3,
+          4,
+          3
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "7c31c322-81b2-476a-bf81-1631188384e0",
+      "name": "lane wall north",
+      "transform": {
+        "position": [
+          34,
+          0,
+          26
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          14,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "183aacc9-9311-4c0b-92e5-c837daace731",
+      "name": "lane wall south",
+      "transform": {
+        "position": [
+          34,
+          0,
+          -26
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          14,
+          3,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "5afaf7e1-9fde-440e-bd0e-b8468842e9fe",
+      "name": "crate",
+      "transform": {
+        "position": [
+          48,
+          0,
+          -10
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          4,
+          2.5,
+          4
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "df890b26-1fa0-4dfc-9756-5a12f1966e5e",
+      "name": "crate 2",
+      "transform": {
+        "position": [
+          48,
+          0,
+          10
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          3,
+          2,
+          6
+        ],
+        "material": "box"
+      }
+    }
+  ]
+}

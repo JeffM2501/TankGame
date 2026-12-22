@@ -1,5 +1,7 @@
 #include "game/Protocol.h"
 
+#include "sim/Map.h"
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -60,6 +62,13 @@ std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir,
     for (const auto& f : sim::defsFiles())
         files.push_back(dataDir / f);
     files.push_back(mapFile);
+    // The prefabs the map places are part of it.
+    const auto map = sim::loadMapFile(mapFile);
+    if (!map)
+        return std::nullopt;
+    const auto prefabDir = sim::prefabDirForMap(mapFile);
+    for (const std::string& name : map->prefabs)
+        files.push_back(sim::prefabFile(prefabDir, name));
     std::vector<std::uint8_t> all;
     for (const auto& file : files) {
         std::ifstream in(file, std::ios::binary);

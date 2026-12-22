@@ -22,7 +22,8 @@ sim::TankInput toTankInput(const net::InputFrame& frame);
 net::WireLoadout toWire(const sim::Loadout& loadout);
 sim::Loadout fromWire(const net::WireLoadout& loadout);
 
-// Hash of everything client and server must agree on: defs files + map file.
+// Hash of everything client and server must agree on: defs files, the map file
+// and the prefab files it places.
 std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const std::filesystem::path& mapFile);
 
 } // namespace tg::game

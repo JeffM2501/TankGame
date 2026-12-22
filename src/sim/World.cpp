@@ -142,8 +142,8 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
     for (std::size_t i = 0; i < m_map.entities.size(); ++i) {
         const MapEntity& e = m_map.entities[i];
         const float yaw = glm::radians(e.transform.yawDegrees);
-        if (e.box) {
-            const auto box = CollisionBox::fromSize(e.transform.position, e.box->size, yaw);
+        if (e.shape) {
+            const auto box = CollisionBox::fromSize(e.transform.position, e.shape->size, yaw);
             if (e.target) {
                 Target t;
                 t.entity = e.id;
@@ -152,7 +152,7 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
                 t.respawnTime = e.target->respawnTime;
                 m_targets.push_back(t);
             } else {
-                m_solids.push_back(SolidBox{e.id, box, e.box->material});
+                m_solids.push_back(SolidBox{e.id, box, e.shape->material});
             }
         }
         if (e.spawn)

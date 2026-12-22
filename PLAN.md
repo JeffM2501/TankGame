@@ -181,11 +181,91 @@ sight before shooting.
 *Not in Phase 5:* spectators who see everything, hearing hidden tanks' engines,
 fog or night lighting, a view-frustum cut (turning the camera is too fast for it).
 
-**Phase 6 — Maps, prefabs and assets**
+**Phase 6 — Maps, prefabs and assets** (planned in detail below)
 - Full entity-component map schema: GUIDs, mesh references, collision volumes, prefabs (nested).
 - Map compiler (JSON → binary) and a map header (name, author, license, URL).
 - Content-hash asset cache on the client, with on-demand download when joining a room.
 - Dynamic map elements: triggers, animated/moving geometry (server authoritative).
+
+*Decisions:* maps keep boxes for blockout and add props: glTF models whose
+collision is a few authored primitives, never the render mesh. Collision shapes
+are yawed boxes, ramps (wedges tanks drive up) and cylinders. Missing content
+downloads from the game server itself over ENet. Dynamic elements are movers
+(doors, lifts, platforms on fixed paths) and trigger zones; no teleporters yet.
+
+*Rules:*
+- **Source and compiled forms**: maps and prefabs are written as readable JSON
+  (the editor in Phase 10 writes the same files). The server compiles a map to
+  one binary file with prefabs expanded and every referenced asset listed by
+  content hash; that file is what clients download and load.
+- **Prefabs**: a prefab is a JSON file of entities, placed in a map (or another
+  prefab) by an instance with its own transform and optional per-field
+  overrides. Expanded entities get GUIDs derived from the instance and child
+  GUIDs, so they stay stable when a prefab is edited. Cycles are an error.
+- **Collision is simple and repeatable**: every solid shape is a box, ramp or
+  cylinder with a yaw. Movement, projectiles, line of sight and bots use the
+  same shapes on server and client, so prediction stays exact. A model's
+  collision comes from primitives authored in the glTF (named nodes or extras)
+  or from shapes in its prefab.
+- **Content by hash**: the server announces a manifest (map, defs and each
+  model or texture: BLAKE3 hash and size). The client loads what its cache
+  already has, downloads the rest from the server, checks every hash, and only
+  then joins. Clients no longer need identical data folders to play.
+- **Movers are functions of time**: a mover's pose is computed from the tick
+  (and, for triggered movers, the tick it started), so the snapshot carries
+  only when a mover starts, and prediction places it exactly. Tanks ride
+  platforms and are pushed by movers; a mover never crushes (it stops).
+- **Triggers** are zones (any shape) that raise enter and leave events with
+  the tank and its team. In Phase 6 they can start movers (a door opens for its
+  own team); Phase 7 scripts get the same events.
+
+*Milestones:*
+1. **Map format v2 and prefabs**: component-based schema (transform, shape,
+   model, spawn, flag, pickup, target, mover, trigger), the map header, prefab
+   files under `data/prefabs/`, nested instances with overrides, stable derived
+   GUIDs, and an upgrade path that loads v1 maps. Tests for expansion, GUIDs,
+   overrides and cycles.
+   ✅ Done (Windows and Linux). `sim/Map` reads format 2 (a `header`, `shape`
+   components) and still reads format 1. Prefab instances (`"prefab": {"name",
+   "overrides"}`) expand at load: children are placed by the instance's
+   transform (quarter turns exact, so mirrored copies line up to the bit), get
+   GUIDs derived from instance and child, and names "instance/child".
+   Overrides are JSON merge patches keyed by the child's id, so they reach
+   nested prefabs too. Cycles, missing prefabs, unknown override targets, bad
+   names (no paths out of `data/prefabs/`) and nesting deeper than 8 are
+   errors. The content hash covers the prefabs a map uses. Both shipped maps
+   are format 2; Twin Bases is now one base prefab (`twin_bases/base`) placed
+   twice, the blue copy turned and overridden to team 1, which makes the map
+   exactly point-symmetric (the blue base's armor and ammo swapped sides).
+   Tests in `tests/test_map.cpp`.
+2. **Ramps and cylinders**: the movement controller takes its floor from the
+   surface height under the tank (ramps give a slope, with a maximum climbable
+   angle), pushes out of cylinders and the high sides of ramps; projectile
+   sweeps, line of sight and visibility handle all three shapes. A spatial grid
+   for the static shapes, since props multiply them. Movement and prediction
+   tests on slopes; bots learn to drive up ramps (or route around them).
+3. **Props**: a `model` component (a glb plus tint), collision primitives read
+   from the glTF, and the renderer drawing static props, instanced. A small set
+   of placeholder props (crates, barriers, a tower, a ramp) made in Blender.
+4. **Map compiler**: `tools/mapc` (and the same code in the server at start-up)
+   turns map JSON into the binary map: expanded, validated, with the asset
+   manifest. The client and tests load the binary form.
+5. **Content download and cache**: the manifest in the welcome message, a cache
+   folder keyed by hash, chunked transfer on its own reliable ENet channel with
+   a rate limit so it can't starve snapshots, hash checks, size limits, and a
+   loading screen with progress. Protocol version bump. Tests over a lossy fake
+   link, including a corrupt or oversized file.
+6. **Movers and triggers**: paths of keyframes (position and yaw, looping,
+   ping-pong or triggered), riding and pushing, movers in line of sight,
+   projectiles and the radar's map drawing; trigger zones with team filters
+   that start movers. Snapshot support and prediction tests.
+7. **Content and playtest**: rework `twin_bases` with ramps and props and add a
+   map that uses lifts, doors and triggers; check the 32-player load test still
+   holds (it now includes the grid and movers); a playtest.
+
+*Not in Phase 6:* teleporters, collision from render meshes, terrain
+(heightmaps), destructible map geometry beyond today's practice targets,
+downloads over HTTP, and the map editor (Phase 10).
 
 **Phase 7 — Node-graph scripting**
 - Graph format (JSON), compiled to a compact server-side VM/interpreter.
@@ -240,6 +320,10 @@ Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accesso
 | CTF flag carriers | Always on every radar |
 | Firing (Phase 5) | Reveals a hidden shooter: on enemy radar for about 2 s, and heard by enemies within about 60 m |
 | Jamming (Phase 5) | Hides you and nearby teammates from enemy radar (unless seen directly); jammed enemies lose sensors and lock-ons and get radar static |
+| Map geometry (Phase 6) | Boxes for blockout plus glTF props; collision from authored primitives, never render meshes |
+| Collision shapes (Phase 6) | Yawed boxes, ramps and cylinders |
+| Content download (Phase 6) | From the game server over ENet, cached on the client by content hash |
+| Dynamic map elements (Phase 6) | Movers (doors, lifts, platforms) and trigger zones; no teleporters yet |
 | Audio | Basic positional SFX in the MVP (SDL3 audio + a small mixer, placeholder sounds). No music yet |
 | Script format | Node graphs saved as readable JSON files, edited visually. No separate text language |
 | Hosting | Self-hosted Linux VPS for official game servers and the central service, deployed as Docker images |
