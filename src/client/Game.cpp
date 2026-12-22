@@ -185,16 +185,18 @@ Game::~Game()
         m_transport->disconnect();
 }
 
-bool Game::loadMap(const std::string& name, std::optional<sim::Map>& map, std::filesystem::path* path,
-                   std::string* error)
+bool Game::loadMap(const std::string& name, std::optional<sim::CompiledMap>& map, std::string* error)
 {
-    std::filesystem::path mapPath = name;
-    if (!mapPath.has_extension())
-        mapPath = m_dataDir / "maps" / (name + ".json");
-    map = sim::loadMapFile(mapPath, error);
-    if (path)
-        *path = mapPath;
-    return map.has_value();
+    map = sim::loadMap(sim::resolveMapPath(m_dataDir, name), error);
+    if (!map)
+        return false;
+    // The props are drawn from our own model files; say if they aren't the ones the map was compiled with.
+    for (const sim::AssetRef& asset : map->map.assets) {
+        const auto hash = hashFile(sim::modelFile(m_dataDir / "models", asset.name));
+        if (!hash || *hash != asset.hash)
+            TG_WARN("model '{}' is missing or differs from the one map '{}' was compiled with", asset.name, name);
+    }
+    return true;
 }
 
 std::optional<sim::Loadout> Game::buildLoadout(std::string* error) const
@@ -275,9 +277,10 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
         if (!connect(error))
             return false;
     } else {
-        std::optional<sim::Map> map;
-        if (!loadMap(options.map, map, nullptr, error))
+        std::optional<sim::CompiledMap> compiled;
+        if (!loadMap(options.map, compiled, error))
             return false;
+        const sim::Map* map = &compiled->map;
         sim::WorldRules rules; // practice: no match rules
         if (!options.mode.empty()) {
             const auto mode = sim::parseMode(options.mode);
@@ -369,16 +372,15 @@ bool Game::connect(std::string* error)
 
     // The server tells us the map; our copy of the data must match its exactly.
     const net::Welcome& welcome = m_session->welcome();
-    std::optional<sim::Map> map;
-    std::filesystem::path mapPath;
-    if (!loadMap(welcome.mapName, map, &mapPath, error))
+    std::optional<sim::CompiledMap> map;
+    if (!loadMap(welcome.mapName, map, error))
         return false;
-    const auto hash = game::hashGameContent(m_dataDir, mapPath);
+    const auto hash = game::hashGameContent(m_dataDir, *map);
     if (!hash || *hash != welcome.contentHash) {
         *error = "game data differs from the server's (map '" + welcome.mapName + "')";
         return false;
     }
-    m_session->start(*map);
+    m_session->start(map->map);
     m_clock = FixedTimestep(static_cast<double>(welcome.tickRate));
     TG_INFO("joined as client {}, tank {} ({} teams{})", welcome.clientId, welcome.tankId, int{welcome.teams},
             welcome.friendlyFire ? ", friendly fire" : "");

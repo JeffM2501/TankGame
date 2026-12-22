@@ -48,8 +48,13 @@ glm::vec3 rotateYDegrees(const glm::vec3& v, float degrees)
         c = -1.0f;
     else if (r == 270.0f)
         s = -1.0f;
-    else
-        return rotateY(v, glm::radians(degrees));
+    else {
+        // C libraries disagree on sin and cos in the last bit; rounding to
+        // 0.1 mm makes a compiled map the same bytes on every platform.
+        const glm::vec3 turned = rotateY(v, glm::radians(degrees));
+        const auto round = [](float x) { return static_cast<float>(std::round(static_cast<double>(x) * 10000.0) / 10000.0); };
+        return {round(turned.x), turned.y, round(turned.z)};
+    }
     return {v.x * c + v.z * s, v.y, -v.x * s + v.z * c};
 }
 
@@ -425,10 +430,120 @@ std::optional<Map> parse(const Json& input, const PrefabSource* prefabs, const M
         return std::nullopt;
     std::sort(map.prefabs.begin(), map.prefabs.end());
     std::sort(map.models.begin(), map.models.end());
+    if (!validateMap(map, error))
+        return std::nullopt;
     return map;
 }
 
+bool finite(float v)
+{
+    return std::isfinite(v);
+}
+
+bool finite(const glm::vec3& v)
+{
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+bool validPosition(const glm::vec3& p)
+{
+    return finite(p) && std::abs(p.x) <= Map::kMaxCoordinate && std::abs(p.y) <= Map::kMaxCoordinate &&
+           std::abs(p.z) <= Map::kMaxCoordinate;
+}
+
+bool validTransform(const TransformComponent& t)
+{
+    return validPosition(t.position) && finite(t.yawDegrees) && std::abs(t.yawDegrees) <= 3600.0f;
+}
+
+bool validShape(const ShapeComponent& s, const std::string& label, std::string* error)
+{
+    if (static_cast<int>(s.type) > static_cast<int>(ShapeType::Cylinder))
+        return fail(error, label + ": unknown shape type");
+    if (!finite(s.size) || s.size.x <= 0.0f || s.size.y <= 0.0f || s.size.z <= 0.0f ||
+        s.size.x > Map::kMaxCoordinate || s.size.y > Map::kMaxCoordinate || s.size.z > Map::kMaxCoordinate)
+        return fail(error, label + ": shape size must be positive");
+    if (s.type == ShapeType::Cylinder && s.size.x != s.size.z)
+        return fail(error, label + ": a cylinder must be round");
+    if (s.material.size() > Map::kMaxNameLength)
+        return fail(error, label + ": material name too long");
+    return true;
+}
+
+bool validTime(float t)
+{
+    return finite(t) && t >= 0.0f && t <= 86400.0f;
+}
+
 } // namespace
+
+bool validateMap(const Map& map, std::string* error)
+{
+    if (map.name.size() > Map::kMaxNameLength || map.author.size() > Map::kMaxTextLength ||
+        map.license.size() > Map::kMaxTextLength || map.url.size() > Map::kMaxTextLength)
+        return fail(error, "map: header text too long");
+    if (!std::isfinite(map.size.x) || !std::isfinite(map.size.y) || map.size.x <= 0.0f || map.size.y <= 0.0f ||
+        map.size.x > 2.0f * Map::kMaxCoordinate || map.size.y > 2.0f * Map::kMaxCoordinate)
+        return fail(error, "map: size must be positive");
+    if (map.entities.size() > Map::kMaxEntities)
+        return fail(error, "map: more than " + std::to_string(Map::kMaxEntities) + " entities");
+    const auto sortedUnique = [](const std::vector<std::string>& names) {
+        for (std::size_t i = 0; i < names.size(); ++i)
+            if (!isValidPrefabName(names[i]) || (i > 0 && !(names[i - 1] < names[i])))
+                return false;
+        return true;
+    };
+    if (!sortedUnique(map.prefabs) || !sortedUnique(map.models))
+        return fail(error, "map: bad prefab or model list");
+
+    std::unordered_set<Guid> ids;
+    for (std::size_t i = 0; i < map.entities.size(); ++i) {
+        const MapEntity& e = map.entities[i];
+        const std::string label = "map: entity " + (e.name.empty() ? "#" + std::to_string(i) : "'" + e.name + "'");
+        if (e.id.isNull() || !ids.insert(e.id).second)
+            return fail(error, label + ": null or duplicate id");
+        if (e.name.size() > Map::kMaxNameLength)
+            return fail(error, label + ": name too long");
+        if (!validTransform(e.transform))
+            return fail(error, label + ": bad transform");
+        if (e.shape && !validShape(*e.shape, label, error))
+            return false;
+        if (e.spawn && (e.spawn->team < 0 || e.spawn->team >= 4 || !finite(e.spawn->radius) ||
+                        e.spawn->radius < 0.0f || e.spawn->radius > Map::kMaxCoordinate))
+            return fail(error, label + ": spawn team must be 0-3 and radius non-negative");
+        if (e.target) {
+            if (!e.shape || e.shape->type != ShapeType::Box)
+                return fail(error, label + ": target needs a box shape");
+            if (e.model)
+                return fail(error, label + ": a target can't have a model");
+            if (!finite(e.target->hitPoints) || e.target->hitPoints <= 0.0f || e.target->hitPoints > 1.0e6f ||
+                !validTime(e.target->respawnTime))
+                return fail(error, label + ": bad target values");
+        }
+        if (e.pickup && (static_cast<int>(e.pickup->type) > static_cast<int>(PickupType::Ammo) ||
+                         !validTime(e.pickup->respawnTime)))
+            return fail(error, label + ": bad pickup");
+        if (e.flag && (e.flag->team < 0 || e.flag->team >= 4))
+            return fail(error, label + ": flag team must be 0-3");
+        if (e.model) {
+            const ModelComponent& m = *e.model;
+            if (!std::binary_search(map.models.begin(), map.models.end(), m.name))
+                return fail(error, label + ": model '" + m.name + "' is not in the map's model list");
+            if (!finite(m.tint) || m.tint.x < 0.0f || m.tint.y < 0.0f || m.tint.z < 0.0f || m.tint.x > 16.0f ||
+                m.tint.y > 16.0f || m.tint.z > 16.0f)
+                return fail(error, label + ": bad model tint");
+            if (m.colliders.size() > kMaxModelColliders || (!m.collision && !m.colliders.empty()))
+                return fail(error, label + ": bad model colliders");
+            for (const PlacedShape& c : m.colliders) {
+                if (!validTransform(c.transform))
+                    return fail(error, label + ": bad collider transform");
+                if (!validShape(c.shape, label + " collider", error))
+                    return false;
+            }
+        }
+    }
+    return true;
+}
 
 bool isValidPrefabName(std::string_view name)
 {

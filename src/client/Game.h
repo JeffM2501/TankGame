@@ -12,6 +12,7 @@
 #include "render/Renderer.h"
 #include "sim/Defs.h"
 #include "sim/Map.h"
+#include "sim/MapBinary.h"
 #include "sim/Visibility.h"
 #include "sim/World.h"
 #include "ui/Ui.h"
@@ -81,8 +82,7 @@ private:
     };
 
     bool connect(std::string* error);
-    bool loadMap(const std::string& name, std::optional<sim::Map>& map, std::filesystem::path* path,
-                 std::string* error);
+    bool loadMap(const std::string& name, std::optional<sim::CompiledMap>& map, std::string* error);
     std::optional<sim::Loadout> buildLoadout(std::string* error) const;
     void requestLoadout(const sim::Loadout& loadout, const std::string& label);
     void toggleLoadoutScreen();

@@ -169,7 +169,8 @@ TEST_CASE("Prefabs: placement, derived ids and names")
     CHECK(named(*twice, "post").id == derivedGuid(*Guid::parse(otherId), *Guid::parse(kPostId)));
     CHECK(named(*twice, "post").id != post.id);
     const glm::vec3 turned = named(*twice, "post").transform.position;
-    CHECK(glm::distance(turned, glm::vec3(-10.0f + 2.0f * 0.70710678f, 0.0f, -2.0f * 0.70710678f)) < 1e-5f);
+    // Off quarter turns placement rounds to 0.1 mm (so compiled maps match across platforms).
+    CHECK(glm::distance(turned, glm::vec3(-10.0f + 2.0f * 0.70710678f, 0.0f, -2.0f * 0.70710678f)) < 1e-4f);
 
     // Derived ids look like generated ones and depend on both parts.
     const Guid d = derivedGuid(*Guid::parse(instId), *Guid::parse(kPostId));

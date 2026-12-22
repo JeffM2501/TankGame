@@ -4,6 +4,7 @@
 
 #include "core/Hash.h"
 #include "net/Messages.h"
+#include "sim/MapBinary.h"
 #include "sim/World.h"
 
 #include <filesystem>
@@ -22,8 +23,8 @@ sim::TankInput toTankInput(const net::InputFrame& frame);
 net::WireLoadout toWire(const sim::Loadout& loadout);
 sim::Loadout fromWire(const net::WireLoadout& loadout);
 
-// Hash of everything client and server must agree on: defs files, the map file
-// and the prefab and model files it places (models carry colliders).
-std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const std::filesystem::path& mapFile);
+// Hash of everything client and server must agree on: the defs files and the
+// compiled map, whose manifest carries the hash of every model it places.
+std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const sim::CompiledMap& map);
 
 } // namespace tg::game

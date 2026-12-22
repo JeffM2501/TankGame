@@ -293,6 +293,28 @@ downloads from the game server itself over ENet. Dynamic elements are movers
 4. **Map compiler**: `tools/mapc` (and the same code in the server at start-up)
    turns map JSON into the binary map: expanded, validated, with the asset
    manifest. The client and tests load the binary form.
+   ✅ Done (Windows and Linux). `sim/MapBinary` encodes a parsed map (header,
+   size, prefabs used, every entity and component, model colliders already
+   placed) after a manifest of the model files it uses (kind, name, size,
+   BLAKE3 hash). Compiling decodes its own output, so servers, clients and
+   tests always run the map as read back from its bytes. Decoding treats the
+   bytes as hostile: limits on every count and string, no trailing bytes, and
+   `sim::validateMap` (finite, in-range values, unique ids, teams 0-3, round
+   cylinders, targets only on boxes, models only from the manifest), which
+   JSON parsing now ends with too. Compiling is deterministic across
+   platforms: placement off quarter turns rounds to 0.1 mm, since C libraries
+   differ in the last bit of sin and cos (both shipped maps compile to the
+   same bytes on Windows and Linux). The content hash is now the defs files
+   plus the compiled map, which carries each model's hash, so prefab files no
+   longer need hashing. `mapc` compiles (`mapc twin_bases` writes
+   `twin_bases.tgmap`), checks (`--check`) and prints maps (`--info`); the
+   server and client take a `.tgmap` for `--map`, and the client warns when
+   its model files differ from the manifest. Proving Ground compiles to
+   3.5 KB, Twin Bases to 2.6 KB. Tests in `tests/test_mapbinary.cpp`: every
+   component round-trips, both shipped maps compile to what the JSON loader
+   gives (the same world, a manifest matching the files, the same bytes
+   twice), `.tgmap` files load as they are, and truncated, padded, corrupted
+   (every byte flipped three ways) and out-of-range input is rejected.
 5. **Content download and cache**: the manifest in the welcome message, a cache
    folder keyed by hash, chunked transfer on its own reliable ENet channel with
    a rate limit so it can't starve snapshots, hash checks, size limits, and a

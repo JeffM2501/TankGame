@@ -53,6 +53,8 @@ client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
 
 # both accept a network-condition simulator (applied in each direction):
        [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]
+mapc MAP [-o FILE]                 # compile a map (a name in data/maps/ or a .json file) to a .tgmap
+mapc --check MAP... | --info MAP   # compile without writing / print a map's contents, manifest and hash
 editor file.json ...               # placeholder: validates JSON files
 tests                              # doctest unit tests
 ```
@@ -65,6 +67,9 @@ client --connect 127.0.0.1 --preset sniper
 
 server --map twin_bases --mode ctf --bots 7     # capture the flag
 ```
+`--map` takes a name in `data/maps/`, a `.json` map (compiled at start-up) or a
+`.tgmap` compiled by `mapc`. Server and client must agree on the defs and the
+compiled map, model hashes included.
 Without `--preset`, the client uses the chosen chassis' starter build, with any
 `--main/--alt/--active/--passive` overrides; the build must pass the slot rules
 (ids are the keys in `data/defs/weapons.json` and `accessories.json`). Bots cycle
@@ -148,12 +153,13 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | Path | Contents |
 |---|---|
 | `src/core` | Logging, GUIDs, binary streams, JSON helpers, BLAKE3 content hashes, fixed timestep |
-| `src/sim` | Shared simulation: defs, map loading (prefabs, model colliders), collision, tanks, projectiles, targets, game modes and flags |
+| `src/sim` | Shared simulation: defs, map loading (prefabs, model colliders), compiled binary maps, collision, tanks, projectiles, targets, game modes and flags |
 | `src/render` | SDL_GPU renderer, glTF model loading, HLSL shaders |
 | `src/ui` | RmlUi integration: HUD panel, message feed, match bar, scoreboard, loadout screen |
 | `src/audio` | Positional sound: software mixer on an SDL3 audio stream, synthesized placeholder sounds |
 | `src/net` | Protocol messages, ENet transports and the link simulator |
 | `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots, loadout editor rules |
 | `src/server`, `src/client`, `src/editor` | Applications |
+| `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tests/` | Unit tests |
 | `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15, RmlUi 6.3, FreeType 2.15.0 (see each `TANKGAME.md` for trims and patches) |

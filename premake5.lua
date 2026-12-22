@@ -247,6 +247,14 @@ project "client"
     useSDL3()
     useCore()
 
+-- Map compiler: map JSON -> the binary map (sim/MapBinary.h).
+project "mapc"
+    kind "ConsoleApp"
+    warnings "Extra"
+    files { "tools/mapc/**.h", "tools/mapc/**.cpp" }
+    links { "sim" }
+    useCore()
+
 project "editor"
     kind "ConsoleApp"
     warnings "Extra"

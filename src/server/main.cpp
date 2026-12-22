@@ -131,15 +131,17 @@ int main(int argc, char** argv)
     }
     std::string error;
     const auto defs = tg::sim::loadDefs(*dataDir, &error);
-    std::filesystem::path mapPath = opt.map;
-    if (!mapPath.has_extension())
-        mapPath = *dataDir / "maps" / (opt.map + ".json");
-    const auto map = defs ? tg::sim::loadMapFile(mapPath, &error) : std::nullopt;
-    const auto contentHash = map ? tg::game::hashGameContent(*dataDir, mapPath) : std::nullopt;
-    if (!map || !contentHash) {
+    // A JSON map is compiled here; a .tgmap file is already compiled.
+    const std::filesystem::path mapPath = tg::sim::resolveMapPath(*dataDir, opt.map);
+    const auto compiled = defs ? tg::sim::loadMap(mapPath, &error) : std::nullopt;
+    const auto contentHash = compiled ? tg::game::hashGameContent(*dataDir, *compiled) : std::nullopt;
+    if (!compiled || !contentHash) {
         TG_ERROR("{}", error.empty() ? "cannot hash game content" : error);
         return 1;
     }
+    const tg::sim::Map* map = &compiled->map;
+    TG_INFO("compiled map: {} bytes, {} assets, hash {}", compiled->bytes.size(), map->assets.size(),
+            compiled->hash.toHex().substr(0, 16));
 
     // Mode and teams: free-for-all has one team, the team modes 2-4.
     tg::sim::GameMode mode = opt.teams == 1 ? tg::sim::GameMode::FreeForAll : tg::sim::GameMode::TeamDeathmatch;

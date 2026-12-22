@@ -9,6 +9,7 @@
 #include "game/ServerRoom.h"
 #include "game/Snapshot.h"
 #include "net/Net.h"
+#include "sim/MapBinary.h"
 
 #include <doctest/doctest.h>
 
@@ -46,10 +47,11 @@ const GameData& gameData()
         auto defs = sim::loadDefs(d.dataDir, &error);
         REQUIRE_MESSAGE(defs, error);
         d.defs = std::move(*defs);
-        auto map = sim::loadMapFile(d.mapPath, &error);
-        REQUIRE_MESSAGE(map, error);
-        d.map = std::move(*map);
-        auto hash = hashGameContent(d.dataDir, d.mapPath);
+        // Rooms and sessions run the compiled map, as the server and client do.
+        auto compiled = sim::compileMapFile(d.mapPath, &error);
+        REQUIRE_MESSAGE(compiled, error);
+        d.map = compiled->map;
+        auto hash = hashGameContent(d.dataDir, *compiled);
         REQUIRE(hash);
         d.hash = *hash;
         return d;

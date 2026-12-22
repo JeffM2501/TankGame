@@ -56,31 +56,17 @@ sim::Loadout fromWire(const net::WireLoadout& l)
     return {l.chassis, l.main, l.alt, l.passives, l.active};
 }
 
-std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const std::filesystem::path& mapFile)
+std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const sim::CompiledMap& map)
 {
-    std::vector<std::filesystem::path> files;
-    for (const auto& f : sim::defsFiles())
-        files.push_back(dataDir / f);
-    files.push_back(mapFile);
-    // The prefabs the map places are part of it.
-    const auto map = sim::loadMapFile(mapFile);
-    if (!map)
-        return std::nullopt;
-    const auto prefabDir = sim::prefabDirForMap(mapFile);
-    for (const std::string& name : map->prefabs)
-        files.push_back(sim::prefabFile(prefabDir, name));
-    // So are the models it places, since their colliders are part of the simulation.
-    const auto modelDir = sim::modelDirForMap(mapFile);
-    for (const std::string& name : map->models)
-        files.push_back(sim::modelFile(modelDir, name));
     std::vector<std::uint8_t> all;
-    for (const auto& file : files) {
-        std::ifstream in(file, std::ios::binary);
+    for (const auto& f : sim::defsFiles()) {
+        std::ifstream in(dataDir / f, std::ios::binary);
         if (!in)
             return std::nullopt;
         all.insert(all.end(), std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         all.push_back(0); // separator so file boundaries matter
     }
+    all.insert(all.end(), map.bytes.begin(), map.bytes.end());
     return hashBytes(all);
 }
 

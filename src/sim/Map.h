@@ -43,6 +43,7 @@
 // "box": { "size", "material" } in place of "shape"; it has no prefabs.
 
 #include "core/Guid.h"
+#include "core/Hash.h"
 #include "core/Json.h"
 
 #include <glm/vec2.hpp>
@@ -119,10 +120,25 @@ struct MapEntity {
     std::optional<ModelComponent> model;
 };
 
+enum class AssetKind : std::uint8_t { Model = 0 };
+
+// One file a map uses, as the manifest of a compiled map lists it.
+struct AssetRef {
+    AssetKind kind = AssetKind::Model;
+    std::string name; // a model: its name under data/models/
+    std::uint64_t size = 0;
+    ContentHash hash;
+    auto operator<=>(const AssetRef&) const = default;
+};
+
 struct Map {
     inline static constexpr int kFormatVersion = 2;
     inline static constexpr int kMaxPrefabDepth = 8;
     inline static constexpr std::size_t kMaxEntities = 65536;
+    inline static constexpr std::size_t kMaxAssets = 4096;
+    inline static constexpr std::size_t kMaxNameLength = 256;  // entity names, materials, header name
+    inline static constexpr std::size_t kMaxTextLength = 4096; // author, license, url
+    inline static constexpr float kMaxCoordinate = 100000.0f;  // metres from the origin
 
     std::string name;
     std::string author;
@@ -132,7 +148,14 @@ struct Map {
     std::vector<MapEntity> entities;
     std::vector<std::string> prefabs; // names of the prefabs used, sorted
     std::vector<std::string> models;  // names of the models used, sorted
+    std::vector<AssetRef> assets;     // the manifest, sorted by kind and name; filled by compiling (sim/MapBinary.h)
 };
+
+// Checks the values a map's loaders can't express or don't check on their own:
+// finite, in-range numbers, unique non-null ids, valid names, teams 0-3, a
+// target only on a box, a model only from Map::models. Parsing and decoding
+// both end with it.
+bool validateMap(const Map& map, std::string* error = nullptr);
 
 // Returns a prefab's JSON by name, or nullopt with *error set.
 using PrefabSource = std::function<std::optional<Json>(const std::string& name, std::string* error)>;

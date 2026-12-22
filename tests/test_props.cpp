@@ -7,6 +7,7 @@
 #include "sim/Map.h"
 #include "sim/ModelCollision.h"
 #include "sim/World.h"
+#include "sim/MapBinary.h"
 
 #include <doctest/doctest.h>
 
@@ -271,7 +272,10 @@ TEST_CASE("The placeholder props carry their collision")
     const auto hidden = std::count_if(world.solids().begin(), world.solids().end(),
                                       [](const Solid& s) { return !s.visible; });
     CHECK(hidden == 2 * 1 + 3 + 3 * 1 + 6 + 1 + 2); // crates, stack, barriers, tower, ramp, pillar
-    CHECK(game::hashGameContent(dataDir(), dataDir() / "maps" / "proving_ground.json"));
+    const auto compiled = compileMapFile(dataDir() / "maps" / "proving_ground.json", &error);
+    REQUIRE_MESSAGE(compiled, error);
+    CHECK(compiled->map.assets.size() == map->models.size());
+    CHECK(game::hashGameContent(dataDir(), *compiled));
 }
 
 TEST_CASE("Tanks and shots meet props by their colliders")

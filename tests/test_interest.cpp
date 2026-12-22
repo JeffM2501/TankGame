@@ -8,6 +8,7 @@
 #include "game/Snapshot.h"
 #include "net/Net.h"
 #include "sim/Visibility.h"
+#include "sim/MapBinary.h"
 
 #include <doctest/doctest.h>
 
@@ -245,8 +246,9 @@ TEST_CASE("No packet a client receives leaks a hidden enemy (wall-hack test)")
     const auto dir = findDataDir();
     REQUIRE(dir);
     std::string error;
-    const auto map = loadMapFile(*dir / "maps" / "twin_bases.json", &error);
-    REQUIRE_MESSAGE(map, error);
+    const auto compiled = compileMapFile(*dir / "maps" / "twin_bases.json", &error);
+    REQUIRE_MESSAGE(compiled, error);
+    const Map* map = &compiled->map;
     RoomConfig config;
     config.mapName = "twin_bases";
     config.mode = GameMode::CaptureTheFlag;

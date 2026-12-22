@@ -12,6 +12,7 @@
 #include "net/Messages.h"
 #include "net/Net.h"
 #include "sim/Visibility.h"
+#include "sim/MapBinary.h"
 
 #include <doctest/doctest.h>
 
@@ -58,8 +59,9 @@ TEST_CASE("Load: a 32 players capture-the-flag room" * doctest::skip())
         REQUIRE_MESSAGE(loaded, error);
         return *loaded;
     }();
-    const auto map = loadMapFile(*dir / "maps" / "twin_bases.json", &error);
-    REQUIRE_MESSAGE(map, error);
+    const auto compiled = compileMapFile(*dir / "maps" / "twin_bases.json", &error);
+    REQUIRE_MESSAGE(compiled, error);
+    const Map* map = &compiled->map;
 
     RoomConfig config;
     config.mapName = "twin_bases";

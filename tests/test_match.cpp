@@ -11,6 +11,7 @@
 #include "sim/Map.h"
 #include "sim/SimConfig.h"
 #include "sim/World.h"
+#include "sim/MapBinary.h"
 
 #include <doctest/doctest.h>
 
@@ -459,8 +460,9 @@ TEST_CASE("Bots play capture the flag on Twin Bases")
     const auto dir = findDataDir();
     REQUIRE(dir);
     std::string error;
-    const auto map = loadMapFile(*dir / "maps" / "twin_bases.json", &error);
-    REQUIRE_MESSAGE(map, error);
+    const auto compiled = compileMapFile(*dir / "maps" / "twin_bases.json", &error);
+    REQUIRE_MESSAGE(compiled, error);
+    const Map* map = &compiled->map;
     REQUIRE(game::checkMapForMode(*map, GameMode::CaptureTheFlag, 2).empty());
 
     game::RoomConfig config;
