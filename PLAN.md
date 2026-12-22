@@ -181,7 +181,7 @@ sight before shooting.
 *Not in Phase 5:* spectators who see everything, hearing hidden tanks' engines,
 fog or night lighting, a view-frustum cut (turning the camera is too fast for it).
 
-**Phase 6 — Maps, prefabs and assets** (planned in detail below)
+**Phase 6 — Maps, prefabs and assets** ✅ done (Windows and Linux; details below)
 - Full entity-component map schema: GUIDs, mesh references, collision volumes, prefabs (nested).
 - Map compiler (JSON → binary) and a map header (name, author, license, URL).
 - Content-hash asset cache on the client, with on-demand download when joining a room.
@@ -382,9 +382,28 @@ downloads from the game server itself over ENet. Dynamic elements are movers
    state in full and delta snapshots, and a client on a lossy link driving
    onto a moving, turning lift: its prediction matches the server's tank at
    every compared tick. The 32-player load test: server tick mean 1.15 ms.
-7. **Content and playtest**: rework `twin_bases` with ramps and props and add a
+7. ✅ **Content and playtest**: rework `twin_bases` with ramps and props and add a
    map that uses lifts, doors and triggers; check the 32-player load test still
    holds (it now includes the grid and movers); a playtest.
+   *Done, and playtested:* Twin Bases now has ramped overlooks past each
+   base's lane walls, ramps onto the centre bunkers (perches over the middle),
+   a watch tower, barriers, crate stacks and pillars (67 entities, still
+   point-symmetric). Gatehouse (`gatehouse`, 140x100) is the mover map: each
+   base is a walled yard whose front door slides open only for its own team
+   (a team-filtered trigger on both sides), and whose north wall is a rampart
+   reached from the yard by a ramp and from outside by a lift anyone can take,
+   so raiders come over the wall. The middle has a plateau with lifts on two
+   sides and armor on top, two sliding cover walls and two turntables with
+   ammo on them. Shapes gain `metal` (doors, sliders) and `hazard` (lift
+   pads) colours. Both maps compile to the same bytes on Windows and Linux.
+   Tests: doors open for their team only, lifts carry a tank of either team
+   onto the rampart and the plateau and come back down, and 3 minutes of
+   8-bot CTF on Gatehouse (18 flags taken, 99 kills, 218 trigger entries, no
+   mover ever blocked). The load test now runs on both maps: server tick
+   mean 1.70 ms (Twin Bases) and 1.77 ms (Gatehouse), p99 under 4.2 ms,
+   19.3 and 15.1 KB/s a client. *Known limit:* bots don't plan routes, so
+   they reach the enemy yard through a teammate-opened door or by chance on
+   a lift, not on purpose.
 
 *Not in Phase 6:* teleporters, collision from render meshes, terrain
 (heightmaps), destructible map geometry beyond today's practice targets,

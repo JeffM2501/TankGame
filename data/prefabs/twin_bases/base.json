@@ -269,6 +269,195 @@
         ],
         "material": "box"
       }
+    },
+    {
+      "id": "22ced6f6-665c-4656-9a5f-1a170bd257af",
+      "name": "overlook north",
+      "transform": {
+        "position": [
+          30,
+          0,
+          38
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          10,
+          2,
+          8
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "2bbe7754-f98a-4b80-8bf4-1aa81ac41de4",
+      "name": "overlook ramp north",
+      "transform": {
+        "position": [
+          21,
+          0,
+          38
+        ],
+        "yaw": 90
+      },
+      "shape": {
+        "type": "ramp",
+        "size": [
+          6,
+          2,
+          8
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "df097bf6-e35f-4421-96a6-938deb8654fe",
+      "name": "overlook south",
+      "transform": {
+        "position": [
+          30,
+          0,
+          -38
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          10,
+          2,
+          8
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "899f7fb9-631f-48f9-a521-da5fe6eaf850",
+      "name": "overlook ramp south",
+      "transform": {
+        "position": [
+          21,
+          0,
+          -38
+        ],
+        "yaw": 90
+      },
+      "shape": {
+        "type": "ramp",
+        "size": [
+          6,
+          2,
+          8
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "7f44196a-f01e-417e-9b69-2e3b174424c2",
+      "name": "watch tower",
+      "transform": {
+        "position": [
+          28,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/tower"
+      }
+    },
+    {
+      "id": "5ff53c88-d51b-4e4a-8aa0-c97ce2b9f299",
+      "name": "barrier north 1",
+      "transform": {
+        "position": [
+          40,
+          0,
+          14
+        ],
+        "yaw": 90
+      },
+      "model": {
+        "name": "props/barrier"
+      }
+    },
+    {
+      "id": "df780683-3507-4fda-bf54-820c5563e516",
+      "name": "barrier north 2",
+      "transform": {
+        "position": [
+          40,
+          0,
+          17.2
+        ],
+        "yaw": 90
+      },
+      "model": {
+        "name": "props/barrier"
+      }
+    },
+    {
+      "id": "ca55a559-7115-476e-890f-23bda8be5d25",
+      "name": "barrier south 1",
+      "transform": {
+        "position": [
+          40,
+          0,
+          -14
+        ],
+        "yaw": 90
+      },
+      "model": {
+        "name": "props/barrier"
+      }
+    },
+    {
+      "id": "0d765bb0-fe2c-4c20-bb0a-9d7d5d20efa5",
+      "name": "barrier south 2",
+      "transform": {
+        "position": [
+          40,
+          0,
+          -17.2
+        ],
+        "yaw": 90
+      },
+      "model": {
+        "name": "props/barrier"
+      }
+    },
+    {
+      "id": "b0594270-6ca7-42e8-9d67-35a0e5dc5042",
+      "name": "gate pillar north",
+      "transform": {
+        "position": [
+          8,
+          0,
+          12.5
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/pillar"
+      }
+    },
+    {
+      "id": "3747c732-b5db-4871-8ece-257d9d69e38a",
+      "name": "gate pillar south",
+      "transform": {
+        "position": [
+          8,
+          0,
+          -12.5
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/pillar"
+      }
     }
   ]
 }

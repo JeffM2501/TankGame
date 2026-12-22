@@ -1,0 +1,408 @@
+{
+  "format": 2,
+  "name": "Gatehouse base",
+  "entities": [
+    {
+      "id": "054710f5-a1b3-405e-90fa-123232f3cb50",
+      "name": "back wall",
+      "transform": {
+        "position": [
+          -10,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          2,
+          4,
+          26
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "3bad105a-8f72-4f90-b2fd-91e7749fac30",
+      "name": "south wall",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -12
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          20,
+          4,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "85e69cbf-702d-4665-ba38-dca6ba43f91a",
+      "name": "rampart",
+      "transform": {
+        "position": [
+          0,
+          0,
+          15.5
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          20,
+          4,
+          7
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "8bb48ca1-c1c3-49d4-a688-13d2a89a4677",
+      "name": "front wall south",
+      "transform": {
+        "position": [
+          10,
+          0,
+          -8
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          2,
+          4,
+          8
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "4be404cd-05ab-4da8-8d6d-90cce7206485",
+      "name": "front wall north",
+      "transform": {
+        "position": [
+          10,
+          0,
+          8
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          2,
+          4,
+          8
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "42b3dd72-6efd-4e70-93c8-53b9aab456d8",
+      "name": "door",
+      "transform": {
+        "position": [
+          10,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          1,
+          4,
+          8
+        ],
+        "material": "metal"
+      },
+      "mover": {
+        "mode": "triggered",
+        "hold": 2,
+        "path": [
+          {
+            "time": 0
+          },
+          {
+            "time": 1.2,
+            "position": [
+              0,
+              0,
+              8
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "828f60e9-c8c6-4c04-adb8-bc8908b695ac",
+      "name": "door trigger",
+      "transform": {
+        "position": [
+          10,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "trigger": {
+        "size": [
+          10,
+          4,
+          8
+        ],
+        "team": 0,
+        "movers": [
+          "42b3dd72-6efd-4e70-93c8-53b9aab456d8"
+        ]
+      }
+    },
+    {
+      "id": "70f50744-e1b8-457d-b9bc-293c98195945",
+      "name": "rampart ramp",
+      "transform": {
+        "position": [
+          -4,
+          0,
+          7
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "ramp",
+        "size": [
+          6,
+          4,
+          10
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "cf9b2753-e1db-4ebd-adc9-b1ce383bedf0",
+      "name": "rampart lift",
+      "transform": {
+        "position": [
+          4,
+          0,
+          22
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          6,
+          0.3,
+          6
+        ],
+        "material": "hazard"
+      },
+      "mover": {
+        "mode": "triggered",
+        "hold": 2,
+        "path": [
+          {
+            "time": 0
+          },
+          {
+            "time": 2.5,
+            "position": [
+              0,
+              3.7,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "f386a7e7-ed2b-4d02-b4d9-bed48c68be2e",
+      "name": "lift trigger",
+      "transform": {
+        "position": [
+          4,
+          0,
+          22
+        ],
+        "yaw": 0
+      },
+      "trigger": {
+        "size": [
+          6,
+          6,
+          6
+        ],
+        "team": -1,
+        "movers": [
+          "cf9b2753-e1db-4ebd-adc9-b1ce383bedf0"
+        ]
+      }
+    },
+    {
+      "id": "3b2ba7c1-d909-402f-9ec6-7340df1b8fc9",
+      "name": "flag",
+      "transform": {
+        "position": [
+          -5,
+          0,
+          -5
+        ],
+        "yaw": 0
+      },
+      "flag": {
+        "team": 0
+      }
+    },
+    {
+      "id": "01341f20-eb3c-4511-aac8-3805e8ef1f84",
+      "name": "spawn south",
+      "transform": {
+        "position": [
+          4,
+          0,
+          -6
+        ],
+        "yaw": 90
+      },
+      "spawn": {
+        "team": 0,
+        "radius": 6
+      }
+    },
+    {
+      "id": "84f0c97c-4f8b-4af5-ad12-006fb74711f8",
+      "name": "spawn north",
+      "transform": {
+        "position": [
+          4,
+          0,
+          6
+        ],
+        "yaw": 90
+      },
+      "spawn": {
+        "team": 0,
+        "radius": 6
+      }
+    },
+    {
+      "id": "84f86890-b4f0-4b3a-ba00-29389894a0ee",
+      "name": "yard armor",
+      "transform": {
+        "position": [
+          -6,
+          0,
+          -9
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "15977092-c1e4-4aea-abc0-556b6aa0ec6e",
+      "name": "rampart ammo",
+      "transform": {
+        "position": [
+          6,
+          4,
+          15.5
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "ammo",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "2e30f384-e5e5-4842-8e90-b94901a0ae42",
+      "name": "barrier north",
+      "transform": {
+        "position": [
+          17,
+          0,
+          7
+        ],
+        "yaw": 90
+      },
+      "model": {
+        "name": "props/barrier"
+      }
+    },
+    {
+      "id": "3934678d-905d-42eb-ad8d-cd5940c8fb58",
+      "name": "barrier south",
+      "transform": {
+        "position": [
+          17,
+          0,
+          -7
+        ],
+        "yaw": 90
+      },
+      "model": {
+        "name": "props/barrier"
+      }
+    },
+    {
+      "id": "68a767ec-064c-4ba7-bcab-b86887660d05",
+      "name": "gate pillar north",
+      "transform": {
+        "position": [
+          12,
+          0,
+          13
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/pillar"
+      }
+    },
+    {
+      "id": "cee9f1b4-fd99-4b75-b427-b7828d8e7ef1",
+      "name": "gate pillar south",
+      "transform": {
+        "position": [
+          12,
+          0,
+          -13
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/pillar"
+      }
+    },
+    {
+      "id": "4e34c741-fcff-47a1-a9c3-a9a3f3c3721e",
+      "name": "crate",
+      "transform": {
+        "position": [
+          -7.5,
+          0,
+          9.5
+        ],
+        "yaw": 10
+      },
+      "model": {
+        "name": "props/crate"
+      }
+    }
+  ]
+}

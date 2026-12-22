@@ -268,6 +268,108 @@
           }
         }
       }
+    },
+    {
+      "id": "88b51cc7-3228-4457-8fc8-93e1be3eb56a",
+      "name": "north bunker ramp",
+      "transform": {
+        "position": [
+          0,
+          0,
+          27.5
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "ramp",
+        "size": [
+          6,
+          3,
+          10
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "2e450f48-8d32-4799-91d0-9a49dfbe544a",
+      "name": "south bunker ramp",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -27.5
+        ],
+        "yaw": 180
+      },
+      "shape": {
+        "type": "ramp",
+        "size": [
+          6,
+          3,
+          10
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "83718f05-b37c-42eb-be60-457b962ff33b",
+      "name": "crate stack east",
+      "transform": {
+        "position": [
+          14,
+          0,
+          10
+        ],
+        "yaw": 30
+      },
+      "model": {
+        "name": "props/crate_stack"
+      }
+    },
+    {
+      "id": "2c75ddf5-1ac9-4973-85f8-6d70b9e1f860",
+      "name": "crate stack west",
+      "transform": {
+        "position": [
+          -14,
+          0,
+          -10
+        ],
+        "yaw": 210
+      },
+      "model": {
+        "name": "props/crate_stack"
+      }
+    },
+    {
+      "id": "e7ab1969-5aa5-4229-9e54-e999a572d720",
+      "name": "barrier east",
+      "transform": {
+        "position": [
+          14,
+          0,
+          -12
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/barrier"
+      }
+    },
+    {
+      "id": "535a5cae-3a95-4603-86ba-127e6dd7962e",
+      "name": "barrier west",
+      "transform": {
+        "position": [
+          -14,
+          0,
+          12
+        ],
+        "yaw": 180
+      },
+      "model": {
+        "name": "props/barrier"
+      }
     }
   ]
 }

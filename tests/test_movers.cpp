@@ -486,3 +486,111 @@ TEST_CASE("Snapshots carry mover state; prediction rides a lift with the server"
     CHECK(client.world()->movers()[1].state.running);
     CHECK(room.world().solids()[1].shape.base.y == doctest::Approx(5.0f));
 }
+
+namespace {
+
+const Map& gatehouse()
+{
+    static const Map map = [] {
+        const auto dir = findDataDir();
+        REQUIRE(dir);
+        std::string error;
+        auto compiled = compileMapFile(*dir / "maps" / "gatehouse.json", &error);
+        REQUIRE_MESSAGE(compiled, error);
+        return compiled->map;
+    }();
+    return map;
+}
+
+void drive(World& world, std::uint32_t id, float seconds)
+{
+    for (int i = 0; i < static_cast<int>(seconds * 60.0f); ++i) {
+        TankInput input;
+        input.forward = 1.0f;
+        input.aimYaw = world.findTank(id)->hullYaw;
+        world.setInput(id, input);
+        world.step(kDt);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Gatehouse: base doors open for their own team only")
+{
+    const Map& map = gatehouse();
+    // The red door is at x = -45; drive west at it from outside.
+    for (int team : {0, 1}) {
+        World world(defs(), map);
+        const std::uint32_t id = place(world, {-38, 0, 0}, team);
+        world.setTankState(id, {-38, 0, 0}, -glm::half_pi<float>());
+        drive(world, id, 4.0f);
+        const float x = world.findTank(id)->position.x;
+        MESSAGE("team ", team, " reached x = ", x);
+        if (team == 0)
+            CHECK(x < -48.0f); // through the door, in the yard
+        else
+            CHECK(x > -45.0f); // stopped at the closed door
+    }
+}
+
+TEST_CASE("Gatehouse: lifts take any team up to the rampart and the plateau")
+{
+    const Map& map = gatehouse();
+    World world(defs(), map);
+
+    // A blue tank on the red rampart lift: up 3.7 m, then off onto the rampart.
+    const std::uint32_t raider = place(world, {-51, 0.3f, 22}, 1);
+    world.setTankState(raider, {-51, 0.3f, 22}, glm::pi<float>());
+    // A red tank on the centre plateau's north lift: up 6 m, then onto the plateau.
+    const std::uint32_t climber = place(world, {0, 0.3f, 9}, 0);
+    world.setTankState(climber, {0, 0.3f, 9}, glm::pi<float>());
+    idle(world, 200);
+    CHECK(world.findTank(raider)->position.y == doctest::Approx(4.0f).epsilon(0.01));
+    CHECK(world.findTank(climber)->position.y == doctest::Approx(6.3f).epsilon(0.01));
+    // A third of a second at full speed: a few metres, onto the rampart (7 m deep) or plateau.
+    drive(world, raider, 0.35f);
+    drive(world, climber, 0.35f);
+    const Tank* r = world.findTank(raider);
+    const Tank* c = world.findTank(climber);
+    MESSAGE("raider at ", r->position.x, ", ", r->position.y, ", ", r->position.z);
+    MESSAGE("climber at ", c->position.x, ", ", c->position.y, ", ", c->position.z);
+    CHECK(r->position.z < 18.5f);
+    CHECK(r->position.y == doctest::Approx(4.0f).epsilon(0.01));
+    CHECK(c->position.z < 5.5f);
+    CHECK(c->position.y == doctest::Approx(6.3f).epsilon(0.01));
+
+    // With nobody on them, both lifts come back down.
+    idle(world, 60 * 6);
+    for (const Mover& m : world.movers())
+        if (!m.state.running)
+            CHECK(world.solids()[m.parts[0].solid].shape.base.y < 0.01f);
+}
+
+TEST_CASE("Bots play capture the flag on Gatehouse")
+{
+    const Map& map = gatehouse();
+    REQUIRE(game::checkMapForMode(map, GameMode::CaptureTheFlag, 2).empty());
+    game::RoomConfig config;
+    config.mapName = "gatehouse";
+    config.mode = GameMode::CaptureTheFlag;
+    config.teams = 2;
+    config.scoreLimit = 0;
+    game::ServerRoom room(defs(), map, config);
+    for (int i = 0; i < 8; ++i)
+        REQUIRE(room.addBot(i % 2 ? "light" : "medium") != 0);
+    int taken = 0, kills = 0, doors = 0, blockedTicks = 0;
+    for (int tick = 0; tick < 60 * 180; ++tick) {
+        room.tick();
+        for (const SimEvent& e : room.world().events()) {
+            taken += e.type == SimEvent::Type::FlagTaken;
+            kills += e.type == SimEvent::Type::TankDestroyed;
+            doors += e.type == SimEvent::Type::TriggerEntered;
+        }
+        for (const Mover& m : room.world().movers())
+            blockedTicks += m.blocked;
+    }
+    MESSAGE("3 minutes of bot CTF on Gatehouse: ", taken, " flags taken, ", kills, " kills, ", doors,
+            " trigger entries, ", blockedTicks, " blocked mover ticks");
+    CHECK(kills > 0);
+    CHECK(doors > 0);
+}

@@ -53,6 +53,10 @@ glm::vec4 materialColor(const std::string& material)
         return {0.58f, 0.58f, 0.62f, 1.0f};
     if (material == "target")
         return {0.80f, 0.24f, 0.18f, 1.0f};
+    if (material == "metal") // doors and moving parts
+        return {0.40f, 0.46f, 0.53f, 1.0f};
+    if (material == "hazard") // lift pads
+        return {0.85f, 0.66f, 0.14f, 1.0f};
     return {0.66f, 0.55f, 0.40f, 1.0f};
 }
 

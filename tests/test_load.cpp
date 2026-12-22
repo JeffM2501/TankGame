@@ -47,9 +47,7 @@ double percentile(std::vector<double> v, double p)
     return v[std::min(v.size() - 1, static_cast<std::size_t>(p * static_cast<double>(v.size())))];
 }
 
-} // namespace
-
-TEST_CASE("Load: a 32 players capture-the-flag room" * doctest::skip())
+void runLoad(const std::string& mapName)
 {
     const auto dir = findDataDir();
     REQUIRE(dir);
@@ -59,12 +57,12 @@ TEST_CASE("Load: a 32 players capture-the-flag room" * doctest::skip())
         REQUIRE_MESSAGE(loaded, error);
         return *loaded;
     }();
-    const auto compiled = compileMapFile(*dir / "maps" / "twin_bases.json", &error);
+    const auto compiled = compileMapFile(*dir / "maps" / (mapName + ".json"), &error);
     REQUIRE_MESSAGE(compiled, error);
     const Map* map = &compiled->map;
 
     RoomConfig config;
-    config.mapName = "twin_bases";
+    config.mapName = mapName;
     config.mode = GameMode::CaptureTheFlag;
     ServerRoom room(defs, *map, config);
 
@@ -162,7 +160,7 @@ TEST_CASE("Load: a 32 players capture-the-flag room" * doctest::skip())
     // UDP/IPv4 (28 bytes) plus an ENet command header (about 12) per packet.
     const double overheadKBs = static_cast<double>(packets) * 40.0 / kClients / seconds / 1024.0;
 
-    MESSAGE("32 tanks (", kClients, " clients, ", kBots, " bots), ", seconds, " s measured");
+    MESSAGE(mapName, ": 32 tanks (", kClients, " clients, ", kBots, " bots), ", seconds, " s measured");
     MESSAGE("server tick: mean ", std::accumulate(tickMs.begin(), tickMs.end(), 0.0) / tickMs.size(),
             " ms, p99 ", percentile(tickMs, 0.99), " ms, max ", percentile(tickMs, 1.0), " ms (budget 16.7)");
     MESSAGE("visibility update: mean ", std::accumulate(visMs.begin(), visMs.end(), 0.0) / visMs.size(),
@@ -178,4 +176,13 @@ TEST_CASE("Load: a 32 players capture-the-flag room" * doctest::skip())
     // Timings are only reported: they depend on the machine.
     CHECK(worstKBs < 30.0);
     CHECK(biggestDelta < 2400);
+}
+
+} // namespace
+
+// Twin Bases has the most props; Gatehouse has movers and triggers.
+TEST_CASE("Load: a 32 players capture-the-flag room" * doctest::skip())
+{
+    SUBCASE("Twin Bases") { runLoad("twin_bases"); }
+    SUBCASE("Gatehouse") { runLoad("gatehouse"); }
 }

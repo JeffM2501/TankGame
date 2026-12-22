@@ -264,7 +264,7 @@ TEST_CASE("Twin Bases: two copies of one base prefab, point-symmetric")
     const auto map = loadMapFile(*dir / "maps" / "twin_bases.json", &error);
     REQUIRE_MESSAGE(map, error);
     CHECK(map->prefabs == std::vector<std::string>{"twin_bases/base"});
-    CHECK(map->entities.size() == 39);
+    CHECK(map->entities.size() == 67);
 
     // Everything has a twin turned half a turn about the centre (the centre
     // pieces are their own twins), with the same shape and the other team.
