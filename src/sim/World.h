@@ -8,11 +8,13 @@
 #include "sim/Collision.h"
 #include "sim/Defs.h"
 #include "sim/Map.h"
+#include "sim/SolidGrid.h"
 
 #include <glm/vec3.hpp>
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <vector>
@@ -208,9 +210,9 @@ struct PickupSpawner {
     bool present = true;
 };
 
-struct SolidBox {
+struct Solid {
     Guid entity;
-    CollisionBox box;
+    CollisionShape shape;
     std::string material;
 };
 
@@ -294,6 +296,11 @@ public:
                                 std::uint32_t ignoreTank = 0) const;
     // Like raycast but against map geometry only.
     [[nodiscard]] float raycastStatic(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const;
+    // Like raycastStatic, but a ramp a tank can drive up doesn't stop the ray
+    // where it enters through the slope (bots' steering feelers).
+    [[nodiscard]] float raycastDrive(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const;
+    // A ramp gentle enough to drive up (movement.maxSlope).
+    [[nodiscard]] bool walkable(const CollisionShape& shape) const;
 
     // True if nothing that blocks shots (map boxes, live targets) lies between a and b.
     [[nodiscard]] bool lineOfSight(const glm::vec3& a, const glm::vec3& b) const;
@@ -306,7 +313,7 @@ public:
     [[nodiscard]] const std::vector<Drone>& drones() const { return m_drones; }
     [[nodiscard]] const std::vector<Pickup>& pickups() const { return m_pickups; }
     [[nodiscard]] const std::vector<Target>& targets() const { return m_targets; }
-    [[nodiscard]] const std::vector<SolidBox>& solids() const { return m_solids; }
+    [[nodiscard]] const std::vector<Solid>& solids() const { return m_solids; }
     [[nodiscard]] const std::vector<SpawnPoint>& spawnPoints() const { return m_spawns; }
     [[nodiscard]] const Map& map() const { return m_map; }
     [[nodiscard]] const Defs& defs() const { return m_defs; }
@@ -380,14 +387,31 @@ private:
     void endMatch();
     void startMatch();
 
-    // Calls fn(const CollisionBox&) for every box that blocks movement and shots.
+    // Calls fn(const CollisionShape&) for every map solid whose footprint may
+    // overlap the circle, then for every live target, in map order.
     template <class Fn>
-    void forEachBlocker(Fn&& fn) const;
+    void forEachBlockerNear(glm::vec2 center, float radius, Fn&& fn) const;
+    // The same for everything a sphere of `radius` swept from a to b may touch.
+    template <class Fn>
+    void forEachBlockerAlong(const glm::vec3& a, const glm::vec3& b, float radius, Fn&& fn) const;
+    // Map solids only: fn(const Solid&).
+    template <class Fn>
+    void forEachSolidAlong(const glm::vec3& a, const glm::vec3& b, float radius, Fn&& fn) const;
+    // The height a tank's footprint centred at xz meets on this shape: a
+    // walkable ramp's surface there, else the shape's top.
+    [[nodiscard]] float topFor(const CollisionShape& shape, glm::vec2 xz) const;
+    [[nodiscard]] float raycastStaticImpl(const glm::vec3& origin, const glm::vec3& dir, float maxDistance,
+                                          bool climbRamps) const;
+    // Grid query results; a stack, because queries can nest.
+    std::vector<std::uint32_t>& scratch() const;
 
     const Defs& m_defs;
     Map m_map;
     WorldRules m_rules;
-    std::vector<SolidBox> m_solids;
+    std::vector<Solid> m_solids;
+    SolidGrid m_grid;
+    mutable std::deque<std::vector<std::uint32_t>> m_scratch; // deque: growing it keeps references valid
+    mutable std::size_t m_scratchDepth = 0;
     std::vector<Target> m_targets;
     std::vector<SpawnPoint> m_spawns;
     std::vector<PickupSpawner> m_spawners;

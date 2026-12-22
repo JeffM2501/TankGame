@@ -123,6 +123,7 @@ struct PickupRules {
 struct MovementDef {
     float gravity = 20.0f;     // m/s^2
     float stepHeight = 0.35f;  // ledges this high are climbed without jumping
+    float maxSlope = 35.0f;    // degrees: steeper ramps are walls
 };
 
 // Game modes. Free-for-all has one "team" (everyone is an enemy); the others

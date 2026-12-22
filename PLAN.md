@@ -244,6 +244,28 @@ downloads from the game server itself over ENet. Dynamic elements are movers
    sweeps, line of sight and visibility handle all three shapes. A spatial grid
    for the static shapes, since props multiply them. Movement and prediction
    tests on slopes; bots learn to drive up ramps (or route around them).
+   ✅ Done (Windows and Linux). Shapes are `sim::CollisionShape` (box, ramp,
+   cylinder; maps say `"type": "ramp"` with a `size`, or `"cylinder"` with a
+   `radius` and `height`). A ramp rises from nothing at its back to its full
+   height at its front, facing its yaw. Tanks climb a ramp up to
+   `movement.maxSlope` (35 degrees) from its low end; steeper ramps and their
+   sides are walls. On a ramp a tank's floor is the surface under its centre,
+   the step check uses the highest point under its hull (so it can roll off the
+   top onto a platform), and grounded tanks stay glued to the slope going down
+   instead of hopping. Cylinders push tanks out radially, so they slide round
+   them. Shots, rays, line of sight and visibility sweep all three shapes.
+   `sim::SolidGrid` is a uniform grid (8 m cells or more) over the static
+   shapes; queries return exactly what a scan of every shape would, in the
+   same order, so behaviour is unchanged (the 5-minute bot CTF game gives the
+   same result as before). Bots' steering feelers treat walkable ramps as
+   open ground, so they drive up them. The renderer has wedge and cylinder
+   meshes; the radar draws ramps a little dimmer and cylinders as octagons.
+   Proving Ground has a ramp up to its platform and two pillars. Tests in
+   `tests/test_shapes.cpp`: the shape primitives, driving up and back down a
+   ramp, steep and side-on ramps blocking, sliding round a cylinder, the grid
+   against a brute-force scan (300 random shapes, 4000 rays), and a bot
+   climbing a ramp to take a flag. The 32-player load test is unchanged
+   (server tick mean 1.4 ms).
 3. **Props**: a `model` component (a glb plus tint), collision primitives read
    from the glTF, and the renderer drawing static props, instanced. A small set
    of placeholder props (crates, barriers, a tower, a ramp) made in Blender.

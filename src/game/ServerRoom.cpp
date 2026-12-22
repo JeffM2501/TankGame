@@ -429,8 +429,9 @@ sim::TankInput ServerRoom::botInput(Bot& bot)
             const glm::vec3 side{dir.z, 0.0f, -dir.x};
             const glm::vec3 eye = self->position + glm::vec3(0.0f, 1.0f, 0.0f);
             const float half = self->chassis->collisionRadius;
-            return m_world.raycastStatic(eye + side * half, dir, lookAhead) >= lookAhead - 0.01f &&
-                   m_world.raycastStatic(eye - side * half, dir, lookAhead) >= lookAhead - 0.01f;
+            // raycastDrive: a ramp the tank can climb is not in the way.
+            return m_world.raycastDrive(eye + side * half, dir, lookAhead) >= lookAhead - 0.01f &&
+                   m_world.raycastDrive(eye - side * half, dir, lookAhead) >= lookAhead - 0.01f;
         };
         if (!clear(desired)) {
             bool found = false;

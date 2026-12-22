@@ -46,6 +46,11 @@ struct MeshData {
 
 // Unit cube centred on the origin (-0.5..0.5), outward CCW faces.
 MeshData makeCube();
+// Ramp in the unit cube: bottom at y = -0.5, its top rising from the -Z edge
+// (y = -0.5) to the +Z edge (y = 0.5).
+MeshData makeWedge();
+// Upright cylinder of unit diameter and height, centred on the origin.
+MeshData makeCylinder(int segments = 24);
 // Square in the XZ plane, centred, facing +Y.
 MeshData makeGroundPlane(float halfSize);
 // Unit-diameter UV sphere centred on the origin.

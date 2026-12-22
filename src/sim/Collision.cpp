@@ -120,4 +120,188 @@ std::optional<float> sweepSphereBox(const glm::vec3& from, const glm::vec3& to, 
     return tMin;
 }
 
+// ---- Shapes ---------------------------------------------------------------
+
+namespace {
+
+// World point -> shape-local (x, y above base, z).
+glm::vec3 toShapeLocal(const glm::vec3& p, const CollisionShape& s)
+{
+    const float c = std::cos(s.yaw);
+    const float sn = std::sin(s.yaw);
+    const glm::vec2 d{p.x - s.base.x, p.z - s.base.z};
+    return {d.x * c - d.y * sn, p.y - s.base.y, d.x * sn + d.y * c};
+}
+
+// Clips the segment p0 + t*d, t in [0, 1], to the half-spaces n.p <= dist
+// (n unit length; every dist already grown by the sweep radius).
+struct Plane {
+    glm::vec3 n;
+    float d;
+};
+
+template <std::size_t N>
+std::optional<ShapeHit> clipConvex(const glm::vec3& p0, const glm::vec3& dir, const Plane (&planes)[N],
+                                   std::size_t slopePlane)
+{
+    float tEnter = 0.0f, tExit = 1.0f;
+    std::size_t entered = N;
+    for (std::size_t i = 0; i < N; ++i) {
+        const float denom = glm::dot(planes[i].n, dir);
+        const float dist = planes[i].d - glm::dot(planes[i].n, p0);
+        if (std::abs(denom) < 1e-9f) {
+            if (dist < 0.0f)
+                return std::nullopt;
+            continue;
+        }
+        const float t = dist / denom;
+        if (denom < 0.0f) {
+            if (t > tEnter) {
+                tEnter = t;
+                entered = i;
+            }
+        } else {
+            tExit = std::min(tExit, t);
+        }
+        if (tEnter > tExit)
+            return std::nullopt;
+    }
+    return ShapeHit{tEnter, entered == slopePlane};
+}
+
+} // namespace
+
+CollisionShape CollisionShape::make(ShapeKind kind, const glm::vec3& base, const glm::vec3& size, float yawRadians)
+{
+    CollisionShape s;
+    s.kind = kind;
+    s.base = base;
+    s.half = size * 0.5f;
+    if (kind == ShapeKind::Cylinder)
+        s.half.z = s.half.x;
+    s.yaw = yawRadians;
+    return s;
+}
+
+CollisionShape CollisionShape::fromBox(const CollisionBox& box)
+{
+    return {ShapeKind::Box, box.base, box.half, box.yaw};
+}
+
+float CollisionShape::footprintRadius() const
+{
+    return kind == ShapeKind::Cylinder ? half.x : std::sqrt(half.x * half.x + half.z * half.z);
+}
+
+float CollisionShape::slope() const
+{
+    return kind == ShapeKind::Ramp ? half.y / half.z : 0.0f;
+}
+
+float CollisionShape::surfaceAt(const glm::vec2& xz) const
+{
+    if (kind != ShapeKind::Ramp)
+        return 2.0f * half.y;
+    const float z = std::clamp(toShapeLocal({xz.x, base.y, xz.y}, *this).z, -half.z, half.z);
+    return half.y * (z + half.z) / half.z;
+}
+
+float CollisionShape::surfaceMaxAt(const glm::vec2& xz, float radius) const
+{
+    if (kind != ShapeKind::Ramp)
+        return 2.0f * half.y;
+    const float z = std::clamp(toShapeLocal({xz.x, base.y, xz.y}, *this).z + radius, -half.z, half.z);
+    return half.y * (z + half.z) / half.z;
+}
+
+std::optional<glm::vec2> circleShapePushOut(const glm::vec2& center, float radius, const CollisionShape& shape)
+{
+    if (shape.kind != ShapeKind::Cylinder)
+        return circleBoxPushOut(center, radius, shape.bounds());
+    const glm::vec2 d = center - glm::vec2(shape.base.x, shape.base.z);
+    const float reach = radius + shape.half.x;
+    const float distSq = glm::dot(d, d);
+    if (distSq >= reach * reach)
+        return std::nullopt;
+    if (distSq < 1e-12f)
+        return glm::vec2(reach, 0.0f);
+    const float dist = std::sqrt(distSq);
+    return d / dist * (reach - dist);
+}
+
+bool circleOverlapsShape(const glm::vec2& center, float radius, const CollisionShape& shape, float margin)
+{
+    if (shape.kind != ShapeKind::Cylinder)
+        return circleOverlapsBox(center, radius, shape.bounds(), margin);
+    const float reach = std::max(0.0f, radius + shape.half.x - margin);
+    const glm::vec2 d = center - glm::vec2(shape.base.x, shape.base.z);
+    return glm::dot(d, d) < reach * reach;
+}
+
+std::optional<ShapeHit> sweepSphereShape(const glm::vec3& from, const glm::vec3& to, float radius,
+                                         const CollisionShape& shape)
+{
+    switch (shape.kind) {
+    case ShapeKind::Box:
+        if (const auto t = sweepSphereBox(from, to, radius, shape.bounds()))
+            return ShapeHit{*t, false};
+        return std::nullopt;
+
+    case ShapeKind::Cylinder: {
+        // XZ: the circle grown by the radius; Y: the slab grown by the radius.
+        const glm::vec2 p{from.x - shape.base.x, from.z - shape.base.z};
+        const glm::vec2 d{to.x - from.x, to.z - from.z};
+        const float reach = shape.half.x + radius;
+        const float a = glm::dot(d, d);
+        const float b = 2.0f * glm::dot(p, d);
+        const float c = glm::dot(p, p) - reach * reach;
+        float tMin = 0.0f, tMax = 1.0f;
+        if (a < 1e-12f) {
+            if (c > 0.0f)
+                return std::nullopt;
+        } else {
+            const float disc = b * b - 4.0f * a * c;
+            if (disc < 0.0f)
+                return std::nullopt;
+            const float root = std::sqrt(disc);
+            tMin = std::max(tMin, (-b - root) / (2.0f * a));
+            tMax = std::min(tMax, (-b + root) / (2.0f * a));
+        }
+        const float dy = to.y - from.y;
+        const float lo = shape.bottom() - radius, hi = shape.top() + radius;
+        if (std::abs(dy) < 1e-9f) {
+            if (from.y < lo || from.y > hi)
+                return std::nullopt;
+        } else {
+            float t0 = (lo - from.y) / dy, t1 = (hi - from.y) / dy;
+            if (t0 > t1)
+                std::swap(t0, t1);
+            tMin = std::max(tMin, t0);
+            tMax = std::min(tMax, t1);
+        }
+        if (tMin > tMax)
+            return std::nullopt;
+        return ShapeHit{tMin, false};
+    }
+
+    case ShapeKind::Ramp: {
+        const glm::vec3 p0 = toShapeLocal(from, shape);
+        const glm::vec3 dir = toShapeLocal(to, shape) - p0;
+        const float H = 2.0f * shape.half.y, hz = shape.half.z;
+        // Top: y <= H (z + hz) / (2 hz), i.e. (0, 2hz, -H).p <= H hz.
+        const float len = std::sqrt(4.0f * hz * hz + H * H);
+        const Plane planes[] = {
+            {{1, 0, 0}, shape.half.x + radius},
+            {{-1, 0, 0}, shape.half.x + radius},
+            {{0, 0, 1}, hz + radius},
+            {{0, 0, -1}, hz + radius},
+            {{0, -1, 0}, radius},
+            {glm::vec3(0.0f, 2.0f * hz, -H) / len, H * hz / len + radius},
+        };
+        return clipConvex(p0, dir, planes, 5);
+    }
+    }
+    return std::nullopt;
+}
+
 } // namespace tg::sim

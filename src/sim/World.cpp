@@ -144,7 +144,7 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
         const float yaw = glm::radians(e.transform.yawDegrees);
         if (e.shape) {
             const auto box = CollisionBox::fromSize(e.transform.position, e.shape->size, yaw);
-            if (e.target) {
+            if (e.target) { // targets are boxes (the map parser checks)
                 Target t;
                 t.entity = e.id;
                 t.box = box;
@@ -152,7 +152,11 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
                 t.respawnTime = e.target->respawnTime;
                 m_targets.push_back(t);
             } else {
-                m_solids.push_back(SolidBox{e.id, box, e.shape->material});
+                const ShapeKind kind = e.shape->type == ShapeType::Ramp       ? ShapeKind::Ramp
+                                       : e.shape->type == ShapeType::Cylinder ? ShapeKind::Cylinder
+                                                                              : ShapeKind::Box;
+                m_solids.push_back(
+                    Solid{e.id, CollisionShape::make(kind, e.transform.position, e.shape->size, yaw), e.shape->material});
             }
         }
         if (e.spawn)
@@ -175,16 +179,63 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
     }
     if (m_spawns.empty())
         m_spawns.push_back(SpawnPoint{});
+    std::vector<CollisionShape> shapes;
+    shapes.reserve(m_solids.size());
+    for (const Solid& s : m_solids)
+        shapes.push_back(s.shape);
+    m_grid.build(shapes);
+}
+
+std::vector<std::uint32_t>& World::scratch() const
+{
+    if (m_scratchDepth == m_scratch.size())
+        m_scratch.emplace_back();
+    return m_scratch[m_scratchDepth];
 }
 
 template <class Fn>
-void World::forEachBlocker(Fn&& fn) const
+void World::forEachBlockerNear(glm::vec2 center, float radius, Fn&& fn) const
 {
-    for (const SolidBox& s : m_solids)
-        fn(s.box);
+    std::vector<std::uint32_t>& ids = scratch();
+    m_grid.queryRect(center - glm::vec2(radius), center + glm::vec2(radius), ids);
+    ++m_scratchDepth;
+    for (const std::uint32_t i : ids)
+        fn(m_solids[i].shape);
+    --m_scratchDepth;
     for (const Target& t : m_targets)
         if (t.alive)
-            fn(t.box);
+            fn(CollisionShape::fromBox(t.box));
+}
+
+template <class Fn>
+void World::forEachSolidAlong(const glm::vec3& a, const glm::vec3& b, float radius, Fn&& fn) const
+{
+    std::vector<std::uint32_t>& ids = scratch();
+    m_grid.querySegment(a, b, radius, ids);
+    ++m_scratchDepth;
+    for (const std::uint32_t i : ids)
+        fn(m_solids[i]);
+    --m_scratchDepth;
+}
+
+template <class Fn>
+void World::forEachBlockerAlong(const glm::vec3& a, const glm::vec3& b, float radius, Fn&& fn) const
+{
+    forEachSolidAlong(a, b, radius, [&](const Solid& s) { fn(s.shape); });
+    for (const Target& t : m_targets)
+        if (t.alive)
+            fn(CollisionShape::fromBox(t.box));
+}
+
+bool World::walkable(const CollisionShape& shape) const
+{
+    return shape.kind == ShapeKind::Ramp &&
+           shape.slope() <= std::tan(glm::radians(std::clamp(m_defs.movement.maxSlope, 0.0f, 89.0f)));
+}
+
+float World::topFor(const CollisionShape& shape, glm::vec2 xz) const
+{
+    return walkable(shape) ? shape.base.y + shape.surfaceAt(xz) : shape.top();
 }
 
 std::uint32_t World::addTank(const Loadout& loadout, int team)
@@ -332,9 +383,11 @@ void World::spawnTank(Tank& tank)
         if (crowded(p))
             return true;
         bool blocked = false;
-        forEachBlocker([&](const CollisionBox& box) {
-            blocked = blocked || (box.top() > p.y + m_defs.movement.stepHeight &&
-                                  circleOverlapsBox({p.x, p.z}, tank.chassis->collisionRadius, box));
+        const glm::vec2 xz{p.x, p.z};
+        const float radius = tank.chassis->collisionRadius;
+        forEachBlockerNear(xz, radius, [&](const CollisionShape& shape) {
+            blocked = blocked || (topFor(shape, xz) > p.y + m_defs.movement.stepHeight &&
+                                  circleOverlapsShape(xz, radius, shape));
         });
         return blocked;
     };
@@ -548,15 +601,26 @@ void World::moveTank(Tank& tank, float dt) const
     const float height = c.hitbox.y;
     const float step = m_defs.movement.stepHeight;
 
+    // On a ramp the hull's uphill edge is higher than its centre: steps count
+    // from there, or a tank could never leave the top of a ramp.
+    const glm::vec2 startXZ{tank.position.x, tank.position.z};
+    float stand = tank.position.y;
+    forEachBlockerNear(startXZ, radius, [&](const CollisionShape& shape) {
+        if (walkable(shape) && circleOverlapsShape(startXZ, radius, shape) &&
+            std::abs(shape.base.y + shape.surfaceAt(startXZ) - tank.position.y) < 0.05f)
+            stand = std::max(stand, shape.base.y + shape.surfaceMaxAt(startXZ, radius));
+    });
+
     // Horizontal: move, then push out of anything taller than a step.
     glm::vec2 xz{tank.position.x + tank.velocity.x * dt, tank.position.z + tank.velocity.z * dt};
     for (int iter = 0; iter < kCollisionIterations; ++iter) {
         bool pushed = false;
-        forEachBlocker([&](const CollisionBox& box) {
-            const bool overlapsVertically = box.top() > tank.position.y + step && box.bottom() < tank.position.y + height;
+        // Pushes move us a little within the pass: look a bit wider than the hull.
+        forEachBlockerNear(xz, radius + 2.0f, [&](const CollisionShape& shape) {
+            const bool overlapsVertically = topFor(shape, xz) > stand + step && shape.bottom() < tank.position.y + height;
             if (!overlapsVertically)
                 return;
-            if (const auto push = circleBoxPushOut(xz, radius, box)) {
+            if (const auto push = circleShapePushOut(xz, radius, shape)) {
                 xz += *push;
                 pushed = true;
             }
@@ -570,20 +634,31 @@ void World::moveTank(Tank& tank, float dt) const
     tank.position.z = xz.y;
 
     // Vertical: gravity, then land on the highest floor below us.
+    const bool wasGrounded = tank.grounded;
     const float prevY = tank.position.y;
     tank.velocity.y -= m_defs.movement.gravity * dt;
     float y = prevY + tank.velocity.y * dt;
 
     float floor = 0.0f;
+    float floorSlope = 0.0f; // of the ramp we stand on
     float ceiling = std::numeric_limits<float>::max();
-    forEachBlocker([&](const CollisionBox& box) {
-        if (!circleOverlapsBox(xz, radius, box))
+    forEachBlockerNear(xz, radius, [&](const CollisionShape& shape) {
+        if (!circleOverlapsShape(xz, radius, shape))
             return;
-        if (box.top() <= prevY + step + 1e-4f)
-            floor = std::max(floor, box.top());
-        else if (box.bottom() >= prevY + height - 1e-4f)
-            ceiling = std::min(ceiling, box.bottom());
+        const float top = topFor(shape, xz);
+        if (top <= prevY + step + 1e-4f) {
+            if (top > floor)
+                floorSlope = walkable(shape) ? shape.slope() : 0.0f;
+            floor = std::max(floor, top);
+        }
+        else if (shape.bottom() >= prevY + height - 1e-4f)
+            ceiling = std::min(ceiling, shape.bottom());
     });
+    // Driving down a slope or off a low step keeps us on the ground rather
+    // than launching us into a short fall. Onto a ramp, the drop can also be
+    // the height its slope gains across the hull (leaving a platform for it).
+    if (wasGrounded && tank.velocity.y <= 0.0f && y > floor && floor >= prevY - step - radius * floorSlope - 1e-4f)
+        y = floor;
 
     if (y + height > ceiling) {
         y = ceiling - height;
@@ -836,12 +911,12 @@ World::RayHit World::castRay(const glm::vec3& origin, const glm::vec3& dir, floa
         best = origin.y / (origin.y - end.y);
         hit.kind = RayHit::Kind::Ground;
     }
-    for (const SolidBox& s : m_solids) {
-        if (const auto t = sweepSphereBox(origin, end, 0.0f, s.box); t && *t < best) {
-            best = *t;
+    forEachSolidAlong(origin, end, 0.0f, [&](const Solid& s) {
+        if (const auto h = sweepSphereShape(origin, end, 0.0f, s.shape); h && h->t < best) {
+            best = h->t;
             hit.kind = RayHit::Kind::Solid;
         }
-    }
+    });
     for (std::size_t i = 0; i < m_targets.size(); ++i) {
         if (!m_targets[i].alive)
             continue;
@@ -916,12 +991,12 @@ void World::stepProjectiles(float dt)
             bestT = from.y / (from.y - to.y);
             kind = HitKind::Ground;
         }
-        for (const SolidBox& s : m_solids) {
-            if (const auto t = sweepSphereBox(from, to, p.radius, s.box); t && *t < bestT) {
-                bestT = *t;
+        forEachSolidAlong(from, to, p.radius, [&](const Solid& s) {
+            if (const auto h = sweepSphereShape(from, to, p.radius, s.shape); h && h->t < bestT) {
+                bestT = h->t;
                 kind = HitKind::Solid;
             }
-        }
+        });
         for (std::size_t ti = 0; ti < m_targets.size(); ++ti) {
             if (!m_targets[ti].alive)
                 continue;
@@ -1001,9 +1076,9 @@ void World::stepProjectiles(float dt)
 bool World::lineOfSight(const glm::vec3& a, const glm::vec3& b) const
 {
     bool clear = true;
-    forEachBlocker([&](const CollisionBox& box) {
+    forEachBlockerAlong(a, b, 0.0f, [&](const CollisionShape& shape) {
         if (clear)
-            if (const auto t = sweepSphereBox(a, b, 0.0f, box); t && *t < 0.98f)
+            if (const auto h = sweepSphereShape(a, b, 0.0f, shape); h && h->t < 0.98f)
                 clear = false;
     });
     return clear;
@@ -1503,13 +1578,25 @@ float World::raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDis
 
 float World::raycastStatic(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const
 {
+    return raycastStaticImpl(origin, dir, maxDistance, false);
+}
+
+float World::raycastDrive(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const
+{
+    return raycastStaticImpl(origin, dir, maxDistance, true);
+}
+
+float World::raycastStaticImpl(const glm::vec3& origin, const glm::vec3& dir, float maxDistance,
+                               bool climbRamps) const
+{
     const glm::vec3 end = origin + dir * maxDistance;
     float best = 1.0f;
     if (end.y < 0.0f && origin.y >= 0.0f)
         best = origin.y / (origin.y - end.y);
-    forEachBlocker([&](const CollisionBox& box) {
-        if (const auto t = sweepSphereBox(origin, end, 0.0f, box); t && *t < best)
-            best = *t;
+    forEachBlockerAlong(origin, end, 0.0f, [&](const CollisionShape& shape) {
+        if (const auto h = sweepSphereShape(origin, end, 0.0f, shape); h && h->t < best)
+            if (!(climbRamps && h->slope && walkable(shape)))
+                best = h->t;
     });
     return best * maxDistance;
 }

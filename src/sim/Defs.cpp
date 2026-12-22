@@ -341,6 +341,7 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
         current = "movement";
         defs.movement.gravity = movementJson.at("gravity").get<float>();
         defs.movement.stepHeight = movementJson.at("stepHeight").get<float>();
+        defs.movement.maxSlope = jsonGetOr(movementJson, "maxSlope", defs.movement.maxSlope);
         if (const auto p = movementJson.find("pickups"); p != movementJson.end()) {
             PickupRules& r = defs.pickups;
             r.radius = jsonGetOr(*p, "radius", r.radius);

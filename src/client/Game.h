@@ -122,6 +122,8 @@ private:
     ui::HudState m_hud;
     audio::Audio m_audio;
     render::MeshId m_cube = render::kInvalidMesh;
+    render::MeshId m_wedge = render::kInvalidMesh;
+    render::MeshId m_cylinder = render::kInvalidMesh;
     render::MeshId m_sphere = render::kInvalidMesh;
     render::MeshId m_ground = render::kInvalidMesh;
     std::map<std::string, TankVisual> m_tankVisuals; // by chassis id

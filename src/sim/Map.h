@@ -14,8 +14,11 @@
 //     { "id": "<guid>", "name": "optional",
 //       "transform": { "position": [x, y, z], "yaw": degrees },
 //       "shape": { "type": "box", "size": [w, h, d], "material": "wall" }, // solid; position = bottom centre
+//       (or "type": "ramp", "size": [w, h, d]: rises from 0 to h along the
+//        entity's facing, so tanks drive up it facing its yaw;
+//        or "type": "cylinder", "radius": r, "height": h)
 //       "spawn": { "team": 0, "radius": 10 },              // radius: spawn zone for loadout changes
-//       "target": { "hp": 100, "respawn": 3 },             // destructible practice target (needs a shape)
+//       "target": { "hp": 100, "respawn": 3 },             // destructible practice target (needs a box)
 //       "pickup": { "type": "armor"|"ammo", "respawn": 20 },  // pickup spawner
 //       "flag": { "team": 0 } },                             // capture-the-flag base (flag + capture zone)
 //     { "id": "<guid>", "name": "optional", "transform": { ... },
@@ -53,12 +56,12 @@ struct TransformComponent {
     float yawDegrees = 0.0f;
 };
 
-enum class ShapeType : std::uint8_t { Box = 0 };
+enum class ShapeType : std::uint8_t { Box = 0, Ramp = 1, Cylinder = 2 };
 
 // A solid collision shape. Its position is the bottom centre.
 struct ShapeComponent {
     ShapeType type = ShapeType::Box;
-    glm::vec3 size{1.0f};
+    glm::vec3 size{1.0f}; // a cylinder: (diameter, height, diameter)
     std::string material = "box";
 };
 

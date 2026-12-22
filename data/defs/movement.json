@@ -3,6 +3,7 @@
 {
   "gravity": 20,
   "stepHeight": 0.35,
+  "maxSlope": 35,       // degrees: ramps steeper than this are walls
 
   "pickups": {
     "radius": 2.5,        // collection distance from the hull centre (Scavenger multiplies it)

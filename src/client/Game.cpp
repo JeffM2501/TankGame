@@ -258,6 +258,8 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
     if (!m_ui.init(m_renderer, m_dataDir, m_defs, error))
         return false;
     m_cube = m_renderer.createMesh(render::makeCube());
+    m_wedge = m_renderer.createMesh(render::makeWedge());
+    m_cylinder = m_renderer.createMesh(render::makeCylinder());
     m_sphere = m_renderer.createMesh(render::makeSphere());
     for (const auto& [id, chassis] : m_defs.chassis) {
         auto model = render::loadModel(m_renderer, m_dataDir / chassis.model, error);
@@ -817,12 +819,22 @@ void Game::drawRadar(const game::ClientView& view, const game::RadarView& radar,
 
     m_renderer.drawRect(lo, hi, {0.05f, 0.07f, 0.09f, 0.88f});
     m_renderer.setClip(lo, hi);
-    for (const sim::SolidBox& s : world().solids()) {
-        const sim::CollisionBox& b = s.box;
-        const glm::vec3 ax = sim::rotateY({1, 0, 0}, b.yaw) * (2.0f * b.half.x);
-        const glm::vec3 az = sim::rotateY({0, 0, 1}, b.yaw) * (2.0f * b.half.z);
-        const glm::vec3 corner = glm::vec3(b.base.x, 0.0f, b.base.z) - 0.5f * (ax + az);
-        m_renderer.drawQuad(toPixel(corner), toPixelVec(ax), toPixelVec(az), {0.55f, 0.58f, 0.62f, 0.8f});
+    for (const sim::Solid& s : world().solids()) {
+        const sim::CollisionShape& b = s.shape;
+        // Footprints: boxes and ramps as their rectangles (ramps a little
+        // dimmer, since you can drive over them), cylinders as octagons.
+        const bool cylinder = b.kind == sim::ShapeKind::Cylinder;
+        const glm::vec4 color = b.kind == sim::ShapeKind::Ramp ? glm::vec4(0.42f, 0.45f, 0.48f, 0.8f)
+                                                                : glm::vec4(0.55f, 0.58f, 0.62f, 0.8f);
+        const float extent = cylinder ? 0.8284f : 1.0f; // an octagon's square sides
+        const float turns[] = {0.0f, glm::quarter_pi<float>()};
+        for (int i = 0; i < (cylinder ? 2 : 1); ++i) {
+            const float turn = turns[i];
+            const glm::vec3 ax = sim::rotateY({1, 0, 0}, b.yaw + turn) * (2.0f * b.half.x * extent);
+            const glm::vec3 az = sim::rotateY({0, 0, 1}, b.yaw + turn) * (2.0f * b.half.z * extent);
+            const glm::vec3 corner = glm::vec3(b.base.x, 0.0f, b.base.z) - 0.5f * (ax + az);
+            m_renderer.drawQuad(toPixel(corner), toPixelVec(ax), toPixelVec(az), color);
+        }
     }
     for (const sim::Flag& f : view.flags)
         marker(toPixel(f.position), 0.0f, 5.0f * scale, glm::vec4(teamColor(f.team), 1.0f));
@@ -1087,9 +1099,13 @@ void Game::draw(const game::ClientView& view)
 
     // Ground and map geometry (auto-repeating grid material).
     m_renderer.drawMesh(m_ground, glm::mat4(1.0f), {0.47f, 0.50f, 0.42f, 1.0f}, render::Material::Grid, 4.0f);
-    for (const sim::SolidBox& s : w.solids())
-        m_renderer.drawMesh(m_cube, boxMatrix(s.box), materialColor(s.material), render::Material::Grid,
+    for (const sim::Solid& s : w.solids()) {
+        const render::MeshId mesh = s.shape.kind == sim::ShapeKind::Ramp       ? m_wedge
+                                    : s.shape.kind == sim::ShapeKind::Cylinder ? m_cylinder
+                                                                               : m_cube;
+        m_renderer.drawMesh(mesh, boxMatrix(s.shape.bounds()), materialColor(s.material), render::Material::Grid,
                             s.material == "wall" ? 2.0f : 1.0f);
+    }
     const auto& targets = w.targets();
     for (std::size_t i = 0; i < targets.size(); ++i) {
         const sim::Target& t = targets[i];

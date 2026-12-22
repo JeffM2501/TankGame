@@ -107,6 +107,70 @@ MeshData makeCube()
     return m;
 }
 
+namespace {
+
+// One flat-shaded triangle, wound counter-clockwise seen from outside.
+void addTriangle(MeshData& m, glm::vec3 n, glm::vec3 a, glm::vec3 b, glm::vec3 c)
+{
+    const auto base = static_cast<std::uint32_t>(m.vertices.size());
+    m.vertices.push_back({a, n});
+    m.vertices.push_back({b, n});
+    m.vertices.push_back({c, n});
+    if (glm::dot(glm::cross(b - a, c - a), n) > 0.0f)
+        m.indices.insert(m.indices.end(), {base, base + 1, base + 2});
+    else
+        m.indices.insert(m.indices.end(), {base, base + 2, base + 1});
+}
+
+} // namespace
+
+MeshData makeWedge()
+{
+    MeshData m;
+    const glm::vec3 x{0.5f, 0, 0}, y{0, 0.5f, 0}, z{0, 0, 0.5f};
+    addFace(m, {0, -1, 0}, x, z, -y);   // bottom
+    addFace(m, {0, 0, 1}, x, y, z);     // high end
+    const glm::vec3 lowL = -x - y - z, lowR = x - y - z, highL = -x + y + z, highR = x + y + z;
+    const glm::vec3 slope = glm::normalize(glm::vec3(0, 1, -1));
+    addTriangle(m, slope, lowL, lowR, highR);
+    addTriangle(m, slope, lowL, highR, highL);
+    for (const float side : {-1.0f, 1.0f}) {
+        const glm::vec3 n{side, 0, 0};
+        addTriangle(m, n, side * x - y - z, side * x - y + z, side * x + y + z);
+    }
+    return m;
+}
+
+MeshData makeCylinder(int segments)
+{
+    MeshData m;
+    const float r = 0.5f, h = 0.5f;
+    auto point = [&](int i) {
+        const float a = glm::two_pi<float>() * static_cast<float>(i) / static_cast<float>(segments);
+        return glm::vec2(std::sin(a), std::cos(a));
+    };
+    for (int i = 0; i < segments; ++i) {
+        const glm::vec2 p0 = point(i), p1 = point(i + 1);
+        // Side: smooth normals.
+        const auto base = static_cast<std::uint32_t>(m.vertices.size());
+        m.vertices.push_back({{p0.x * r, -h, p0.y * r}, {p0.x, 0, p0.y}});
+        m.vertices.push_back({{p1.x * r, -h, p1.y * r}, {p1.x, 0, p1.y}});
+        m.vertices.push_back({{p1.x * r, h, p1.y * r}, {p1.x, 0, p1.y}});
+        m.vertices.push_back({{p0.x * r, h, p0.y * r}, {p0.x, 0, p0.y}});
+        const glm::vec3 a = m.vertices[base].position, b = m.vertices[base + 1].position,
+                        c = m.vertices[base + 2].position;
+        const glm::vec3 out{(p0.x + p1.x) * 0.5f, 0, (p0.y + p1.y) * 0.5f};
+        if (glm::dot(glm::cross(b - a, c - a), out) > 0.0f)
+            m.indices.insert(m.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+        else
+            m.indices.insert(m.indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
+        // Caps.
+        addTriangle(m, {0, 1, 0}, {0, h, 0}, {p0.x * r, h, p0.y * r}, {p1.x * r, h, p1.y * r});
+        addTriangle(m, {0, -1, 0}, {0, -h, 0}, {p0.x * r, -h, p0.y * r}, {p1.x * r, -h, p1.y * r});
+    }
+    return m;
+}
+
 MeshData makeGroundPlane(float halfSize)
 {
     MeshData m;

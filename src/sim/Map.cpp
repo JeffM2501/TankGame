@@ -101,10 +101,16 @@ bool parseComponents(const Json& j, const std::string& label, MapEntity& e, std:
     if (const auto s = j.find("shape"); s != j.end()) {
         ShapeComponent shape;
         const std::string type = jsonGetOr<std::string>(*s, "type", "box");
-        if (type != "box")
+        if (type == "box" || type == "ramp") {
+            shape.type = type == "box" ? ShapeType::Box : ShapeType::Ramp;
+            shape.size = s->at("size").get<glm::vec3>();
+        } else if (type == "cylinder") {
+            shape.type = ShapeType::Cylinder;
+            const float radius = s->at("radius").get<float>();
+            shape.size = {2.0f * radius, s->at("height").get<float>(), 2.0f * radius};
+        } else {
             return fail(error, label + ": unknown shape type '" + type + "'");
-        shape.type = ShapeType::Box;
-        shape.size = s->at("size").get<glm::vec3>();
+        }
         shape.material = jsonGetOr<std::string>(*s, "material", shape.material);
         if (shape.size.x <= 0.0f || shape.size.y <= 0.0f || shape.size.z <= 0.0f)
             return fail(error, label + ": shape size must be positive");
@@ -131,8 +137,8 @@ bool parseComponents(const Json& j, const std::string& label, MapEntity& e, std:
         e.flag = flag;
     }
     if (const auto t = j.find("target"); t != j.end()) {
-        if (!e.shape)
-            return fail(error, label + ": target needs a shape");
+        if (!e.shape || e.shape->type != ShapeType::Box)
+            return fail(error, label + ": target needs a box shape");
         TargetComponent target;
         target.hitPoints = jsonGetOr(*t, "hp", target.hitPoints);
         target.respawnTime = jsonGetOr(*t, "respawn", target.respawnTime);

@@ -327,6 +327,63 @@
       }
     },
     {
+      "id": "c5d786cb-1978-4c58-9139-3a0fd452a1c3",
+      "name": "platform ramp",
+      "transform": {
+        "position": [
+          -2,
+          0,
+          -10
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "ramp",
+        "size": [
+          6,
+          2.4,
+          12
+        ],
+        "material": "box"
+      }
+    },
+    {
+      "id": "bcf68f2f-1ace-4988-91e2-a95fb063df02",
+      "name": "pillar east",
+      "transform": {
+        "position": [
+          20,
+          0,
+          -8
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "cylinder",
+        "radius": 1.5,
+        "height": 5,
+        "material": "wall"
+      }
+    },
+    {
+      "id": "94a36599-f336-432f-94e6-218c9ffe208c",
+      "name": "pillar west",
+      "transform": {
+        "position": [
+          -20,
+          0,
+          8
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "cylinder",
+        "radius": 1.5,
+        "height": 5,
+        "material": "wall"
+      }
+    },
+    {
       "id": "800f5541-c52a-4090-bbc2-2034b9e5cf45",
       "name": "target 1",
       "transform": {
