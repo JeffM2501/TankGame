@@ -24,7 +24,13 @@
 //       "model": { "name": "props/crate",                    // data/models/props/crate.glb, drawn at the transform
 //                  "tint": [r, g, b],                        // multiplies the model's colours
 //                  "collision": true,                        // false: decoration, tanks drive through
-//                  "material": "prop" } },                   // the colliders' material (impact effects)
+//                  "material": "prop" },                     // the colliders' material (impact effects)
+//       "mover": { "mode": "loop"|"pingpong"|"triggered",       // moves the entity's shape and model
+//                  "path": [ { "time": 0 },                      // keyframes: seconds, and the offset from
+//                            { "time": 2, "position": [0, 4, 0], "yaw": 0 } ], // the rest pose (entity space)
+//                  "hold": 3 },                                  // triggered: seconds open before returning
+//       "trigger": { "size": [w, h, d], "team": -1,             // a zone (box, bottom centre); -1 = any team
+//                    "movers": [ "<guid>", ... ] } },             // started while a tank is inside
 //     { "id": "<guid>", "name": "optional", "transform": { ... },
 //       "prefab": { "name": "crates/stack",                  // data/prefabs/crates/stack.json
 //                   "overrides": { "<child guid>": { JSON merge patch of that child } } } }
@@ -104,6 +110,35 @@ struct TargetComponent {
     float respawnTime = 3.0f;
 };
 
+// A path of keyframes (offsets from the entity's rest pose, in entity space)
+// the entity's shape and model follow. Loop: start to end, again. Ping-pong:
+// start to end and back. Triggered: rests at the start until a trigger fires,
+// then runs to the end, holds, and runs back.
+enum class MoverMode : std::uint8_t { Loop = 0, PingPong = 1, Triggered = 2 };
+
+struct MoverKey {
+    float time = 0.0f; // seconds from the start of the path
+    glm::vec3 position{0.0f};
+    float yawDegrees = 0.0f;
+    bool operator==(const MoverKey&) const = default;
+};
+
+struct MoverComponent {
+    inline static constexpr std::size_t kMaxKeys = 64;
+    inline static constexpr float kMaxDuration = 600.0f;
+    MoverMode mode = MoverMode::Loop;
+    std::vector<MoverKey> path; // first key at time 0 with no offset; times increase
+    float hold = 2.0f;          // triggered: seconds at the end before returning
+};
+
+// A zone that starts movers while a tank (of `team`, or any) is inside.
+struct TriggerComponent {
+    inline static constexpr std::size_t kMaxMovers = 64;
+    glm::vec3 size{1.0f}; // box at the entity's transform, bottom centre
+    int team = -1;        // -1 = any team
+    std::vector<Guid> movers;
+};
+
 struct FlagComponent {
     int team = 0;
 };
@@ -118,6 +153,8 @@ struct MapEntity {
     std::optional<PickupComponent> pickup;
     std::optional<FlagComponent> flag;
     std::optional<ModelComponent> model;
+    std::optional<MoverComponent> mover;
+    std::optional<TriggerComponent> trigger;
 };
 
 enum class AssetKind : std::uint8_t { Model = 0 };

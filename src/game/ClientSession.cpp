@@ -145,6 +145,8 @@ void ClientSession::handleSnapshot(std::span<const std::uint8_t> bytes)
     }
     for (std::size_t i = 0; i < snapshot->targets.size(); ++i)
         m_world->setTargetState(i, snapshot->targets[i].alive, snapshot->targets[i].hitPoints);
+    for (std::size_t i = 0; i < snapshot->movers.size(); ++i)
+        m_world->setMoverState(i, snapshot->movers[i]);
     for (const sim::SimEvent& e : snapshot->events) {
         // Our own shots and beams were already shown when we predicted them.
         if ((e.type == sim::SimEvent::Type::ShotFired || e.type == sim::SimEvent::Type::Beam) && e.a == localTankId())
@@ -223,11 +225,17 @@ void ClientSession::reconcile(const WorldSnapshot& snapshot, std::uint32_t ackIn
     const bool hadPrediction = m_hasPredicted && m_predicted.alive;
     const glm::vec3 before = m_predicted.position;
 
-    // Replay inputs the server hasn't applied yet on top of its state.
+    // Replay inputs the server hasn't applied yet on top of its state. The
+    // server applies them one a tick from the snapshot's, after moving the
+    // movers, so the replay does the same.
     m_predicted = *authoritative;
-    if (m_predicted.alive)
-        for (const auto& [seq, frame] : m_pendingInputs)
-            m_world->advanceTank(m_predicted, toTankInput(frame), m_dt);
+    m_predictTick = snapshot.tick;
+    for (const auto& [seq, frame] : m_pendingInputs) {
+        m_world->predictMovers(m_predicted, m_predictTick++);
+        m_world->advanceTank(m_predicted, toTankInput(frame), m_dt);
+    }
+    if (m_pendingInputs.empty())
+        m_world->poseMovers(m_predictTick);
 
     if (!m_hasPredicted || !hadPrediction || !m_predicted.alive) {
         m_prevPredicted = m_predicted;
@@ -258,6 +266,7 @@ std::vector<std::uint8_t> ClientSession::tick(const sim::TankInput& input)
 
     if (m_hasPredicted) {
         m_prevPredicted = m_predicted;
+        m_world->predictMovers(m_predicted, m_predictTick++);
         const unsigned fired = m_world->advanceTank(m_predicted, toTankInput(frame), m_dt);
         if (fired & sim::World::kFiredMain)
             predictShot(0);

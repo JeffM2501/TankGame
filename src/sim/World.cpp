@@ -1,5 +1,7 @@
 #include "sim/World.h"
 
+#include "sim/SimConfig.h"
+
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 
@@ -189,11 +191,336 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
     }
     if (m_spawns.empty())
         m_spawns.push_back(SpawnPoint{});
+
+    // Movers take every solid of their entity (its shape and its model's colliders).
+    for (std::size_t i = 0; i < m_map.entities.size(); ++i) {
+        const MapEntity& e = m_map.entities[i];
+        if (!e.mover)
+            continue;
+        Mover m;
+        m.entity = e.id;
+        m.entityIndex = i;
+        m.mode = e.mover->mode;
+        m.path = e.mover->path;
+        m.pathTicks = static_cast<std::uint32_t>(std::max(1.0, std::round(m.path.back().time * kTickRate)));
+        m.holdTicks = static_cast<std::uint32_t>(std::max(0.0, std::round(e.mover->hold * kTickRate)));
+        m.pivot = e.transform.position;
+        m.restYaw = glm::radians(e.transform.yawDegrees);
+        m.state.running = m.mode != MoverMode::Triggered;
+        for (std::size_t s = 0; s < m_solids.size(); ++s)
+            if (m_solids[s].entity == e.id) {
+                m_solids[s].mover = static_cast<int>(m_movers.size());
+                m.parts.push_back({static_cast<std::uint32_t>(s), m_solids[s].shape});
+            }
+        m_movers.push_back(std::move(m));
+    }
+    for (std::size_t i = 0; i < m_map.entities.size(); ++i) {
+        const MapEntity& e = m_map.entities[i];
+        if (!e.trigger)
+            continue;
+        TriggerZone z;
+        z.entity = e.id;
+        z.entityIndex = i;
+        z.zone = CollisionShape::make(ShapeKind::Box, e.transform.position, e.trigger->size,
+                                      glm::radians(e.transform.yawDegrees));
+        z.team = e.trigger->team;
+        for (const Guid& id : e.trigger->movers)
+            for (std::size_t m = 0; m < m_movers.size(); ++m)
+                if (m_movers[m].entity == id)
+                    z.movers.push_back(static_cast<std::uint32_t>(m));
+        m_triggers.push_back(std::move(z));
+    }
+
+    // The grid holds the solids that never move.
     std::vector<CollisionShape> shapes;
     shapes.reserve(m_solids.size());
-    for (const Solid& s : m_solids)
-        shapes.push_back(s.shape);
+    for (std::size_t s = 0; s < m_solids.size(); ++s) {
+        if (m_solids[s].mover >= 0) {
+            m_moverSolids.push_back(static_cast<std::uint32_t>(s));
+        } else {
+            m_gridSolids.push_back(static_cast<std::uint32_t>(s));
+            shapes.push_back(m_solids[s].shape);
+        }
+    }
     m_grid.build(shapes);
+}
+
+// ---------------------------------------------------------------------------
+// Movers and triggers
+// ---------------------------------------------------------------------------
+
+MoverPose Mover::poseAt(double tick) const
+{
+    const double tau = std::max(0.0, tick - static_cast<double>(state.startTick));
+    const double d = pathTicks;
+    const double h = holdTicks;
+    double t = 0.0; // ticks along the path
+    switch (mode) {
+    case MoverMode::Loop:
+        t = std::fmod(tau, d);
+        break;
+    case MoverMode::PingPong: {
+        const double p = std::fmod(tau, 2.0 * d);
+        t = p <= d ? p : 2.0 * d - p;
+        break;
+    }
+    case MoverMode::Triggered:
+        if (!state.running)
+            t = 0.0;
+        else if (tau < d)
+            t = tau;
+        else if (tau < d + h)
+            t = d;
+        else if (tau < 2.0 * d + h)
+            t = 2.0 * d + h - tau;
+        break;
+    }
+    const float seconds = static_cast<float>(t / d * static_cast<double>(path.back().time));
+    std::size_t k = 0;
+    while (k + 2 < path.size() && path[k + 1].time <= seconds)
+        ++k;
+    const MoverKey& a = path[k];
+    const MoverKey& b = path[k + 1];
+    const float f = std::clamp((seconds - a.time) / (b.time - a.time), 0.0f, 1.0f);
+    MoverPose pose;
+    pose.offset = rotateY(a.position + (b.position - a.position) * f, restYaw);
+    pose.yaw = glm::radians(a.yawDegrees + (b.yawDegrees - a.yawDegrees) * f);
+    return pose;
+}
+
+glm::vec3 Mover::apply(const MoverPose& pose, const glm::vec3& restPoint) const
+{
+    return pivot + pose.offset + rotateY(restPoint - pivot, pose.yaw);
+}
+
+glm::vec3 Mover::unapply(const MoverPose& pose, const glm::vec3& point) const
+{
+    return pivot + rotateY(point - pivot - pose.offset, -pose.yaw);
+}
+
+CollisionShape Mover::partAt(const Part& part, const MoverPose& pose) const
+{
+    CollisionShape s = part.rest;
+    s.base = apply(pose, part.rest.base);
+    s.yaw = part.rest.yaw + pose.yaw;
+    return s;
+}
+
+void World::setMoverState(std::size_t index, const MoverState& state)
+{
+    if (index < m_movers.size())
+        m_movers[index].state = state;
+}
+
+void World::poseMovers(std::uint64_t tick)
+{
+    for (const Mover& m : m_movers) {
+        const MoverPose pose = m.poseAt(static_cast<double>(tick));
+        for (const Mover::Part& part : m.parts)
+            m_solids[part.solid].shape = m.partAt(part, pose);
+    }
+}
+
+CollisionShape World::solidShapeAt(std::size_t solid, double tick) const
+{
+    const Solid& s = m_solids[solid];
+    if (s.mover < 0)
+        return s.shape;
+    const Mover& m = m_movers[static_cast<std::size_t>(s.mover)];
+    for (const Mover::Part& part : m.parts)
+        if (part.solid == solid)
+            return m.partAt(part, m.poseAt(tick));
+    return s.shape;
+}
+
+int World::moverOfEntity(std::size_t entityIndex) const
+{
+    for (std::size_t m = 0; m < m_movers.size(); ++m)
+        if (m_movers[m].entityIndex == entityIndex)
+            return static_cast<int>(m);
+    return -1;
+}
+
+std::optional<World::MoverPush> World::moverPush(const Tank& tank, const Mover& mover, const MoverPose& from,
+                                                 const MoverPose& to) const
+{
+    const float radius = tank.chassis->collisionRadius;
+    const float height = tank.chassis->hitbox.y;
+    const float step = m_defs.movement.stepHeight;
+    const glm::vec2 xz{tank.position.x, tank.position.z};
+
+    // Standing on it: carried along, turning with it.
+    if (tank.grounded)
+        for (const Mover::Part& part : mover.parts) {
+            const CollisionShape f = mover.partAt(part, from);
+            if (circleOverlapsShape(xz, radius, f) && std::abs(topFor(f, xz) - tank.position.y) < 0.05f)
+                return MoverPush{mover.apply(to, mover.unapply(from, tank.position)), to.yaw - from.yaw};
+        }
+
+    // In its way: lifted onto it if it comes up from below, else pushed aside.
+    glm::vec3 p = tank.position;
+    bool moved = false;
+    for (int iter = 0; iter < kCollisionIterations; ++iter) {
+        bool pushed = false;
+        for (const Mover::Part& part : mover.parts) {
+            const CollisionShape t = mover.partAt(part, to);
+            const glm::vec2 pxz{p.x, p.z};
+            if (!circleOverlapsShape(pxz, radius, t) || t.bottom() >= p.y + height - 1e-4f)
+                continue;
+            const float top = topFor(t, pxz);
+            if (top <= p.y + 1e-4f)
+                continue;
+            if (top <= p.y + step) {
+                p.y = top;
+                pushed = true;
+            } else if (const auto push = circleShapePushOut(pxz, radius, t)) {
+                p.x += push->x;
+                p.z += push->y;
+                pushed = true;
+            }
+        }
+        if (!pushed)
+            break;
+        moved = true;
+    }
+    if (!moved)
+        return std::nullopt;
+    return MoverPush{p, 0.0f};
+}
+
+bool World::tankFits(const Tank& tank, const glm::vec3& position, std::size_t ignore) const
+{
+    const float radius = tank.chassis->collisionRadius;
+    const float height = tank.chassis->hitbox.y;
+    const float step = m_defs.movement.stepHeight;
+    const glm::vec2 xz{position.x, position.z};
+    const glm::vec2 half = m_map.size * 0.5f - glm::vec2(radius) + glm::vec2(0.01f);
+    if (std::abs(xz.x) > half.x || std::abs(xz.y) > half.y)
+        return false;
+    bool fits = true;
+    const auto test = [&](const CollisionShape& s) {
+        if (fits && circleOverlapsShape(xz, radius, s, 0.05f) && topFor(s, xz) > position.y + step &&
+            s.bottom() < position.y + height - 1e-3f)
+            fits = false;
+    };
+    std::vector<std::uint32_t>& ids = scratch();
+    m_grid.queryRect(xz - glm::vec2(radius), xz + glm::vec2(radius), ids);
+    ++m_scratchDepth;
+    for (const std::uint32_t i : ids)
+        test(m_solids[m_gridSolids[i]].shape);
+    --m_scratchDepth;
+    for (const std::uint32_t s : m_moverSolids)
+        if (static_cast<std::size_t>(m_solids[s].mover) != ignore)
+            test(m_solids[s].shape);
+    for (const Target& t : m_targets)
+        if (t.alive)
+            test(CollisionShape::fromBox(t.box));
+    return fits;
+}
+
+void World::startMover(Mover& m)
+{
+    const auto now = static_cast<std::int64_t>(m_tick);
+    if (!m.state.running) {
+        m.state = {static_cast<std::uint32_t>(now), true};
+        return;
+    }
+    const std::int64_t tau = now - static_cast<std::int64_t>(m.state.startTick);
+    const std::int64_t d = m.pathTicks, h = m.holdTicks;
+    if (tau + 1 < d + h)
+        return; // opening, or holding with time to spare
+    if (tau < d + h)
+        m.state.startTick = static_cast<std::uint32_t>(now - d); // about to close: hold again from the start
+    else if (tau < 2 * d + h)
+        m.state.startTick = static_cast<std::uint32_t>(now - (2 * d + h - tau)); // closing: open again from here
+    else
+        m.state.startTick = static_cast<std::uint32_t>(now);
+}
+
+void World::stepTriggers()
+{
+    for (std::size_t i = 0; i < m_triggers.size(); ++i) {
+        TriggerZone& z = m_triggers[i];
+        std::vector<std::uint32_t> inside;
+        for (const Tank& t : m_tanks) {
+            if (!t.alive || (z.team >= 0 && t.team != z.team))
+                continue;
+            const glm::vec2 xz{t.position.x, t.position.z};
+            if (circleOverlapsShape(xz, t.chassis->collisionRadius, z.zone) && t.position.y < z.zone.top() &&
+                t.position.y + t.chassis->hitbox.y > z.zone.bottom())
+                inside.push_back(t.id);
+        }
+        std::sort(inside.begin(), inside.end());
+        for (const std::uint32_t id : inside)
+            if (!std::binary_search(z.inside.begin(), z.inside.end(), id))
+                m_events.push_back({SimEvent::Type::TriggerEntered, id, 0, i});
+        for (const std::uint32_t id : z.inside)
+            if (!std::binary_search(inside.begin(), inside.end(), id))
+                m_events.push_back({SimEvent::Type::TriggerLeft, id, 0, i});
+        if (!inside.empty())
+            for (const std::uint32_t m : z.movers)
+                startMover(m_movers[m]);
+        z.inside = std::move(inside);
+    }
+}
+
+void World::stepMovers()
+{
+    std::vector<std::pair<std::size_t, MoverPush>> moves;
+    for (std::size_t i = 0; i < m_movers.size(); ++i) {
+        Mover& m = m_movers[i];
+        m.blocked = false;
+        const MoverPose from = m.poseAt(static_cast<double>(m_tick));
+        const MoverPose to = m.poseAt(static_cast<double>(m_tick + 1));
+        if (!(from == to)) {
+            // Every tank it carries or pushes must fit where it ends up; if one
+            // doesn't, the mover waits this tick rather than crush it.
+            moves.clear();
+            bool blocked = false;
+            for (std::size_t t = 0; t < m_tanks.size() && !blocked; ++t) {
+                const Tank& tank = m_tanks[t];
+                if (!tank.alive)
+                    continue;
+                if (const auto push = moverPush(tank, m, from, to)) {
+                    if (tankFits(tank, push->position, i))
+                        moves.emplace_back(t, *push);
+                    else
+                        blocked = true;
+                }
+            }
+            if (blocked) {
+                ++m.state.startTick; // pose(tick + 1) is now pose(tick)
+                m.blocked = true;
+                continue;
+            }
+            for (const Mover::Part& part : m.parts)
+                m_solids[part.solid].shape = m.partAt(part, to);
+            for (const auto& [t, push] : moves) {
+                m_tanks[t].position = push.position;
+                m_tanks[t].hullYaw = wrapAngle(m_tanks[t].hullYaw + push.yaw);
+            }
+        }
+        if (m.mode == MoverMode::Triggered && m.state.running &&
+            static_cast<std::int64_t>(m_tick + 1) - static_cast<std::int64_t>(m.state.startTick) >=
+                static_cast<std::int64_t>(m.cycleTicks()))
+            m.state.running = false;
+    }
+}
+
+void World::predictMovers(Tank& tank, std::uint64_t tick)
+{
+    if (tank.alive && tank.chassis)
+        for (const Mover& m : m_movers) {
+            const MoverPose from = m.poseAt(static_cast<double>(tick));
+            const MoverPose to = m.poseAt(static_cast<double>(tick + 1));
+            if (from == to)
+                continue;
+            if (const auto push = moverPush(tank, m, from, to)) {
+                tank.position = push->position;
+                tank.hullYaw = wrapAngle(tank.hullYaw + push->yaw);
+            }
+        }
+    poseMovers(tick + 1);
 }
 
 std::vector<std::uint32_t>& World::scratch() const
@@ -210,8 +537,13 @@ void World::forEachBlockerNear(glm::vec2 center, float radius, Fn&& fn) const
     m_grid.queryRect(center - glm::vec2(radius), center + glm::vec2(radius), ids);
     ++m_scratchDepth;
     for (const std::uint32_t i : ids)
-        fn(m_solids[i].shape);
+        fn(m_solids[m_gridSolids[i]].shape);
     --m_scratchDepth;
+    for (const std::uint32_t s : m_moverSolids) {
+        const CollisionShape& shape = m_solids[s].shape;
+        if (glm::distance(glm::vec2(shape.base.x, shape.base.z), center) <= radius + shape.footprintRadius())
+            fn(shape);
+    }
     for (const Target& t : m_targets)
         if (t.alive)
             fn(CollisionShape::fromBox(t.box));
@@ -224,8 +556,10 @@ void World::forEachSolidAlong(const glm::vec3& a, const glm::vec3& b, float radi
     m_grid.querySegment(a, b, radius, ids);
     ++m_scratchDepth;
     for (const std::uint32_t i : ids)
-        fn(m_solids[i]);
+        fn(m_solids[m_gridSolids[i]]);
     --m_scratchDepth;
+    for (const std::uint32_t s : m_moverSolids)
+        fn(m_solids[s]);
 }
 
 template <class Fn>
@@ -474,13 +808,17 @@ void World::step(float dt)
 {
     m_events.clear();
     if (!playing()) {
-        // Intermission: everything is frozen until the next match starts.
+        // Intermission: everything is frozen until the next match starts,
+        // except movers, whose poses follow the clock.
+        stepMovers();
         stepMatch(dt);
         ++m_tick;
         recordHitboxHistory();
         return;
     }
     updateJamming();
+    stepTriggers();
+    stepMovers(); // before tanks, so they drive on where the movers are now
     for (std::size_t i = 0; i < m_tanks.size(); ++i)
         stepTank(m_tanks[i], m_inputs[i], dt);
     stepDrones(dt);

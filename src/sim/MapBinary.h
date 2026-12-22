@@ -17,14 +17,16 @@
 //   prefabs:  count, each name (the prefabs expanded into it), sorted
 //   entities: count, each {
 //     guid, name, f32 x, y, z, yaw, u8 components (bit per component, in order:
-//     shape, spawn, target, pickup, flag, model), then each present one:
+//     shape, spawn, target, pickup, flag, model, mover, trigger), then each present one:
 //       shape:  u8 type, f32 size x, y, z, material
 //       spawn:  u8 team, f32 radius
 //       target: f32 hit points, f32 respawn
 //       pickup: u8 type, f32 respawn
 //       flag:   u8 team
 //       model:  name, f32 tint r, g, b, u8 collision,
-//               count, each collider { shape as above, f32 x, y, z, yaw } }
+//               count, each collider { shape as above, f32 x, y, z, yaw }
+//       mover:  u8 mode, f32 hold, count, each key { f32 time, x, y, z, yaw }
+//       trigger: f32 size x, y, z, i8 team, count, each mover guid }
 //
 // Decoding checks every count, string and value, since a compiled map may
 // come over the network, and rejects anything left over.
@@ -41,7 +43,7 @@
 
 namespace tg::sim {
 
-inline constexpr std::uint16_t kCompiledMapVersion = 1;
+inline constexpr std::uint16_t kCompiledMapVersion = 2;
 inline constexpr std::string_view kCompiledMapExtension = ".tgmap";
 
 struct CompiledMap {

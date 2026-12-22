@@ -31,6 +31,7 @@ struct WorldSnapshot {
     std::vector<sim::Drone> drones;           // sorted by id
     std::vector<sim::Pickup> pickups;         // sorted by id
     std::vector<TargetState> targets;         // by map target index
+    std::vector<sim::MoverState> movers;      // by mover index; changes only when one starts, stops or is blocked
     sim::MatchState match;                    // sent whole every time (a few bytes)
     std::vector<sim::Flag> flags;             // capture the flag only; sent whole
     std::vector<sim::SimEvent> events;        // since the previous snapshot (not delta encoded)

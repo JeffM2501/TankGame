@@ -16,6 +16,7 @@
 #include "sim/Map.h"
 #include "sim/World.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -101,6 +102,14 @@ public:
     [[nodiscard]] const sim::World* world() const { return m_world.get(); }
     [[nodiscard]] std::uint32_t localTankId() const { return m_tankId; }
     [[nodiscard]] const sim::Tank* predictedTank() const { return m_hasPredicted ? &m_predicted : nullptr; }
+    // The tick movers are drawn at: the predicted tank's, so a platform and
+    // the tank on it agree. `alpha` as for view().
+    // The server tick the predicted tank stands for.
+    [[nodiscard]] std::uint64_t predictedTick() const { return m_predictTick; }
+    [[nodiscard]] double moverTick(float alpha) const
+    {
+        return std::max(0.0, static_cast<double>(m_predictTick) - 1.0 + static_cast<double>(alpha));
+    }
     [[nodiscard]] ClientStats stats() const;
 
 private:
@@ -128,6 +137,7 @@ private:
 
     std::uint32_t m_nextSeq = 1;
     std::deque<std::pair<std::uint32_t, net::InputFrame>> m_pendingInputs; // not yet applied by server
+    std::uint64_t m_predictTick = 0; // the server tick m_predicted stands for
     sim::Tank m_predicted;
     sim::Tank m_prevPredicted;
     bool m_hasPredicted = false;

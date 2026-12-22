@@ -352,10 +352,36 @@ downloads from the game server itself over ENet. Dynamic elements are movers
    malformed chunks, damaged cache files, and the server refusing bad
    requests, repeated requests and clients that never load. The 32-player
    load test is unchanged (server tick mean 1.45 ms).
-6. **Movers and triggers**: paths of keyframes (position and yaw, looping,
+6. ✅ **Movers and triggers**: paths of keyframes (position and yaw, looping,
    ping-pong or triggered), riding and pushing, movers in line of sight,
    projectiles and the radar's map drawing; trigger zones with team filters
    that start movers. Snapshot support and prediction tests.
+   *Done:* a `mover` component moves its entity's shape and model colliders
+   along keyframes (seconds, offset and yaw from the rest pose, linear
+   between keys); a triggered mover runs to the end, holds, and returns. A
+   mover's state is its start tick and whether it runs, and its pose is a
+   function of that and the tick, so snapshots carry the state only when it
+   changes (a start, a stop, a held-open door re-arming once per hold, a
+   blocked tick). Each tick, before tanks move, movers carry the tanks
+   standing on them (turning them too) and push or lift the ones in their
+   way; if a tank it moves would not fit, the mover waits that tick (its
+   start tick moves on one), so it never crushes. Moving solids stay out of
+   the static grid and are tested directly, so shots, sight, visibility and
+   the radar (movers tinted) all see them where they are. A `trigger`
+   component is a box zone with a team filter (-1 any) naming triggered
+   movers by id (prefab ids are derived like any other); while a tank it
+   accepts is inside it keeps them open, and it raises enter and leave
+   events, kept on the server for Phase 7 scripts. Clients predict their
+   own tank with the movers going from tick to tick before each input, as
+   the server does, and draw movers at the predicted tick so a lift and the
+   tank on it agree. Compiled maps are version 2 and protocol 8. Tests in
+   `tests/test_movers.cpp`: poses for each mode, riding a lift and a
+   turntable, pushing against a wall without crushing, a team-filtered
+   door with enter and leave events, held open, closing and reopening, the
+   map and compiled formats with bad movers and triggers refused, mover
+   state in full and delta snapshots, and a client on a lossy link driving
+   onto a moving, turning lift: its prediction matches the server's tank at
+   every compared tick. The 32-player load test: server tick mean 1.15 ms.
 7. **Content and playtest**: rework `twin_bases` with ramps and props and add a
    map that uses lifts, doors and triggers; check the 32-player load test still
    holds (it now includes the grid and movers); a playtest.

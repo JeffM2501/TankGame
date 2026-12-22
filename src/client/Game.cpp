@@ -951,10 +951,12 @@ void Game::drawRadar(const game::ClientView& view, const game::RadarView& radar,
     for (const sim::Solid& s : world().solids()) {
         const sim::CollisionShape& b = s.shape;
         // Footprints: boxes and ramps as their rectangles (ramps a little
-        // dimmer, since you can drive over them), cylinders as octagons.
+        // dimmer, since you can drive over them), cylinders as octagons;
+        // movers tinted, so lifts and doors stand out.
         const bool cylinder = b.kind == sim::ShapeKind::Cylinder;
-        const glm::vec4 color = b.kind == sim::ShapeKind::Ramp ? glm::vec4(0.42f, 0.45f, 0.48f, 0.8f)
-                                                                : glm::vec4(0.55f, 0.58f, 0.62f, 0.8f);
+        const glm::vec4 color = s.mover >= 0                         ? glm::vec4(0.62f, 0.55f, 0.36f, 0.85f)
+                                : b.kind == sim::ShapeKind::Ramp ? glm::vec4(0.42f, 0.45f, 0.48f, 0.8f)
+                                                                 : glm::vec4(0.55f, 0.58f, 0.62f, 0.8f);
         const float extent = cylinder ? 0.8284f : 1.0f; // an octagon's square sides
         const float turns[] = {0.0f, glm::quarter_pi<float>()};
         for (int i = 0; i < (cylinder ? 2 : 1); ++i) {
@@ -1094,6 +1096,9 @@ bool Game::frame(double elapsedSeconds)
     std::erase_if(m_effects, [](const Effect& fx) { return fx.age >= fx.duration; });
 
     const float alpha = static_cast<float>(m_clock.alpha());
+    // Movers are drawn between the last two ticks, like the tank they carry.
+    m_moverTick = m_session ? m_session->moverTick(alpha)
+                            : std::max(0.0, static_cast<double>(m_world->tickCount()) - 1.0 + alpha);
     draw(m_session ? m_session->view(alpha) : offlineView(alpha));
     if (m_options.openLoadoutScreen && localTank() && localTank()->chassis) {
         m_options.openLoadoutScreen = false;
@@ -1242,22 +1247,33 @@ void Game::draw(const game::ClientView& view)
 
     // Ground and map geometry (auto-repeating grid material).
     m_renderer.drawMesh(m_ground, glm::mat4(1.0f), {0.47f, 0.50f, 0.42f, 1.0f}, render::Material::Grid, 4.0f);
-    for (const sim::Solid& s : w.solids()) {
+    for (std::size_t i = 0; i < w.solids().size(); ++i) {
+        const sim::Solid& s = w.solids()[i];
         if (!s.visible)
             continue; // a prop's collider: the model is drawn below
-        const render::MeshId mesh = s.shape.kind == sim::ShapeKind::Ramp       ? m_wedge
-                                    : s.shape.kind == sim::ShapeKind::Cylinder ? m_cylinder
-                                                                               : m_cube;
-        m_renderer.drawMesh(mesh, boxMatrix(s.shape.bounds()), materialColor(s.material), render::Material::Grid,
+        const sim::CollisionShape shape = s.mover >= 0 ? w.solidShapeAt(i, m_moverTick) : s.shape;
+        const render::MeshId mesh = shape.kind == sim::ShapeKind::Ramp       ? m_wedge
+                                    : shape.kind == sim::ShapeKind::Cylinder ? m_cylinder
+                                                                             : m_cube;
+        m_renderer.drawMesh(mesh, boxMatrix(shape.bounds()), materialColor(s.material), render::Material::Grid,
                             s.material == "wall" ? 2.0f : 1.0f);
     }
     // Props: every copy of a model shares its meshes, so the renderer draws
     // each mesh of a kind of prop in one instanced call.
-    for (const sim::MapEntity& e : w.map().entities) {
+    for (std::size_t i = 0; i < w.map().entities.size(); ++i) {
+        const sim::MapEntity& e = w.map().entities[i];
         if (!e.model)
             continue;
-        const glm::mat4 root = glm::rotate(glm::translate(glm::mat4(1.0f), e.transform.position),
-                                           glm::radians(e.transform.yawDegrees), glm::vec3(0, 1, 0));
+        glm::vec3 position = e.transform.position;
+        float yaw = glm::radians(e.transform.yawDegrees);
+        if (const int m = e.mover ? w.moverOfEntity(i) : -1; m >= 0) {
+            const sim::Mover& mover = w.movers()[static_cast<std::size_t>(m)];
+            const sim::MoverPose pose = mover.poseAt(m_moverTick);
+            position = mover.apply(pose, position);
+            yaw += pose.yaw;
+        }
+        const glm::mat4 root =
+            glm::rotate(glm::translate(glm::mat4(1.0f), position), yaw, glm::vec3(0, 1, 0));
         render::drawModel(m_renderer, propModel(e.model->name), root, {}, glm::vec4(e.model->tint, 1.0f));
     }
     const auto& targets = w.targets();

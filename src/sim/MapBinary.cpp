@@ -15,8 +15,8 @@ namespace tg::sim {
 namespace {
 
 constexpr std::array<std::uint8_t, 8> kMagic{'T', 'G', 'M', 'A', 'P', 0, 0, 0};
-constexpr std::uint8_t kShapeBit = 1, kSpawnBit = 2, kTargetBit = 4, kPickupBit = 8, kFlagBit = 16, kModelBit = 32;
-constexpr std::uint8_t kAllBits = 63;
+constexpr std::uint8_t kShapeBit = 1, kSpawnBit = 2, kTargetBit = 4, kPickupBit = 8, kFlagBit = 16, kModelBit = 32,
+                       kMoverBit = 64, kTriggerBit = 128;
 constexpr std::size_t kMaxCompiledBytes = std::size_t{64} << 20;
 
 bool fail(std::string* error, const std::string& message)
@@ -163,7 +163,8 @@ std::vector<std::uint8_t> encodeMap(const Map& map)
         writeTransform(w, e.transform);
         const std::uint8_t bits = static_cast<std::uint8_t>((e.shape ? kShapeBit : 0) | (e.spawn ? kSpawnBit : 0) |
                                                             (e.target ? kTargetBit : 0) | (e.pickup ? kPickupBit : 0) |
-                                                            (e.flag ? kFlagBit : 0) | (e.model ? kModelBit : 0));
+                                                            (e.flag ? kFlagBit : 0) | (e.model ? kModelBit : 0) |
+                                                            (e.mover ? kMoverBit : 0) | (e.trigger ? kTriggerBit : 0));
         w.writeU8(bits);
         if (e.shape)
             writeShape(w, *e.shape);
@@ -190,6 +191,23 @@ std::vector<std::uint8_t> encodeMap(const Map& map)
                 writeShape(w, c.shape);
                 writeTransform(w, c.transform);
             }
+        }
+        if (e.mover) {
+            w.writeU8(static_cast<std::uint8_t>(e.mover->mode));
+            w.writeF32(e.mover->hold);
+            w.writeVarU64(e.mover->path.size());
+            for (const MoverKey& k : e.mover->path) {
+                w.writeF32(k.time);
+                writeVec3(w, k.position);
+                w.writeF32(k.yawDegrees);
+            }
+        }
+        if (e.trigger) {
+            writeVec3(w, e.trigger->size);
+            w.writeU8(static_cast<std::uint8_t>(static_cast<std::int8_t>(e.trigger->team)));
+            w.writeVarU64(e.trigger->movers.size());
+            for (const Guid& g : e.trigger->movers)
+                g.write(w);
         }
     }
     return w.data();
@@ -258,10 +276,6 @@ std::optional<Map> decodeMap(std::span<const std::uint8_t> bytes, std::string* e
         e.name = d.string(Map::kMaxNameLength);
         e.transform = d.transform();
         const std::uint8_t bits = d.in().readU8();
-        if ((bits & ~kAllBits) != 0) {
-            fail(error, "compiled map: unknown components in entity #" + std::to_string(i));
-            return std::nullopt;
-        }
         if (bits & kShapeBit)
             e.shape = d.shape();
         if (bits & kSpawnBit) {
@@ -302,6 +316,29 @@ std::optional<Map> decodeMap(std::span<const std::uint8_t> bytes, std::string* e
                 m.colliders.push_back(std::move(placed));
             }
             e.model = std::move(m);
+        }
+        if (bits & kMoverBit) {
+            MoverComponent m;
+            m.mode = static_cast<MoverMode>(d.in().readU8()); // range checked by validateMap
+            m.hold = d.in().readF32();
+            const std::size_t keys = d.count(MoverComponent::kMaxKeys);
+            for (std::size_t k = 0; k < keys && d.ok(); ++k) {
+                MoverKey key;
+                key.time = d.in().readF32();
+                key.position = d.vec3();
+                key.yawDegrees = d.in().readF32();
+                m.path.push_back(key);
+            }
+            e.mover = std::move(m);
+        }
+        if (bits & kTriggerBit) {
+            TriggerComponent t;
+            t.size = d.vec3();
+            t.team = static_cast<std::int8_t>(d.in().readU8());
+            const std::size_t movers = d.count(TriggerComponent::kMaxMovers);
+            for (std::size_t k = 0; k < movers && d.ok(); ++k)
+                t.movers.push_back(Guid::read(d.in()));
+            e.trigger = std::move(t);
         }
         map.entities.push_back(std::move(e));
     }

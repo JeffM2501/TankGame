@@ -777,6 +777,8 @@ WorldSnapshot captureSnapshot(const sim::World& world, std::vector<sim::SimEvent
     std::sort(s.pickups.begin(), s.pickups.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
     for (const sim::Target& t : world.targets())
         s.targets.push_back({t.alive, t.hitPoints});
+    for (const sim::Mover& m : world.movers())
+        s.movers.push_back(m.state);
     s.match = world.match();
     s.flags = world.flags();
     s.events = std::move(events);
@@ -825,6 +827,21 @@ std::vector<std::uint8_t> encodeSnapshot(const SnapshotHeader& header, const Wor
     out.writeVarU64(snapshot.targets.size());
     out.writeVarU64(changed);
     out.writeBytes(targets.data());
+
+    // Movers the same way.
+    BinaryWriter movers;
+    changed = 0;
+    for (std::size_t i = 0; i < snapshot.movers.size(); ++i) {
+        if (!baseline || i >= baseline->movers.size() || !(baseline->movers[i] == snapshot.movers[i])) {
+            movers.writeVarU64(i);
+            movers.writeU32(snapshot.movers[i].startTick);
+            movers.writeBool(snapshot.movers[i].running);
+            ++changed;
+        }
+    }
+    out.writeVarU64(snapshot.movers.size());
+    out.writeVarU64(changed);
+    out.writeBytes(movers.data());
 
     writeMatch(out, snapshot, baseline);
     writeEvents(out, snapshot.events);
@@ -898,6 +915,23 @@ std::optional<WorldSnapshot> decodeSnapshot(std::span<const std::uint8_t> packet
         if (!in.ok() || index >= targetCount)
             return std::nullopt;
         s.targets[static_cast<std::size_t>(index)] = {alive, hp};
+    }
+
+    const std::uint64_t moverCount = in.readVarU64();
+    const std::uint64_t moversChanged = in.readVarU64();
+    if (!in.ok() || moverCount > kMaxEntities || moversChanged > moverCount)
+        return std::nullopt;
+    s.movers.assign(static_cast<std::size_t>(moverCount), sim::MoverState{});
+    if (baseline)
+        std::copy_n(baseline->movers.begin(), std::min(baseline->movers.size(), s.movers.size()), s.movers.begin());
+    for (std::uint64_t i = 0; i < moversChanged; ++i) {
+        const std::uint64_t index = in.readVarU64();
+        sim::MoverState state;
+        state.startTick = in.readU32();
+        state.running = in.readBool();
+        if (!in.ok() || index >= moverCount)
+            return std::nullopt;
+        s.movers[static_cast<std::size_t>(index)] = state;
     }
 
     if (!readMatch(in, s, baseline) || !readEvents(in, s.events) || !in.atEnd())

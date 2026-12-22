@@ -123,6 +123,7 @@ WorldSnapshot filterSnapshot(const WorldSnapshot& full, const sim::World& world,
             s.drones.push_back(d);
     s.pickups = full.pickups;
     s.targets = full.targets;
+    s.movers = full.movers;
     s.match = full.match;
     s.flags = full.flags;
 
@@ -184,6 +185,9 @@ WorldSnapshot filterSnapshot(const WorldSnapshot& full, const sim::World& world,
         case Type::AreaEffect:
             deliver = friendly(e.a) || sees(e.position);
             break;
+        case Type::TriggerEntered:
+        case Type::TriggerLeft:
+            break; // the server's (scripts, Phase 7): they would say where tanks are
         }
         if (deliver)
             s.events.push_back(e);

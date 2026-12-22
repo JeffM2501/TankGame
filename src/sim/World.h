@@ -212,9 +212,65 @@ struct PickupSpawner {
 
 struct Solid {
     Guid entity;
-    CollisionShape shape;
+    CollisionShape shape; // where it is now (a mover's: at the world's current tick)
     std::string material;
     bool visible = true; // false for a model's colliders: the model is drawn instead
+    int mover = -1;      // index into World::movers(), -1 = static
+};
+
+// What changes a mover's motion: everything else is fixed by the map, so this
+// is all a snapshot carries for it.
+struct MoverState {
+    std::uint32_t startTick = 0; // tick its run began; moved on a tick whenever it is blocked
+    bool running = false;        // loops and ping-pongs always; triggered movers while cycling
+    bool operator==(const MoverState&) const = default;
+};
+
+// A mover's displacement from its rest pose: a turn about its pivot (the
+// entity's rest position), then an offset.
+struct MoverPose {
+    glm::vec3 offset{0.0f}; // world space
+    float yaw = 0.0f;       // radians
+    bool operator==(const MoverPose&) const = default;
+};
+
+// An entity moving along a path of keyframes (see MoverComponent). Its pose is
+// a function of the tick and its state, so server and client place it alike.
+struct Mover {
+    struct Part {
+        std::uint32_t solid = 0; // index into World::solids()
+        CollisionShape rest;     // the solid at the rest pose
+    };
+    Guid entity;
+    std::size_t entityIndex = 0; // into the map's entities
+    MoverMode mode = MoverMode::Loop;
+    std::vector<MoverKey> path;
+    std::uint32_t pathTicks = 1; // duration of the path
+    std::uint32_t holdTicks = 0; // triggered: time at the end
+    glm::vec3 pivot{0.0f};
+    float restYaw = 0.0f; // radians
+    std::vector<Part> parts;
+    MoverState state;
+    bool blocked = false; // the last step stopped it (it would have crushed a tank)
+
+    // Pose at a (fractional) tick, for this state.
+    [[nodiscard]] MoverPose poseAt(double tick) const;
+    // Where a point fixed to the mover's rest pose is at `pose`, and back.
+    [[nodiscard]] glm::vec3 apply(const MoverPose& pose, const glm::vec3& restPoint) const;
+    [[nodiscard]] glm::vec3 unapply(const MoverPose& pose, const glm::vec3& point) const;
+    [[nodiscard]] CollisionShape partAt(const Part& part, const MoverPose& pose) const;
+    // Triggered: ticks from a start until it is back at rest.
+    [[nodiscard]] std::uint32_t cycleTicks() const { return 2 * pathTicks + holdTicks; }
+};
+
+// A zone that starts triggered movers while a tank it accepts is inside.
+struct TriggerZone {
+    Guid entity;
+    std::size_t entityIndex = 0;
+    CollisionShape zone;
+    int team = -1; // -1 = any
+    std::vector<std::uint32_t> movers; // indices into World::movers()
+    std::vector<std::uint32_t> inside; // tank ids, sorted
 };
 
 struct SimEvent {
@@ -243,7 +299,9 @@ struct SimEvent {
         FlagCaptured,    // a = tank, index = captured flag's team, b = capturing team
         MatchEnded,      // a = winning tank (free-for-all), index = winning team + 1 (0 = none/draw)
         MatchStarted,    // index = match number
-        Last = MatchStarted,
+        TriggerEntered,  // a = tank, index = trigger (server only: not sent to clients)
+        TriggerLeft,     // a = tank, index = trigger (server only)
+        Last = TriggerLeft,
     };
     static constexpr std::uint16_t kNoWeapon = 0xFFFF;
     static constexpr std::size_t kUnseen = 1;
@@ -288,6 +346,19 @@ public:
 
     // Client side: mirror server-authoritative target state (blocks movement).
     void setTargetState(std::size_t index, bool alive, float hitPoints);
+    // Client side: mirror a mover's state from a snapshot.
+    void setMoverState(std::size_t index, const MoverState& state);
+    // Client side, predicting its own tank: moves it as the movers going from
+    // `tick` to tick + 1 carry or push it (as the server's step does, without
+    // the blocking: that arrives in snapshots), and puts the movers' solids
+    // at tick + 1 for advanceTank to collide with.
+    void predictMovers(Tank& tank, std::uint64_t tick);
+    // Puts every mover's solids at their pose at `tick`.
+    void poseMovers(std::uint64_t tick);
+    // A solid's shape at a fractional tick (drawing movers smoothly).
+    [[nodiscard]] CollisionShape solidShapeAt(std::size_t solid, double tick) const;
+    // The mover moving a map entity, or -1.
+    [[nodiscard]] int moverOfEntity(std::size_t entityIndex) const;
 
     void setTankName(std::uint32_t id, std::string name);
 
@@ -315,6 +386,8 @@ public:
     [[nodiscard]] const std::vector<Pickup>& pickups() const { return m_pickups; }
     [[nodiscard]] const std::vector<Target>& targets() const { return m_targets; }
     [[nodiscard]] const std::vector<Solid>& solids() const { return m_solids; }
+    [[nodiscard]] const std::vector<Mover>& movers() const { return m_movers; }
+    [[nodiscard]] const std::vector<TriggerZone>& triggers() const { return m_triggers; }
     [[nodiscard]] const std::vector<SpawnPoint>& spawnPoints() const { return m_spawns; }
     [[nodiscard]] const Map& map() const { return m_map; }
     [[nodiscard]] const Defs& defs() const { return m_defs; }
@@ -361,6 +434,19 @@ private:
                    std::uint32_t rewindTicks) const;
     void stepProjectiles(float dt);
     void stepDrones(float dt);
+    void stepTriggers();
+    void stepMovers();
+    void startMover(Mover& mover);
+    // Where movers going from `from` to `to` put a tank: carried if it stands
+    // on the mover, pushed if the mover moves into it. nullopt: untouched.
+    struct MoverPush {
+        glm::vec3 position{0.0f};
+        float yaw = 0.0f; // added to the hull
+    };
+    [[nodiscard]] std::optional<MoverPush> moverPush(const Tank& tank, const Mover& mover, const MoverPose& from,
+                                                     const MoverPose& to) const;
+    // True if a tank fits at `position` (nothing but mover `ignore` in the way).
+    [[nodiscard]] bool tankFits(const Tank& tank, const glm::vec3& position, std::size_t ignore) const;
     void stepPickups(float dt);
     void stepTargets(float dt);
     void updateJamming();
@@ -410,7 +496,11 @@ private:
     Map m_map;
     WorldRules m_rules;
     std::vector<Solid> m_solids;
-    SolidGrid m_grid;
+    SolidGrid m_grid;                       // static solids only
+    std::vector<std::uint32_t> m_gridSolids; // grid index -> solid index
+    std::vector<std::uint32_t> m_moverSolids; // solids that move, ascending
+    std::vector<Mover> m_movers;
+    std::vector<TriggerZone> m_triggers;
     mutable std::deque<std::vector<std::uint32_t>> m_scratch; // deque: growing it keeps references valid
     mutable std::size_t m_scratchDepth = 0;
     std::vector<Target> m_targets;

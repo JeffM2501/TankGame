@@ -11,6 +11,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace tg::sim {
@@ -150,6 +151,42 @@ bool parseComponents(const Json& j, const std::string& label, MapEntity& e, std:
         target.respawnTime = jsonGetOr(*t, "respawn", target.respawnTime);
         e.target = target;
     }
+    if (const auto m = j.find("mover"); m != j.end()) {
+        MoverComponent mover;
+        const std::string mode = jsonGetOr<std::string>(*m, "mode", "loop");
+        if (mode == "loop")
+            mover.mode = MoverMode::Loop;
+        else if (mode == "pingpong")
+            mover.mode = MoverMode::PingPong;
+        else if (mode == "triggered")
+            mover.mode = MoverMode::Triggered;
+        else
+            return fail(error, label + ": unknown mover mode '" + mode + "'");
+        mover.hold = jsonGetOr(*m, "hold", mover.hold);
+        const Json& path = m->at("path");
+        if (!path.is_array())
+            return fail(error, label + ": mover \"path\" must be an array");
+        for (const Json& k : path) {
+            MoverKey key;
+            key.time = k.at("time").get<float>();
+            key.position = jsonGetOr(k, "position", key.position);
+            key.yawDegrees = jsonGetOr(k, "yaw", key.yawDegrees);
+            mover.path.push_back(key);
+        }
+        e.mover = std::move(mover);
+    }
+    if (const auto t = j.find("trigger"); t != j.end()) {
+        TriggerComponent trigger;
+        trigger.size = t->at("size").get<glm::vec3>();
+        trigger.team = jsonGetOr(*t, "team", trigger.team);
+        for (const Json& id : t->at("movers")) {
+            const auto guid = Guid::parse(id.get<std::string>());
+            if (!guid || guid->isNull())
+                return fail(error, label + ": trigger names an invalid mover id");
+            trigger.movers.push_back(*guid);
+        }
+        e.trigger = std::move(trigger);
+    }
     return true;
 }
 
@@ -193,6 +230,10 @@ private:
             e.transform = world;
             if (!parseComponents(j, label, e, m_error))
                 return false;
+            // A trigger in a prefab names movers by their ids in the prefab: they get derived ids too.
+            if (e.trigger && !at.instance.isNull())
+                for (Guid& m : e.trigger->movers)
+                    m = derivedGuid(at.instance, m);
             if (const auto m = j.find("model"); m != j.end())
                 if (!parseModel(*m, label, e))
                     return false;
@@ -496,11 +537,11 @@ bool validateMap(const Map& map, std::string* error)
     if (!sortedUnique(map.prefabs) || !sortedUnique(map.models))
         return fail(error, "map: bad prefab or model list");
 
-    std::unordered_set<Guid> ids;
+    std::unordered_map<Guid, const MapEntity*> byId;
     for (std::size_t i = 0; i < map.entities.size(); ++i) {
         const MapEntity& e = map.entities[i];
         const std::string label = "map: entity " + (e.name.empty() ? "#" + std::to_string(i) : "'" + e.name + "'");
-        if (e.id.isNull() || !ids.insert(e.id).second)
+        if (e.id.isNull() || !byId.emplace(e.id, &e).second)
             return fail(error, label + ": null or duplicate id");
         if (e.name.size() > Map::kMaxNameLength)
             return fail(error, label + ": name too long");
@@ -540,6 +581,53 @@ bool validateMap(const Map& map, std::string* error)
                 if (!validShape(c.shape, label + " collider", error))
                     return false;
             }
+        }
+        if (e.mover) {
+            const MoverComponent& m = *e.mover;
+            if (static_cast<int>(m.mode) > static_cast<int>(MoverMode::Triggered))
+                return fail(error, label + ": unknown mover mode");
+            if (!e.shape && !e.model)
+                return fail(error, label + ": a mover needs a shape or a model to move");
+            if (e.target || e.spawn || e.pickup || e.flag || e.trigger)
+                return fail(error, label + ": targets, spawns, pickups, flags and triggers can't move");
+            if (m.path.size() < 2 || m.path.size() > MoverComponent::kMaxKeys)
+                return fail(error, label + ": a mover path needs 2 to " + std::to_string(MoverComponent::kMaxKeys) +
+                                       " keys");
+            if (m.path[0].time != 0.0f || m.path[0].position != glm::vec3(0.0f) || m.path[0].yawDegrees != 0.0f)
+                return fail(error, label + ": a mover path starts at time 0 with no offset (the rest pose)");
+            for (std::size_t k = 0; k < m.path.size(); ++k) {
+                const MoverKey& key = m.path[k];
+                if (!finite(key.time) || !validPosition(key.position) || !finite(key.yawDegrees) ||
+                    std::abs(key.yawDegrees) > 3600.0f)
+                    return fail(error, label + ": bad mover key");
+                if (k > 0 && !(key.time > m.path[k - 1].time))
+                    return fail(error, label + ": mover key times must increase");
+            }
+            if (m.path.back().time > MoverComponent::kMaxDuration || !validTime(m.hold) ||
+                m.hold > MoverComponent::kMaxDuration)
+                return fail(error, label + ": mover path or hold too long");
+        }
+        if (e.trigger) {
+            const TriggerComponent& t = *e.trigger;
+            if (!finite(t.size) || t.size.x <= 0.0f || t.size.y <= 0.0f || t.size.z <= 0.0f ||
+                t.size.x > Map::kMaxCoordinate || t.size.y > Map::kMaxCoordinate || t.size.z > Map::kMaxCoordinate)
+                return fail(error, label + ": trigger size must be positive");
+            if (t.team < -1 || t.team >= 4)
+                return fail(error, label + ": trigger team must be -1 (any) or 0-3");
+            if (t.movers.empty() || t.movers.size() > TriggerComponent::kMaxMovers)
+                return fail(error, label + ": a trigger names 1 to " + std::to_string(TriggerComponent::kMaxMovers) +
+                                       " movers");
+        }
+    }
+    // Triggers name triggered movers that exist.
+    for (const MapEntity& e : map.entities) {
+        if (!e.trigger)
+            continue;
+        for (const Guid& id : e.trigger->movers) {
+            const auto it = byId.find(id);
+            if (it == byId.end() || !it->second->mover || it->second->mover->mode != MoverMode::Triggered)
+                return fail(error, "map: trigger '" + e.name + "' names " + id.toString() +
+                                       ", which is not a triggered mover");
         }
     }
     return true;
