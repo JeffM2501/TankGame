@@ -13,6 +13,7 @@
 #include "game/Snapshot.h"
 #include "net/Messages.h"
 #include "net/Net.h"
+#include "net/Secure.h"
 #include "sim/Visibility.h"
 #include "sim/MapBinary.h"
 
@@ -97,6 +98,19 @@ void runLoad(const std::string& mapName)
     std::size_t biggestDelta = 0, biggestFull = 0;
     Visibility probe; // timed on its own: the line-of-sight cost
 
+    // Phase 9: what encryption adds. Each client's packets are sealed as the
+    // server would seal them, and its inputs opened as the server would.
+    std::vector<net::SecureChannel> serverEnds, clientEnds;
+    for (int i = 0; i < kClients; ++i) {
+        std::array<std::uint8_t, 32> down{}, up{};
+        down[0] = static_cast<std::uint8_t>(i);
+        up[0] = static_cast<std::uint8_t>(i + 100);
+        serverEnds.emplace_back(up, down);
+        clientEnds.emplace_back(down, up);
+    }
+    double sealMs = 0.0, openMs = 0.0;
+    std::size_t sealedPackets = 0;
+
     for (int now = 0; now < kWarmup + kTicks; ++now) {
         for (int i = 0; i < kClients; ++i) {
             ClientSession& c = *clients[static_cast<std::size_t>(i)];
@@ -109,7 +123,16 @@ void runLoad(const std::string& mapName)
                 input.turn = std::sin(t * 0.73f);
                 input.aimYaw = t * 0.9f;
                 input.fire = std::sin(t * 1.3f) > 0.4f;
-                room.onPacket(static_cast<std::uint32_t>(i + 1), c.tick(input));
+                auto bytes = c.tick(input);
+                if (now >= kWarmup) {
+                    const auto sealed = clientEnds[static_cast<std::size_t>(i)].seal(net::kChannelUnreliable, bytes);
+                    const auto o0 = Clock::now();
+                    const auto opened = serverEnds[static_cast<std::size_t>(i)].open(net::kChannelUnreliable, sealed);
+                    openMs += ms(Clock::now() - o0);
+                    REQUIRE(opened);
+                    bytes = *opened;
+                }
+                room.onPacket(static_cast<std::uint32_t>(i + 1), bytes);
             }
         }
 
@@ -129,6 +152,11 @@ void runLoad(const std::string& mapName)
 
         for (auto& packet : packets) {
             if (measuring) {
+                const auto s0 = Clock::now();
+                const auto sealed = serverEnds[packet.clientId - 1].seal(net::kChannelUnreliable, packet.bytes);
+                sealMs += ms(Clock::now() - s0);
+                ++sealedPackets;
+                CHECK(sealed.size() == packet.bytes.size() + net::kSealOverhead);
                 bytesPerClient[packet.clientId] += packet.bytes.size();
                 ++packetsPerClient[packet.clientId];
                 if (const auto header = peekSnapshotHeader(packet.bytes)) {
@@ -173,6 +201,11 @@ void runLoad(const std::string& mapName)
     MESSAGE("snapshots: ", snapshotCount, " averaging ", snapshotBytes / std::max<std::size_t>(snapshotCount, 1),
             " bytes, biggest delta ", biggestDelta, ", biggest full ", biggestFull, "; radar: ", radarCount, " averaging ",
             radarBytes / std::max<std::size_t>(radarCount, 1), " bytes; other ", otherBytes, " bytes");
+    const double ticks = static_cast<double>(kTicks);
+    MESSAGE("encryption: sealing ", sealMs / ticks, " ms and opening inputs ", openMs / ticks,
+            " ms a tick (", 100.0 * (sealMs + openMs) / ticks / 16.7, "% of the budget); +",
+            static_cast<double>(sealedPackets) * net::kSealOverhead / kClients / seconds / 1024.0,
+            " KB/s per client downstream");
 
     // Ceilings with headroom over what was measured when this was written
     // (about 20 KB/s a client; delta snapshots about 600 bytes on average).

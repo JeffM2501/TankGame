@@ -119,6 +119,8 @@ private:
     // Polls the network: content chunks go to the download, the rest to the
     // session. Returns false (with *error) if the server went away.
     bool pumpNetwork(std::uint32_t waitMs, std::string* error);
+    // Trust on first use: remembers the server's key, warns if it changed.
+    void checkServerKey();
     bool fetchContent(std::string* error);
     // A frame of the loading screen: text, and a progress bar unless progress < 0.
     void drawLoading(const std::string& text, float progress);
@@ -192,6 +194,8 @@ private:
     std::uint32_t m_roomChangesSeen = 0;
     std::uint64_t m_roomListsSeen = 0;
     std::string m_serverAddress; // as typed, for the menus and the recent list
+    std::string m_serverFingerprint; // the server's identity key, readable
+    std::string m_keyWarning;        // shown once the game is up
     std::string m_dropReason;    // why stepOnline() gave up
     std::string m_lastDirect;    // who /r replies to
     game::ClientSettings m_settings;

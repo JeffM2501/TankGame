@@ -531,6 +531,7 @@ TEST_CASE("Client settings remember the name, servers and crosshair")
     s.offlineMode = "ctf";
     s.blockedNames = {"Spammer", "Bot 3"};
     s.hideFiltered = true;
+    s.knownServers = {{"example.org:5154", std::string(64, 'a')}, {"127.0.0.1:27650", std::string(64, 'b')}};
     tg::game::rememberServer(s, "example.org");
     tg::game::rememberServer(s, "127.0.0.1:27650");
     tg::game::rememberServer(s, "example.org"); // back to the top, once

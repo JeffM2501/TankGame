@@ -470,7 +470,11 @@ bool Game::connect(std::string* error)
         return false;
     }
     m_roomChangesSeen = m_session->roomChanges();
-    return enterRoom(error);
+    if (!enterRoom(error))
+        return false;
+    if (!m_keyWarning.empty())
+        notify(ui::MessageKind::Bad, "Server key changed: " + m_keyWarning);
+    return true;
 }
 
 bool Game::enterRoom(std::string* error)
@@ -523,17 +527,46 @@ bool Game::pumpNetwork(std::uint32_t waitMs, std::string* error)
     m_transport->poll(m_netEvents, waitMs);
     for (const auto& ev : m_netEvents) {
         if (ev.type == net::TransportEvent::Type::Connected) {
+            checkServerKey();
             m_transport->send(m_session->helloPacket(), true);
         } else if (ev.type == net::TransportEvent::Type::Disconnected) {
             if (m_session->state() == game::ClientSession::State::Rejected)
                 return true; // the caller reports the reason
-            *error = "server closed the connection";
+            *error = ev.reason.empty() ? std::string("server closed the connection") : ev.reason;
             return false;
         } else if (!m_content || !m_content->onPacket(ev.bytes)) {
             m_session->onPacket(ev.bytes);
         }
     }
     return true;
+}
+
+void Game::checkServerKey()
+{
+    const auto& key = m_transport->serverIdentity();
+    if (!key)
+        return;
+    const std::string where =
+        std::format("{}:{}", m_options.connectHost, m_options.port ? m_options.port : net::kDefaultPort);
+    const std::string hex = net::toHex(*key);
+    m_serverFingerprint = net::fingerprint(*key);
+    std::string& known = m_settings.knownServers[where];
+    m_keyWarning.clear();
+    if (known.empty()) {
+        TG_INFO("{}: first visit, server key {}", where, m_serverFingerprint);
+    } else if (known != hex) {
+        const auto before = net::publicKeyFromHex(known);
+        m_keyWarning = std::format("{} has a different key than last time ({} -> {}). It may have been reinstalled, "
+                                   "or this may not be the same server.",
+                                   where, before ? net::fingerprint(*before) : std::string("?"), m_serverFingerprint);
+        TG_WARN("{}", m_keyWarning);
+    } else {
+        TG_INFO("{}: server key {} (as before)", where, m_serverFingerprint);
+    }
+    if (known != hex) {
+        known = hex;
+        saveSettings();
+    }
 }
 
 bool Game::fetchContent(std::string* error)
@@ -1343,7 +1376,8 @@ void Game::openRooms()
 void Game::refreshRoomBrowser()
 {
     ui::RoomBrowserState state;
-    state.server = m_serverAddress;
+    state.server = m_serverFingerprint.empty() ? m_serverAddress
+                                               : m_serverAddress + "   key " + m_serverFingerprint;
     state.inLobby = inLobby();
     state.suggestedName = (m_options.playerName + "'s room").substr(0, net::kMaxRoomNameLength);
     if (const auto& list = m_session ? m_session->roomList() : std::nullopt) {
@@ -1513,8 +1547,10 @@ bool Game::stepOnline(double elapsedSeconds)
     m_transport->poll(m_netEvents);
     for (const auto& ev : m_netEvents) {
         if (ev.type == net::TransportEvent::Type::Disconnected) {
-            TG_ERROR("lost connection to the server");
+            TG_ERROR("lost connection to the server{}", ev.reason.empty() ? "" : ": " + ev.reason);
             m_dropReason = "Lost the connection to " + m_serverAddress;
+            if (!ev.reason.empty())
+                m_dropReason += " (" + ev.reason + ")";
             return false;
         }
         if (ev.type == net::TransportEvent::Type::Packet)

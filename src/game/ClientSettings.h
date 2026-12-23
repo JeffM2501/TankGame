@@ -2,10 +2,11 @@
 
 // What the client remembers between runs (settings.json beside the download
 // cache, in the user's app data folder): the name to play under, the
-// servers joined lately, the crosshair, the last offline game, and chat
-// choices (blocked players, filtered lines).
+// servers joined lately and their keys, the crosshair, the last offline
+// game, and chat choices (blocked players, filtered lines).
 
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,9 @@ struct ClientSettings {
     std::string offlineMode;                // "", ffa, tdm or ctf ("" = practice)
     std::vector<std::string> blockedNames;  // chat and DMs from these players are hidden
     bool hideFiltered = false;              // hide chat lines the server's filter masked (else show the ***)
+    // "host:port" -> the server's identity key (hex), learned on the first
+    // visit; a different key later gets a warning.
+    std::map<std::string, std::string> knownServers;
 
     bool operator==(const ClientSettings&) const = default;
 };

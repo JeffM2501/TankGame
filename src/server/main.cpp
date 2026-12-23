@@ -70,6 +70,7 @@ struct Options {
     std::uint32_t contentKBps = 256; // per client
     std::size_t maxPerAddress = tg::net::kDefaultMaxPerAddress; // connections from one IP address
     std::string config;              // server config file; empty = one room from the flags
+    std::string identity = "server_identity.key"; // the server's private key (made on first start)
     std::string roomName = "Main";   // the flags' room
     std::string lobbyMap = "proving_ground";
     tg::net::LinkSimulation link;
@@ -129,6 +130,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
                 return false;
         } else if (arg == "--config" && hasValue) {
             opt.config = argv[++i];
+        } else if (arg == "--identity" && hasValue) {
+            opt.identity = argv[++i];
         } else if (arg == "--room-name" && hasValue) {
             opt.roomName = argv[++i];
         } else if (arg == "--lobby-map" && hasValue) {
@@ -168,6 +171,7 @@ int main(int argc, char** argv)
                    "              [--script NAME|FILE]...   (room rules layered over the mode's and map's scripts)\n"
                    "              [--content-rate KB/S]   (map downloads, per client; default 256)\n"
                    "              [--max-per-address N]   (connections from one IP address; default 8)\n"
+                   "              [--identity FILE]   (the server's private key; made if missing; default server_identity.key)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT] [-v]\n",
                    stderr);
         return 2;
@@ -247,8 +251,21 @@ int main(int argc, char** argv)
     else
         TG_INFO("players may not open rooms");
 
+    // The key players' clients remember this server by. Keep the file
+    // private: whoever has it can pass for this server.
+    std::string keyError;
+    bool keyCreated = false;
+    const auto identity = tg::net::loadOrCreateIdentity(opt.identity, &keyError, &keyCreated);
+    if (!identity) {
+        TG_ERROR("server identity: {}", keyError);
+        return 1;
+    }
+    TG_INFO("{} identity key {}; fingerprint {}", keyCreated ? "made a new" : "loaded the", opt.identity,
+            tg::net::fingerprint(identity->publicKey));
+
     tg::net::EnetLibrary enet;
     tg::net::EnetServerTransport transport;
+    transport.setIdentity(*identity);
     const std::size_t maxRooms = rooms.roomCount() + (playerRules.enabled ? playerRules.maxRooms : 0);
     const auto peers = std::min<std::size_t>(4095, maxRooms * tg::sim::kMaxPlayersPerRoom);
     if (!enet.ok() || !transport.listen(opt.port, peers, opt.maxPerAddress)) {

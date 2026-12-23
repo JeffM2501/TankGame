@@ -8,6 +8,7 @@
 #include <enet/enet.h>
 
 #include <algorithm>
+#include <mutex>
 
 namespace tg::net {
 
@@ -58,6 +59,7 @@ void deliverIncoming(LinkSimulator& incoming, std::vector<TransportEvent>& out, 
     item.reliable = reliable;
     item.connectionEvent = ev.type != TransportEvent::Type::Packet;
     item.eventType = ev.type;
+    item.reason = std::move(ev.reason);
     incoming.push(std::move(item), monotonicSeconds());
 }
 
@@ -66,7 +68,7 @@ void releaseIncoming(LinkSimulator& incoming, std::vector<TransportEvent>& out)
     std::vector<LinkSimulator::Item> ready;
     incoming.popReady(monotonicSeconds(), ready);
     for (auto& item : ready)
-        out.push_back({item.eventType, item.peerId, std::move(item.bytes)});
+        out.push_back({item.eventType, item.peerId, std::move(item.bytes), std::move(item.reason)});
 }
 
 ENetPacket* makePacket(std::span<const std::uint8_t> bytes, bool reliable)
@@ -83,12 +85,70 @@ std::uint8_t channelFor(std::span<const std::uint8_t> bytes, bool reliable)
     return kChannelUnreliable;
 }
 
-void sendPacket(ENetPeer* peer, std::span<const std::uint8_t> bytes, bool reliable)
+void sendPacket(ENetPeer* peer, std::uint8_t channel, std::span<const std::uint8_t> bytes, bool reliable)
 {
     ENetPacket* packet = makePacket(bytes, reliable);
     // A refused packet (peer going away, or over the size limit) is still ours.
-    if (packet && enet_peer_send(peer, channelFor(bytes, reliable), packet) != 0)
+    if (packet && enet_peer_send(peer, channel, packet) != 0)
         enet_packet_destroy(packet);
+}
+
+// How long a checked address may wait before connecting.
+constexpr double kVerifiedSeconds = 30.0;
+constexpr double kCookiePeriodSeconds = 10.0;
+constexpr std::size_t kMaxVerifiedAddresses = 16384;
+constexpr double kAddressCheckSeconds = 5.0; // client: give up if the server never answers
+constexpr double kResendSeconds = 0.25;
+
+// ENet's intercept hook is a plain function: find the transport by its host.
+std::mutex g_hostsMutex;
+std::map<const ENetHost*, std::pair<EnetServerTransport*, EnetClientTransport*>> g_hosts;
+
+int interceptHook(ENetHost* host, ENetEvent*)
+{
+    EnetServerTransport* server = nullptr;
+    EnetClientTransport* client = nullptr;
+    {
+        const std::lock_guard lock(g_hostsMutex);
+        const auto it = g_hosts.find(host);
+        if (it == g_hosts.end())
+            return 0;
+        server = it->second.first;
+        client = it->second.second;
+    }
+    return server ? server->intercept() : client ? client->intercept() : 0;
+}
+
+void registerHost(const ENetHost* host, EnetServerTransport* server, EnetClientTransport* client)
+{
+    const std::lock_guard lock(g_hostsMutex);
+    g_hosts[host] = {server, client};
+}
+
+void unregisterHost(const ENetHost* host)
+{
+    const std::lock_guard lock(g_hostsMutex);
+    g_hosts.erase(host);
+}
+
+std::uint64_t addressKey(const ENetAddress& a)
+{
+    return (static_cast<std::uint64_t>(a.host) << 16) | a.port;
+}
+
+std::array<std::uint8_t, 6> addressBytes(const ENetAddress& a)
+{
+    return {static_cast<std::uint8_t>(a.host), static_cast<std::uint8_t>(a.host >> 8),
+            static_cast<std::uint8_t>(a.host >> 16), static_cast<std::uint8_t>(a.host >> 24),
+            static_cast<std::uint8_t>(a.port), static_cast<std::uint8_t>(a.port >> 8)};
+}
+
+void sendDatagram(ENetHost* host, const ENetAddress& to, std::span<const std::uint8_t> bytes)
+{
+    ENetBuffer buffer;
+    buffer.data = const_cast<std::uint8_t*>(bytes.data());
+    buffer.dataLength = bytes.size();
+    enet_socket_send(host->socket, &to, &buffer, 1);
 }
 
 } // namespace
@@ -104,6 +164,10 @@ EnetServerTransport::~EnetServerTransport()
 
 bool EnetServerTransport::listen(std::uint16_t port, std::size_t maxPeers, std::size_t maxPerAddress)
 {
+    if (!cryptoInit())
+        return false;
+    if (!m_hasIdentity)
+        setIdentity(makeIdentity());
     ENetAddress address{};
     address.host = ENET_HOST_ANY;
     address.port = port;
@@ -111,8 +175,10 @@ bool EnetServerTransport::listen(std::uint16_t port, std::size_t maxPeers, std::
     if (!m_host)
         return false;
     m_host->duplicatePeers = maxPerAddress;
-    m_host->maximumPacketSize = kMaxClientPacketBytes;
+    m_host->maximumPacketSize = kMaxClientPacketBytes + kSealOverhead;
     m_host->maximumWaitingData = kMaxClientWaitingBytes;
+    m_host->intercept = interceptHook;
+    registerHost(m_host, this, nullptr);
     return true;
 }
 
@@ -122,37 +188,118 @@ void EnetServerTransport::setLinkSimulation(const LinkSimulation& sim)
     m_incoming.configure(sim);
 }
 
+bool EnetServerTransport::verified(std::uint64_t address, double now)
+{
+    const auto it = m_verified.find(address);
+    return it != m_verified.end() && it->second > now;
+}
+
+int EnetServerTransport::intercept()
+{
+    const std::span<const std::uint8_t> data(m_host->receivedData, m_host->receivedDataLength);
+    const ENetAddress from = m_host->receivedAddress;
+    const double now = monotonicSeconds();
+    if (data.size() >= kCookieMagic.size() && std::equal(kCookieMagic.begin(), kCookieMagic.end(), data.begin())) {
+        // The address check: nothing is kept until a cookie comes back.
+        const auto datagram = parseCookieDatagram(data);
+        if (!datagram)
+            return 1;
+        const auto window = static_cast<std::uint64_t>(now / kCookiePeriodSeconds);
+        const auto address = addressBytes(from);
+        if (datagram->kind == kCookieRequest) {
+            sendDatagram(m_host, from, cookieMessage(kCookieReply, m_cookies.make(address, window)));
+        } else if (datagram->kind == kCookieEcho && m_cookies.check(address, datagram->cookie, window)) {
+            if (m_verified.size() >= kMaxVerifiedAddresses)
+                std::erase_if(m_verified, [&](const auto& entry) { return entry.second <= now; });
+            if (m_verified.size() < kMaxVerifiedAddresses)
+                m_verified[addressKey(from)] = now + kVerifiedSeconds;
+        }
+        return 1;
+    }
+    // An ENet packet addressed to no peer is a connection attempt: only from
+    // an address that passed the check (ENet then reserves a peer for it).
+    if (data.size() >= 2) {
+        const unsigned peerId = ((static_cast<unsigned>(data[0]) << 8) | data[1]) & ENET_PROTOCOL_MAXIMUM_PEER_ID;
+        if (peerId == ENET_PROTOCOL_MAXIMUM_PEER_ID && !verified(addressKey(from), now))
+            return 1;
+    }
+    return 0;
+}
+
+void EnetServerTransport::drop(std::uint32_t peerId, const char* why)
+{
+    const auto it = m_peers.find(peerId);
+    if (it == m_peers.end())
+        return;
+    TG_WARN("dropping connection {}: {}", peerId, why);
+    it->second.peer->data = nullptr;
+    enet_peer_disconnect_now(it->second.peer, 0);
+    const bool known = it->second.ready;
+    m_peers.erase(it);
+    if (known && m_events)
+        deliverIncoming(m_incoming, *m_events, {TransportEvent::Type::Disconnected, peerId, {}, why}, true);
+}
+
 void EnetServerTransport::poll(std::vector<TransportEvent>& out, std::uint32_t waitMs)
 {
     if (!m_host)
         return;
+    m_events = &out;
     ENetEvent ev;
     int got = enet_host_service(m_host, &ev, waitMs);
     while (got > 0) {
         switch (ev.type) {
         case ENET_EVENT_TYPE_CONNECT: {
+            // Not the game's yet: first the key exchange.
             const std::uint32_t id = m_nextPeerId++;
             ev.peer->data = reinterpret_cast<void*>(static_cast<std::uintptr_t>(id));
-            m_peers[id] = ev.peer;
-            deliverIncoming(m_incoming, out, {TransportEvent::Type::Connected, id, {}}, true);
+            Peer& peer = m_peers[id];
+            peer.peer = ev.peer;
+            peer.connectedAt = monotonicSeconds();
             break;
         }
         case ENET_EVENT_TYPE_RECEIVE: {
             const auto id = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(ev.peer->data));
-            TransportEvent packet{TransportEvent::Type::Packet, id,
-                                  std::vector<std::uint8_t>(ev.packet->data, ev.packet->data + ev.packet->dataLength)};
+            const std::span<const std::uint8_t> bytes(ev.packet->data, ev.packet->dataLength);
             const bool reliable = (ev.packet->flags & ENET_PACKET_FLAG_RELIABLE) != 0;
+            const auto it = m_peers.find(id);
+            if (it == m_peers.end()) {
+                enet_packet_destroy(ev.packet);
+                break;
+            }
+            Peer& peer = it->second;
+            if (!peer.ready) {
+                std::string why;
+                auto accepted = ev.channelID == kChannelReliable ? acceptClient(m_identity, bytes, &why) : std::nullopt;
+                enet_packet_destroy(ev.packet);
+                if (!accepted) {
+                    drop(id, "bad key exchange");
+                    break;
+                }
+                sendPacket(peer.peer, kChannelReliable, accepted->reply, true);
+                peer.channel = std::move(accepted->channel);
+                peer.ready = true;
+                deliverIncoming(m_incoming, out, {TransportEvent::Type::Connected, id, {}, {}}, true);
+                break;
+            }
+            auto opened = peer.channel.open(ev.channelID, bytes);
             enet_packet_destroy(ev.packet);
-            if (id != 0)
-                deliverIncoming(m_incoming, out, std::move(packet), reliable);
+            if (!opened) {
+                drop(id, "a packet failed its check");
+                break;
+            }
+            deliverIncoming(m_incoming, out, {TransportEvent::Type::Packet, id, std::move(*opened), {}}, reliable);
             break;
         }
         case ENET_EVENT_TYPE_DISCONNECT: {
             const auto id = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(ev.peer->data));
             ev.peer->data = nullptr;
-            if (id != 0) {
-                m_peers.erase(id);
-                deliverIncoming(m_incoming, out, {TransportEvent::Type::Disconnected, id, {}}, true);
+            const auto it = m_peers.find(id);
+            if (it != m_peers.end()) {
+                const bool known = it->second.ready;
+                m_peers.erase(it);
+                if (known)
+                    deliverIncoming(m_incoming, out, {TransportEvent::Type::Disconnected, id, {}, {}}, true);
             }
             break;
         }
@@ -161,33 +308,46 @@ void EnetServerTransport::poll(std::vector<TransportEvent>& out, std::uint32_t w
         }
         got = enet_host_service(m_host, &ev, 0);
     }
+    // Connections that never finish their key exchange are dropped.
+    const double now = monotonicSeconds();
+    std::vector<std::uint32_t> stalled;
+    for (const auto& [id, peer] : m_peers)
+        if (!peer.ready && now - peer.connectedAt > m_handshakeSeconds)
+            stalled.push_back(id);
+    for (const std::uint32_t id : stalled)
+        drop(id, "no key exchange in time");
     releaseIncoming(m_incoming, out);
+    m_events = nullptr;
 }
 
 void EnetServerTransport::sendNow(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable)
 {
     const auto it = m_peers.find(peerId);
-    if (it == m_peers.end())
+    if (it == m_peers.end() || !it->second.ready)
         return;
+    const std::uint8_t channel = channelFor(bytes, reliable);
+    const auto sealed = it->second.channel.seal(channel, bytes);
     // ENet has one size limit for both directions, and the server sends bigger
     // messages than it accepts. Receiving only happens in poll().
-    m_host->maximumPacketSize = kMaxServerPacketBytes;
-    sendPacket(it->second, bytes, reliable);
-    m_host->maximumPacketSize = kMaxClientPacketBytes;
+    m_host->maximumPacketSize = kMaxServerPacketBytes + kSealOverhead;
+    sendPacket(it->second.peer, channel, sealed, reliable);
+    m_host->maximumPacketSize = kMaxClientPacketBytes + kSealOverhead;
 }
 
 void EnetServerTransport::send(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable)
 {
     if (!m_outgoing.enabled())
         return sendNow(peerId, bytes, reliable);
-    m_outgoing.push({0.0, peerId, std::vector<std::uint8_t>(bytes.begin(), bytes.end()), reliable}, monotonicSeconds());
+    m_outgoing.push({0.0, peerId, std::vector<std::uint8_t>(bytes.begin(), bytes.end()), reliable, false,
+                     TransportEvent::Type::Packet, {}},
+                    monotonicSeconds());
 }
 
 void EnetServerTransport::disconnectLater(std::uint32_t peerId)
 {
     const auto it = m_peers.find(peerId);
     if (it != m_peers.end())
-        enet_peer_disconnect_later(it->second, 0);
+        enet_peer_disconnect_later(it->second.peer, 0);
 }
 
 void EnetServerTransport::flush()
@@ -206,8 +366,9 @@ void EnetServerTransport::shutdown()
     if (!m_host)
         return;
     for (auto& [id, peer] : m_peers)
-        enet_peer_disconnect_now(peer, 0);
+        enet_peer_disconnect_now(peer.peer, 0);
     m_peers.clear();
+    unregisterHost(m_host);
     enet_host_destroy(m_host);
     m_host = nullptr;
 }
@@ -219,25 +380,50 @@ void EnetServerTransport::shutdown()
 EnetClientTransport::~EnetClientTransport()
 {
     disconnect();
-    if (m_host)
+    if (m_host) {
+        unregisterHost(m_host);
         enet_host_destroy(m_host);
+    }
 }
 
-bool EnetClientTransport::connect(const std::string& host, std::uint16_t port)
+bool EnetClientTransport::connect(const std::string& host, std::uint16_t port, const std::optional<PublicKey>& expected)
 {
+    if (!cryptoInit())
+        return false;
     m_host = enet_host_create(nullptr, 1, kChannelCount, 0, 0);
     if (!m_host)
         return false;
-    m_host->maximumPacketSize = kMaxServerPacketBytes;
+    m_host->maximumPacketSize = kMaxServerPacketBytes + kSealOverhead;
     m_host->maximumWaitingData = kMaxServerWaitingBytes;
+    m_host->intercept = interceptHook;
+    registerHost(m_host, nullptr, this);
     ENetAddress address{};
     if (enet_address_set_host(&address, host.c_str()) != 0) {
         TG_ERROR("cannot resolve '{}'", host);
         return false;
     }
     address.port = port;
-    m_peer = enet_host_connect(m_host, &address, kChannelCount, 0);
-    return m_peer != nullptr;
+    m_serverHost = address.host;
+    m_serverPort = port;
+    m_expected = expected;
+    m_handshake = std::make_unique<ClientHandshake>();
+    m_state = State::AddressCheck;
+    m_startedAt = m_lastSent = monotonicSeconds();
+    sendDatagram(m_host, address, cookieRequest());
+    return true;
+}
+
+int EnetClientTransport::intercept()
+{
+    const std::span<const std::uint8_t> data(m_host->receivedData, m_host->receivedDataLength);
+    if (data.size() < kCookieMagic.size() || !std::equal(kCookieMagic.begin(), kCookieMagic.end(), data.begin()))
+        return 0;
+    const ENetAddress from = m_host->receivedAddress;
+    const auto datagram = parseCookieDatagram(data);
+    if (datagram && datagram->kind == kCookieReply && from.host == m_serverHost && from.port == m_serverPort &&
+        m_state == State::AddressCheck && !m_cookie)
+        m_cookie = datagram->cookie;
+    return 1;
 }
 
 void EnetClientTransport::setLinkSimulation(const LinkSimulation& sim)
@@ -246,35 +432,98 @@ void EnetClientTransport::setLinkSimulation(const LinkSimulation& sim)
     m_incoming.configure(sim);
 }
 
+void EnetClientTransport::fail(std::vector<TransportEvent>& out, const std::string& why)
+{
+    TG_WARN("connection failed: {}", why);
+    if (m_peer) {
+        enet_peer_disconnect_now(m_peer, 0);
+        m_peer = nullptr;
+    }
+    m_state = State::Idle;
+    deliverIncoming(m_incoming, out, {TransportEvent::Type::Disconnected, 0, {}, why}, true);
+}
+
 void EnetClientTransport::poll(std::vector<TransportEvent>& out, std::uint32_t waitMs)
 {
     if (!m_host)
         return;
+    const double now = monotonicSeconds();
+    ENetAddress server{};
+    server.host = m_serverHost;
+    server.port = m_serverPort;
+    if (m_state == State::AddressCheck) {
+        if (!m_peer && now - m_startedAt > kAddressCheckSeconds)
+            return fail(out, "no answer from the server");
+        if (now - m_lastSent >= kResendSeconds) {
+            // Lost datagrams: ask again, or echo again while ENet connects.
+            sendDatagram(m_host, server, m_cookie ? cookieMessage(kCookieEcho, *m_cookie) : cookieRequest());
+            m_lastSent = now;
+        }
+    }
     ENetEvent ev;
     int got = enet_host_service(m_host, &ev, waitMs);
     while (got > 0) {
         switch (ev.type) {
         case ENET_EVENT_TYPE_CONNECT:
-            m_connected = true;
-            deliverIncoming(m_incoming, out, {TransportEvent::Type::Connected, 0, {}}, true);
+            // ENet is up; now the key exchange.
+            m_state = State::KeyExchange;
+            sendPacket(m_peer, kChannelReliable, m_handshake->hello(), true);
             break;
         case ENET_EVENT_TYPE_RECEIVE: {
-            TransportEvent packet{TransportEvent::Type::Packet, 0,
-                                  std::vector<std::uint8_t>(ev.packet->data, ev.packet->data + ev.packet->dataLength)};
+            const std::span<const std::uint8_t> bytes(ev.packet->data, ev.packet->dataLength);
             const bool reliable = (ev.packet->flags & ENET_PACKET_FLAG_RELIABLE) != 0;
+            const std::uint8_t channel = ev.channelID;
+            if (m_state == State::KeyExchange) {
+                std::string why;
+                PublicKey identity{};
+                auto secure = channel == kChannelReliable ? m_handshake->finish(bytes, m_expected, &identity, &why)
+                                                          : std::nullopt;
+                enet_packet_destroy(ev.packet);
+                if (!secure) {
+                    fail(out, why.empty() ? std::string("the server's key exchange is malformed") : why);
+                    break;
+                }
+                m_channel = std::move(*secure);
+                m_serverIdentity = identity;
+                m_handshake.reset();
+                m_state = State::Ready;
+                deliverIncoming(m_incoming, out, {TransportEvent::Type::Connected, 0, {}, {}}, true);
+                break;
+            }
+            auto opened = m_state == State::Ready ? m_channel.open(channel, bytes) : std::nullopt;
             enet_packet_destroy(ev.packet);
-            deliverIncoming(m_incoming, out, std::move(packet), reliable);
+            if (!opened) {
+                if (m_state == State::Ready)
+                    fail(out, "a packet from the server failed its check");
+                break;
+            }
+            deliverIncoming(m_incoming, out, {TransportEvent::Type::Packet, 0, std::move(*opened), {}}, reliable);
             break;
         }
-        case ENET_EVENT_TYPE_DISCONNECT:
-            m_connected = false;
+        case ENET_EVENT_TYPE_DISCONNECT: {
+            const bool wasReady = m_state == State::Ready;
             m_peer = nullptr;
-            deliverIncoming(m_incoming, out, {TransportEvent::Type::Disconnected, 0, {}}, true);
+            if (m_state != State::Idle) {
+                m_state = State::Idle;
+                deliverIncoming(m_incoming, out,
+                                {TransportEvent::Type::Disconnected, 0, {}, wasReady ? "" : "no answer from the server"},
+                                true);
+            }
             break;
+        }
         default:
             break;
         }
         got = enet_host_service(m_host, &ev, 0);
+    }
+    // The cookie came back: echo it, then open the ENet connection (ENet
+    // retries its connect, so it gets through once the echo has).
+    if (m_state == State::AddressCheck && m_cookie && !m_peer) {
+        sendDatagram(m_host, server, cookieMessage(kCookieEcho, *m_cookie));
+        m_lastSent = monotonicSeconds();
+        m_peer = enet_host_connect(m_host, &server, kChannelCount, 0);
+        if (!m_peer)
+            fail(out, "cannot open a connection");
     }
     releaseIncoming(m_incoming, out);
 
@@ -287,15 +536,19 @@ void EnetClientTransport::poll(std::vector<TransportEvent>& out, std::uint32_t w
 
 void EnetClientTransport::sendNow(std::span<const std::uint8_t> bytes, bool reliable)
 {
-    if (m_peer && m_connected)
-        sendPacket(m_peer, bytes, reliable);
+    if (!m_peer || m_state != State::Ready)
+        return;
+    const std::uint8_t channel = channelFor(bytes, reliable);
+    sendPacket(m_peer, channel, m_channel.seal(channel, bytes), reliable);
 }
 
 void EnetClientTransport::send(std::span<const std::uint8_t> bytes, bool reliable)
 {
     if (!m_outgoing.enabled())
         return sendNow(bytes, reliable);
-    m_outgoing.push({0.0, 0, std::vector<std::uint8_t>(bytes.begin(), bytes.end()), reliable}, monotonicSeconds());
+    m_outgoing.push({0.0, 0, std::vector<std::uint8_t>(bytes.begin(), bytes.end()), reliable, false,
+                     TransportEvent::Type::Packet, {}},
+                    monotonicSeconds());
 }
 
 void EnetClientTransport::disconnect()
@@ -304,7 +557,7 @@ void EnetClientTransport::disconnect()
         enet_peer_disconnect_now(m_peer, 0);
         m_peer = nullptr;
     }
-    m_connected = false;
+    m_state = State::Idle;
 }
 
 std::uint32_t EnetClientTransport::roundTripMs() const

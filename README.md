@@ -49,7 +49,8 @@ server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]
        [--score-limit N] [--time-limit MINUTES]
        [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]
-       [--script NAME|FILE]... [--content-rate KB/S] [--max-per-address N] [-v]
+       [--script NAME|FILE]... [--content-rate KB/S] [--max-per-address N]
+       [--identity FILE] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
        [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
@@ -118,6 +119,13 @@ still match the server's.
 A server takes at most 8 connections from one IP address (`--max-per-address N` to
 change it, e.g. for a LAN party behind one router or many local test clients); any
 more get no answer and fail to connect.
+
+All game traffic is encrypted (libsodium). A server proves who it is with its
+identity key, `server_identity.key` in its working folder (or `--identity FILE`),
+made on first start; keep it private, and keep it across restarts and moves, since
+players' clients remember it. The server logs its fingerprint; the client logs it
+on joining, shows it in the room browser, and warns if a server it has played on
+before comes back with a different key.
 Without `--preset`, the client uses the chosen chassis' starter build, with any
 `--main/--alt/--active/--passive` overrides; the build must pass the slot rules
 (ids are the keys in `data/defs/weapons.json` and `accessories.json`). Bots cycle
@@ -231,4 +239,4 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tools/scriptc` | Script checker (`scriptc`): checks, lists and draws node-graph scripts |
 | `tests/` | Unit tests |
-| `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15, RmlUi 6.3, FreeType 2.15.0 (see each `TANKGAME.md` for trims and patches) |
+| `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15, RmlUi 6.3, FreeType 2.15.0, libsodium 1.0.23 (see each `TANKGAME.md` for trims and patches) |

@@ -25,6 +25,7 @@ ClientSettings loadClientSettings(const std::filesystem::path& file, std::string
     get("offlineMode", s.offlineMode);
     get("blockedNames", s.blockedNames);
     get("hideFiltered", s.hideFiltered);
+    get("knownServers", s.knownServers);
     std::erase_if(s.blockedNames, [](const std::string& n) { return n.empty(); });
     s.reticleDistance = std::clamp(s.reticleDistance, 1.0f, 1000.0f);
     std::erase_if(s.recentServers, [](const std::string& a) { return a.empty(); });
@@ -43,6 +44,7 @@ bool saveClientSettings(const std::filesystem::path& file, const ClientSettings&
     json["reticleOnHit"] = s.reticleOnHit;
     json["blockedNames"] = s.blockedNames;
     json["hideFiltered"] = s.hideFiltered;
+    json["knownServers"] = s.knownServers;
     json["reticleDistance"] = s.reticleDistance;
     json["offlineMap"] = s.offlineMap;
     json["offlineMode"] = s.offlineMode;

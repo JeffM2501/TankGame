@@ -916,7 +916,7 @@ to fit the ticket design above). Game traffic is encrypted with
    messages' encoding, and a server run with room, team and direct chat,
    refusals, the filter, the limit, names, operator commands and
    announcements.
-2. **Encrypted game traffic**: every connection is encrypted and
+2. ✅ **Encrypted game traffic**: every connection is encrypted and
    authenticated with libsodium, in a layer under the existing messages.
    Each server has a long-lived Ed25519 identity key (made on first start,
    kept in a key file the server alone can read). The handshake: the
@@ -934,6 +934,42 @@ to fit the ticket design above). Game traffic is encrypted with
    cookie checks, stalled handshakes, and the existing network tests
    running over the encrypted layer; a fuzz target for the handshake and
    every message decoder.
+   *Done:* libsodium 1.0.23 is vendored (C only, signature and checksum in
+   `vendor/libsodium/TANKGAME.md`). `net/Secure` holds the pieces, apart
+   from ENet so they test on their own; the ENet transports run them. The
+   address check comes first, as raw datagrams beside ENet's (marked by
+   bytes no ENet packet of ours starts with): the client asks with a
+   padded request (so the answer is never bigger: no amplification), the
+   server answers with a 16-byte cookie (keyed BLAKE2b of the address and
+   a 10 s period, the last period also accepted) and keeps nothing; the
+   echo puts the address on a bounded list for 30 s, and ENet connects
+   from other addresses are dropped in the intercept hook before ENet
+   reserves a peer. Then the key exchange over the new connection: a fresh
+   X25519 key each way, the server's signed with its Ed25519 identity key
+   (over both keys), and `crypto_kx` session keys per direction. Every
+   packet after that is XChaCha20-Poly1305 with a per-channel counter in
+   the nonce and the channel as associated data; a counter must rise on
+   its channel, so replays and late duplicates are refused (ENet keeps
+   reliable channels in order and already drops late unreliable ones).
+   Packets that fail, malformed exchanges, and exchanges not finished in
+   5 s drop the connection before the game hears of it; the game sees
+   Connected only once the keys are agreed, and Disconnected carries a
+   reason. The server's key is `server_identity.key` (or `--identity
+   FILE`), made on first start (owner-only on Linux) and its fingerprint
+   logged. The client remembers each `host:port`'s key in `settings.json`
+   (`knownServers`), shows the fingerprint in the room browser, and warns
+   in the log and on screen if a server's key changed. Cost at 32 players
+   (the load test seals and opens its real traffic): about 0.03 ms a tick
+   for 16 network clients in Release, under 0.4% of the tick budget for
+   32, and 24 bytes a packet, about 0.9 KB/s on 15 to 20 KB/s a client.
+   Tests: the exchange, a wrong or spliced key, every altered byte and
+   bit, replays, reordering, cuts, wrong channels, cookies (address, port,
+   period, forgery, padding), the key file, our client against our server,
+   raw ENet clients that skip the check, forge a cookie, stall, send a bad
+   exchange, or send in the clear or replay after a good one, and a seeded
+   mutation fuzz (about 11,000 damaged packets through every message
+   decoder, the snapshot and map decoders, the exchange, the cookie parser
+   and the packet opener). The existing network tests run encrypted.
 3. **Central service and signing in**: the ASP.NET Core service with
    PostgreSQL (migrations, health check, structured logs), behind Caddy in
    the compose file. Sign-in with GitHub and Google through the loopback
@@ -1069,4 +1105,3 @@ Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accesso
 
 ## 5. Still open
 - Hosting providers: DDoS protection in front of the central service (it must pass WSS), and UDP flood filtering for game servers.
-- Game traffic encryption: libsodium is chosen and the handshake sketched in Phase 9 milestone 2; its CPU and bandwidth cost at 32 players is measured there.

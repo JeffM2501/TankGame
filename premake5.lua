@@ -50,9 +50,11 @@ local function useCore()
     filter {}
 end
 
+-- The network layer: ENet, and libsodium for its encryption.
 local function useEnet()
-    includedirs { "vendor/enet/include" }
-    links { "enet" }
+    includedirs { "vendor/enet/include", "vendor/libsodium/src/include" }
+    defines { "SODIUM_STATIC" }
+    links { "enet", "sodium" }
     filter "system:windows"
         links { "ws2_32", "winmm" }
     filter {}
@@ -100,6 +102,34 @@ project "blake3"
     defines { "BLAKE3_NO_SSE2", "BLAKE3_NO_SSE41", "BLAKE3_NO_AVX2", "BLAKE3_NO_AVX512", "BLAKE3_USE_NEON=0" }
     files { "vendor/blake3/blake3.c", "vendor/blake3/blake3_dispatch.c",
             "vendor/blake3/blake3_portable.c", "vendor/blake3/*.h" }
+
+-- libsodium (vendor/libsodium/TANKGAME.md): the C sources only, no assembly;
+-- the defines follow its own MSVC project and its build.zig for Linux.
+project "sodium"
+    kind "StaticLib"
+    language "C"
+    warnings "Off"
+    includedirs { "vendor/libsodium/src/include", "vendor/libsodium/src/include/sodium" }
+    files { "vendor/libsodium/src/**.c", "vendor/libsodium/src/**.h" }
+    defines { "SODIUM_STATIC", "NATIVE_LITTLE_ENDIAN", "CONFIGURED=1" }
+    filter "system:windows"
+        defines { "inline=__inline", "_CRT_SECURE_NO_WARNINGS" }
+        disablewarnings { "4146", "4244" }
+    filter "system:linux"
+        defines { "_GNU_SOURCE=1", "HAVE_ATOMIC_OPS=1", "HAVE_C11_MEMORY_FENCES=1", "HAVE_GCC_MEMORY_FENCES=1",
+                  "HAVE_INLINE_ASM=1", "HAVE_INTTYPES_H=1", "HAVE_STDINT_H=1", "HAVE_TI_MODE=1", "TLS=_Thread_local",
+                  "HAVE_CATCHABLE_ABRT=1", "HAVE_CATCHABLE_SEGV=1", "HAVE_CLOCK_GETTIME=1", "HAVE_GETAUXVAL=1",
+                  "HAVE_GETPID=1", "HAVE_MADVISE=1", "HAVE_MLOCK=1", "HAVE_MMAP=1", "HAVE_MPROTECT=1",
+                  "HAVE_NANOSLEEP=1", "HAVE_POSIX_MEMALIGN=1", "HAVE_PTHREAD_PRIO_INHERIT=1", "HAVE_PTHREAD=1",
+                  "HAVE_RAISE=1", "HAVE_SYSCONF=1", "HAVE_SYS_AUXV_H=1", "HAVE_SYS_MMAN_H=1", "HAVE_SYS_PARAM_H=1",
+                  "HAVE_SYS_RANDOM_H=1", "HAVE_WEAK_SYMBOLS=1",
+                  -- x86-64 intrinsics, selected at run time by CPU feature checks
+                  "HAVE_CPUID=1", "HAVE_XGETBV_ASM=1", "HAVE_MMINTRIN_H=1", "HAVE_EMMINTRIN_H=1",
+                  "HAVE_PMMINTRIN_H=1", "HAVE_TMMINTRIN_H=1", "HAVE_SMMINTRIN_H=1", "HAVE_AVXINTRIN_H=1",
+                  "HAVE_AVX2INTRIN_H=1", "HAVE_AVX512FINTRIN_H=1", "HAVE_WMMINTRIN_H=1", "HAVE_SHAINTRIN_H=1",
+                  "HAVE_RDRAND=1" }
+        pic "On"
+    filter {}
 
 project "freetype"
     kind "StaticLib"
@@ -208,7 +238,8 @@ project "ui"
 project "net"
     kind "StaticLib"
     warnings "Extra"
-    includedirs { "src", "vendor/glm", "vendor/enet/include" }
+    includedirs { "src", "vendor/glm", "vendor/enet/include", "vendor/libsodium/src/include" }
+    defines { "SODIUM_STATIC" }
     useSpdlog()
     files { "src/net/**.h", "src/net/**.cpp" }
 
