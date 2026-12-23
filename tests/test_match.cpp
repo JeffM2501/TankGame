@@ -359,6 +359,37 @@ TEST_CASE("Capture the flag: a dropped flag goes home on its own; reaching the l
     CHECK(blueFlag.state == Flag::State::Home);
 }
 
+TEST_CASE("Capture the flag: a teammate beside the carrier doesn't take the captured flag from across the map")
+{
+    // The carrier and a teammate reach home together. The teammate touches the
+    // carried flag in the same tick the carrier captures it, so the capture
+    // must not leave that touch to pick up the flag once it's back at its base.
+    World world(defs(), flagArena(), rules(GameMode::CaptureTheFlag, 2, 5));
+    Runner run{world, {}};
+    const std::uint32_t carrier = world.addTank("light", "blaster", 0);
+    const std::uint32_t mate = world.addTank("light", "blaster", 0);
+    const Flag& blueFlag = world.flags()[1];
+
+    world.setTankState(carrier, {0.0f, 0.0f, 79.0f}, 0.0f);
+    world.setTankState(mate, {10.0f, 0.0f, -60.0f}, 0.0f);
+    run.step();
+    REQUIRE(blueFlag.carrier == carrier);
+
+    world.setTankState(carrier, {0.0f, 0.0f, -79.0f}, 0.0f);
+    world.setTankState(mate, {1.0f, 0.0f, -79.0f}, 0.0f);
+    run.step();
+    CHECK(run.count(SimEvent::Type::FlagCaptured) == 1);
+    CHECK(blueFlag.state == Flag::State::Home);
+    CHECK(blueFlag.carrier == 0);
+
+    // Both stay home: nothing more to capture.
+    run.step(10);
+    CHECK(run.count(SimEvent::Type::FlagCaptured) == 1);
+    CHECK(world.match().teamScores[0] == 1);
+    CHECK(world.findTank(mate)->captures == 0);
+    CHECK(blueFlag.state == Flag::State::Home);
+}
+
 TEST_CASE("Snapshots carry names, scores, match state and flags")
 {
     World world(defs(), flagArena(), rules(GameMode::CaptureTheFlag, 2, 3, 600.0f));
