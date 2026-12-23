@@ -217,6 +217,11 @@ std::optional<Map> parseMap(const Json& json, std::string* error = nullptr);
 std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, std::string* error = nullptr);
 std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, const ModelSource& models,
                             std::string* error = nullptr);
+// The same, also giving, for each loaded entity, the index in the file's
+// "entities" list it came from (a prefab instance's children all name the
+// instance). The editor uses it to select what was clicked.
+std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, const ModelSource& models,
+                            std::vector<std::size_t>* sources, std::string* error);
 
 // Loads a map file, finding prefabs and models in the "prefabs" and "models"
 // folders next to the map's folder (data/maps/x.json -> data/prefabs/, data/models/).

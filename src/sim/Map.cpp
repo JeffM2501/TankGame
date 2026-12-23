@@ -205,6 +205,19 @@ public:
         return true;
     }
 
+    // The top level: records which entry of the list each loaded entity came from.
+    bool expandTop(const Json& entities, std::vector<std::size_t>* sources)
+    {
+        for (std::size_t i = 0; i < entities.size(); ++i) {
+            const std::size_t before = m_map.entities.size();
+            if (!expandEntity(entities[i], Placement{}, "entity #" + std::to_string(i)))
+                return false;
+            if (sources)
+                sources->insert(sources->end(), m_map.entities.size() - before, i);
+        }
+        return true;
+    }
+
 private:
     bool expandEntity(const Json& j, const Placement& at, const std::string& where)
     {
@@ -423,7 +436,7 @@ std::optional<Json> upgradeV1(const Json& v1, std::string* error)
 }
 
 std::optional<Map> parse(const Json& input, const PrefabSource* prefabs, const ModelSource* models,
-                         std::string* error)
+                         std::vector<std::size_t>* sources, std::string* error)
 {
     if (!input.is_object()) {
         fail(error, "map: root must be an object");
@@ -467,7 +480,9 @@ std::optional<Map> parse(const Json& input, const PrefabSource* prefabs, const M
         return std::nullopt;
     }
     Expander expander(prefabs, models, map, error);
-    if (!expander.expand(*entities, Placement{}, ""))
+    if (sources)
+        sources->clear();
+    if (!expander.expandTop(*entities, sources))
         return std::nullopt;
     std::sort(map.prefabs.begin(), map.prefabs.end());
     std::sort(map.models.begin(), map.models.end());
@@ -682,18 +697,24 @@ ModelSource modelFolder(const std::filesystem::path& dir)
 
 std::optional<Map> parseMap(const Json& json, std::string* error)
 {
-    return parse(json, nullptr, nullptr, error);
+    return parse(json, nullptr, nullptr, nullptr, error);
 }
 
 std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, std::string* error)
 {
-    return parse(json, &prefabs, nullptr, error);
+    return parse(json, &prefabs, nullptr, nullptr, error);
 }
 
 std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, const ModelSource& models,
                             std::string* error)
 {
-    return parse(json, &prefabs, &models, error);
+    return parse(json, &prefabs, &models, nullptr, error);
+}
+
+std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, const ModelSource& models,
+                            std::vector<std::size_t>* sources, std::string* error)
+{
+    return parse(json, &prefabs, &models, sources, error);
 }
 
 std::filesystem::path prefabDirForMap(const std::filesystem::path& mapFile)

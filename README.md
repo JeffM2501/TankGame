@@ -66,7 +66,7 @@ scriptc --check SCRIPT... [--map MAP]  # check node-graph scripts (a name in dat
 scriptc --print SCRIPT             # list each event's chain as text
 scriptc --diagram SCRIPT [-o FILE] # draw a script as an HTML page
 scriptc --nodes [--json]           # list every node type (the scripting API)
-editor file.json ...               # placeholder: validates JSON files
+editor [MAP]                       # the map editor (a map or prefab .json; none starts a new map)
 tests                              # doctest unit tests
 ```
 
@@ -289,6 +289,7 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `src/online` | The client's side of the central service: signing in (loopback browser flow with PKCE), the OS credential store |
 | `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots, loadout editor rules |
 | `src/server`, `src/client`, `src/editor` | Applications |
+| `src/edit` | The editor's documents (key order and unknown fields kept), undo and redo, scene and picking, camera |
 | `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tools/scriptc` | Script checker (`scriptc`): checks, lists and draws node-graph scripts |
 | `tests/` | Unit tests |

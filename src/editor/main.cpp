@@ -1,24 +1,85 @@
-// Editor placeholder. The integrated map/model/node-graph editor arrives in
-// Phase 10; for now this validates JSON data files given on the command line.
+// The TankGame editor: opens a map (or prefab) file, shows it as the game
+// does, and edits it with undo and redo. Usage:
+//   editor [map.json] [--verbose] [--max-frames N]
 
-#include "core/Json.h"
 #include "core/Log.h"
 #include "core/Version.h"
+#include "editor/Editor.h"
+#include "editor/LogSink.h"
+
+#include <SDL3/SDL.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <string>
 
 int main(int argc, char** argv)
 {
-    tg::log::init("editor");
-    TG_INFO("{} editor {} (placeholder)", tg::kGameName, tg::kVersionString);
-
-    int failures = 0;
+    tg::editor::EditorOptions options;
+    bool verbose = false;
+    std::uint64_t maxFrames = 0; // 0: until closed (a number makes a quick smoke test)
     for (int i = 1; i < argc; ++i) {
-        std::string error;
-        if (tg::loadJsonFile(argv[i], &error))
-            TG_INFO("ok: {}", argv[i]);
-        else {
-            TG_ERROR("{}", error);
-            ++failures;
+        const char* a = argv[i];
+        if (std::strcmp(a, "--verbose") == 0) {
+            verbose = true;
+        } else if (std::strcmp(a, "--max-frames") == 0 && i + 1 < argc) {
+            maxFrames = std::strtoull(argv[++i], nullptr, 10);
+        } else if (std::strcmp(a, "--help") == 0 || a[0] == '-') {
+            std::fprintf(stderr, "usage: editor [map.json] [--verbose] [--max-frames N]\n");
+            return a[0] == '-' && std::strcmp(a, "--help") != 0 ? 2 : 0;
+        } else {
+            options.file = a;
         }
     }
-    return failures == 0 ? 0 : 1;
+    tg::log::init("editor", verbose);
+    auto sink = std::make_shared<tg::editor::LogSink>();
+    spdlog::default_logger()->sinks().push_back(sink);
+    TG_INFO("{} editor {}", tg::kGameName, tg::kVersionString);
+
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        TG_ERROR("SDL_Init failed: {}", SDL_GetError());
+        return 1;
+    }
+    SDL_Window* window = SDL_CreateWindow("TankGame Editor", 1600, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!window) {
+        TG_ERROR("SDL_CreateWindow failed: {}", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+
+    int exitCode = 0;
+    {
+        tg::editor::Editor editor;
+        std::string error;
+        if (!editor.init(window, options, sink, &error)) {
+            TG_ERROR("{}", error);
+            exitCode = 1;
+        } else {
+            TG_INFO("GPU backend: {}", editor.backendName());
+            std::uint64_t frames = 0;
+            std::uint64_t last = SDL_GetTicksNS();
+            while (!editor.wantsQuit()) {
+                SDL_Event event;
+                while (SDL_PollEvent(&event))
+                    editor.handleEvent(event);
+                const std::uint64_t now = SDL_GetTicksNS();
+                const double dt = static_cast<double>(now - last) * 1e-9;
+                last = now;
+                if (!editor.frame(dt)) {
+                    exitCode = 1;
+                    break;
+                }
+                if (maxFrames != 0 && ++frames >= maxFrames)
+                    break;
+            }
+        }
+    }
+    spdlog::default_logger()->sinks().pop_back(); // the sink goes with the editor's panels
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    TG_INFO("bye");
+    return exitCode;
 }

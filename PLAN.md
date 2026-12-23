@@ -1211,10 +1211,80 @@ to fit the ticket design above). Game traffic is encrypted with
 *Not in Phase 9:* voice chat, clans, match history pages, a web site for
 accounts, and the web client (it waits for SDL's WebGPU backend).
 
-**Phase 10 — Integrated editor**
+**Phase 10 — Integrated editor** (planned in detail below)
 - Map editor: place, transform and edit entities and prefabs; edit components; play-test.
 - Model inspector and setup: collision volumes, attachment points (turret, muzzle).
 - Visual node-graph editor with validation and debugging against a local server.
+
+*Decisions (Phase 10 planning):* the editor is its own program
+(`src/editor`), built on the client's renderer, RmlUi panels and the sim
+code, so the game client stays small. Play-testing compiles the map, starts
+a local no-auth server with it and opens the game client joined to it.
+A model's collision volumes and attachment points are kept in a sidecar file
+beside it (`tank_medium.model.json`); the .glb is never rewritten, and
+collider nodes already in a .glb still work. Script debugging is a live
+trace (nodes light up, pins show their last values) with breakpoints that
+pause one room's scripts for stepping, on local no-auth servers only.
+
+1. **Editor shell**: a window with the renderer and RmlUi panels (outliner,
+   inspector, asset browser, log), a fly and orbit camera, opening and
+   saving map JSON (unknown fields kept, so files round-trip), selection by
+   clicking (picking against the same collision shapes the sim uses), and
+   undo and redo for every change. Tests: map files round-trip unchanged;
+   undo and redo restore exactly.
+   *Done:* `editor [MAP]` opens a map or prefab. The file is kept as
+   key-ordered JSON (`src/edit/MapDocument`), so saving writes back exactly
+   what was loaded, unknown fields and line endings included; every edit is a
+   list of changes at JSON pointers, undone and redone as one step, and the
+   title marks unsaved changes (asked about on New, Open and quitting). The
+   view is the map loaded by the game's own loader (`parseMap` now also says
+   which file entity each loaded one came from), drawn with the client's
+   colours (`render/MapDraw`); clicking picks against the sim's collision
+   shapes, with markers for spawns and pickups, and a click on any piece of
+   a prefab instance selects the instance. Orbit (right drag, WASD QE to
+   fly), pan (middle drag), zoom, frame (F) and whole map (H). Panels:
+   entities with a filter, prefabs and models, an inspector for name,
+   position and yaw (components are milestone 2), status and the log. A map
+   that stops loading keeps its last good view and says why.
+2. **Map editing**: place entities, prefabs and models from the asset
+   browser; move, rotate and scale gizmos with grid and angle snapping;
+   multi-select, duplicate, delete; an inspector for every component,
+   generated from one component schema (which the map loader checks too);
+   map header and team settings; live validation with mapc's checks
+   (errors listed and selectable). Prefabs: edit one in place, make one from
+   a selection, and see instances update. Tests: the schema matches the
+   loader; edits produce maps that load and compile.
+3. **Play-test**: one key saves, compiles, starts a local no-auth server with
+   the map (mode, teams and bots chosen in the editor) and opens the client
+   joined to it; saving again reloads the room. Server log in the editor's
+   log panel. Tests: a map made in the editor plays through a local server.
+4. **Model inspector**: open a .glb; node tree, materials and bounds; add and
+   edit collision volumes (box, ramp, cylinder, as `sim::CollisionShape`)
+   and attachment points (turret pivot, muzzle, others named freely), saved
+   to the model's sidecar JSON. The sim and the renderer read the sidecar
+   (it overrides collider nodes in the .glb), and it travels with the model
+   in content downloads (hashed in the manifest). Chassis defs take the
+   turret pivot and muzzle from it. Tests: sidecars round-trip; colliders
+   from a sidecar collide as from nodes; the manifest includes them.
+5. **Node-graph editor**: a canvas with pan and zoom; a searchable node list
+   from the script registry; typed pins (colours by type), links checked as
+   they are drawn; literal values edited on pins; comments and groups;
+   live validation with scriptc's checks; graphs saved as today's JSON with
+   editor positions (unknown fields kept). Tests: graphs round-trip; every
+   registry node can be placed; invalid links are refused.
+6. **Script debugging**: the editor connects to a local no-auth server's
+   debug port and picks a room; the server streams which nodes ran and
+   their pin values (sampled, capped); breakpoints pause that room's
+   scripts at a node, then step, step over and continue; the room's
+   simulation waits while paused. Refused on servers with accounts.
+   Tests: traces and breakpoints against a scripted room in-process.
+7. **Content and playtest**: build a new map, set up a model and write a
+   mode script entirely in the editor; docs (`docs/EDITOR.md`); Windows and
+   Linux.
+
+*Not in Phase 10:* editing terrain or meshes (models come from Blender or
+similar), texture painting, the editor in the web build, collaborative
+editing.
 
 **Phase 11 — Visual polish and release**
 - Full PBR, shadows (cascaded shadow maps), post-processing.

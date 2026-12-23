@@ -11,6 +11,7 @@
 #include "game/Content.h"
 #include "net/Transport.h"
 #include "online/CentralClient.h"
+#include "render/MapDraw.h"
 #include "render/Model.h"
 #include "render/Renderer.h"
 #include "sim/Defs.h"

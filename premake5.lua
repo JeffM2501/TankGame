@@ -340,6 +340,14 @@ project "game"
     useSpdlog()
     files { "src/game/**.h", "src/game/**.cpp" }
 
+-- The editor's documents, undo, scene and camera (no window, so the tests use it).
+project "edit"
+    kind "StaticLib"
+    warnings "Extra"
+    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include" }
+    useSpdlog()
+    files { "src/edit/**.h", "src/edit/**.cpp" }
+
 group ""
 
 -- ---------------------------------------------------------------------------
@@ -393,10 +401,20 @@ project "scriptc"
     useCore()
 
 project "editor"
-    kind "ConsoleApp"
+    kind "ConsoleApp" -- keeps a log console during development
     warnings "Extra"
+    debugdir "%{cfg.targetdir}"
     files { "src/editor/**.h", "src/editor/**.cpp" }
-    links { "sim", "script" }
+    defines { "RMLUI_STATIC_LIB", "RMLUI_SDL_VERSION_MAJOR=3" }
+    includedirs { "vendor/RmlUi/Include", "vendor/RmlUi/Backends" }
+    -- Dependents before their dependencies (GNU ld resolves static libraries in order).
+    links { "edit", "render", "sim", "script", "rmlui", "freetype" }
+    filter "system:windows"
+        prebuildcommands { 'python "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
+    filter "system:linux"
+        prebuildcommands { 'python3 "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
+    filter {}
+    useSDL3()
     useCore()
 
 group ""
@@ -406,7 +424,7 @@ project "tests"
     warnings "Extra"
     includedirs { "vendor/doctest/include" }
     files { "tests/**.h", "tests/**.cpp" }
-    links { "game", "net", "sim", "script" }
+    links { "edit", "game", "net", "sim", "script" }
     includedirs { "vendor/ixwebsocket" }
     useOnline()
     useEnet()
