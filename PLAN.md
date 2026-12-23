@@ -534,11 +534,41 @@ editor, graphs are hand-written JSON checked by a command-line tool.
    the kill-streak example, maths/logic/text/lists, every flow node, delays
    and timers, layered hooks, each budget and limit, determinism, entity
    ids, and 2000 damaged scripts that still check (none crash the VM).
-3. **The game API**: the events, hooks and actions wired into `World` and
+3. ✅ **The game API**: the events, hooks and actions wired into `World` and
    `ServerRoom`, script loading in layers (mode, map, `server --script
    NAME`), the HUD message (a new network message, protocol bump), and
    server logging for script errors. Tests for each event, hook override
    with "call previous", and messages reaching clients.
+   *Done:* `sim/WorldScripts` is the game side of the script host: every
+   query and action node works on the `World`, which owns it once
+   `setScripts` is called (the sim now links the script library). The World
+   queues events as a step goes (joins and spawns, damage after the hook,
+   kills, pickups, trigger zones, flag and flag-base touches every tick,
+   the time limit, match start and end) and runs them at safe points: the
+   start of the step, after the flags, after timers, delays and
+   `event.tick`, and at the end; `player_left` runs at once, while the tank
+   still exists. Hooks are asked on the spot (`hook.damage` in
+   `applyDamage`, `hook.allow_pickup` before collecting,
+   `hook.allow_loadout` in `requestLoadout`, which can now answer
+   `Refused`), so actions that could disturb a loop wait: `match.end`
+   applies at the next safe point. Scripts draw on the World's random
+   numbers. Limits per tick: 8 messages, 16 log lines, 10,000 queued
+   events; each distinct error is logged at most every 10 s with a count of
+   repeats. `sim/RoomScripts` loads the layers (`data/scripts/modes/<mode>`,
+   `data/scripts/maps/<map>`, then overrides) against the room's map;
+   `server --script NAME` adds overrides, and offline play loads the mode
+   and map layers. Script messages go to the players they address in a new
+   reliable `HudMessage` (protocol 9) and show in the message feed. Map
+   triggers may now name no movers (zones only scripts listen to). Fixed on
+   the way: a triggered mover reversed in a room's first seconds got a start
+   tick "before 0", which wrapped and froze it; mover timing now counts
+   ticks with the 32-bit counter's wrap. Tests in
+   `tests/test_world_scripts.cpp`: every event, the three hooks layered
+   with `call_previous` (scripted and real damage), every action, triggers
+   and movers, error and message limits, the World's random numbers,
+   loading, and messages reaching the right clients through a
+   `ServerRoom`. The 32-player load test is unchanged (1.66 and 1.70 ms
+   mean tick on Twin Bases and Gatehouse).
 4. **Stock modes in script**: `ffa`, `tdm` and `ctf` graphs replace the C++
    scoring, flag rules and match end (the native code keeps the mechanics);
    `modes.json` values become script variables with the same defaults.

@@ -26,6 +26,7 @@ enum class MessageType : std::uint8_t {
     ContentChunk = 10,  // server -> client, reliable (content channel): part of a requested file
     Ready = 11,         // client -> server, reliable: content loaded, put me in the game
     Joined = 12,        // server -> client, reliable: your tank
+    HudMessage = 13,    // server -> client, reliable: a message a script shows on screen
 };
 
 // A tank build as part ids (validated by the server against the game data).
@@ -110,6 +111,12 @@ struct Joined {
     std::uint32_t serverTick = 0;
 };
 
+// Text a room's script shows on this player's screen.
+struct HudMessage {
+    std::string text;
+};
+inline constexpr std::size_t kMaxHudMessageLength = 512; // bytes of UTF-8
+
 // One tank on a client's radar, quantized: position to kRadarUnit metres in
 // the ground plane, heading to 1/256 of a turn. Flags are sim::ContactFlags.
 struct RadarContact {
@@ -171,6 +178,7 @@ std::vector<std::uint8_t> encode(const ContentRequest& msg);
 std::vector<std::uint8_t> encode(const ContentChunk& msg);
 std::vector<std::uint8_t> encode(const Ready& msg);
 std::vector<std::uint8_t> encode(const Joined& msg);
+std::vector<std::uint8_t> encode(const HudMessage& msg);
 
 // Return nullopt if the packet is the wrong type, truncated, or has trailing bytes.
 std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet);
@@ -184,5 +192,6 @@ std::optional<ContentRequest> decodeContentRequest(std::span<const std::uint8_t>
 std::optional<ContentChunk> decodeContentChunk(std::span<const std::uint8_t> packet);
 std::optional<Ready> decodeReady(std::span<const std::uint8_t> packet);
 std::optional<Joined> decodeJoined(std::span<const std::uint8_t> packet);
+std::optional<HudMessage> decodeHudMessage(std::span<const std::uint8_t> packet);
 
 } // namespace tg::net

@@ -75,7 +75,7 @@ struct FakeHost : Host {
     Runtime* runtime = nullptr; // for actions that raise events
     float defaultDamage = -1.0f;
 
-    void call(const NodeDecl& node, const Value* in, Value* out) override
+    void call(const NodeDecl& node, const Value* in, Value* out, std::uint32_t) override
     {
         std::size_t inputs = 0;
         for (const auto& p : node.inputs)

@@ -179,7 +179,7 @@ bool parseComponents(const Json& j, const std::string& label, MapEntity& e, std:
         TriggerComponent trigger;
         trigger.size = t->at("size").get<glm::vec3>();
         trigger.team = jsonGetOr(*t, "team", trigger.team);
-        for (const Json& id : t->at("movers")) {
+        for (const Json& id : t->value("movers", Json::array())) {
             const auto guid = Guid::parse(id.get<std::string>());
             if (!guid || guid->isNull())
                 return fail(error, label + ": trigger names an invalid mover id");
@@ -614,8 +614,8 @@ bool validateMap(const Map& map, std::string* error)
                 return fail(error, label + ": trigger size must be positive");
             if (t.team < -1 || t.team >= 4)
                 return fail(error, label + ": trigger team must be -1 (any) or 0-3");
-            if (t.movers.empty() || t.movers.size() > TriggerComponent::kMaxMovers)
-                return fail(error, label + ": a trigger names 1 to " + std::to_string(TriggerComponent::kMaxMovers) +
+            if (t.movers.size() > TriggerComponent::kMaxMovers)
+                return fail(error, label + ": a trigger names at most " + std::to_string(TriggerComponent::kMaxMovers) +
                                        " movers");
         }
     }

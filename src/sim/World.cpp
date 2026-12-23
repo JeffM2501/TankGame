@@ -1,6 +1,7 @@
 #include "sim/World.h"
 
 #include "sim/SimConfig.h"
+#include "sim/WorldScripts.h"
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
@@ -245,13 +246,95 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
     m_grid.build(shapes);
 }
 
+World::~World() = default;
+
+// ---------------------------------------------------------------------------
+// Scripts
+// ---------------------------------------------------------------------------
+
+void World::setScripts(std::vector<std::shared_ptr<const script::Program>> layers)
+{
+    std::function<void(bool, const std::string&)> sink;
+    if (m_scripts)
+        sink = m_scripts->sink;
+    m_scripts.reset();
+    if (layers.empty())
+        return;
+    m_scripts = std::make_unique<WorldScripts>(*this, std::move(layers));
+    m_scripts->sink = std::move(sink);
+    if (m_scripts->wants(ScriptEvent::MatchStarted))
+        m_scripts->queue(ScriptEvent::MatchStarted, {});
+    for (const Tank& t : m_tanks) // tanks already in the room
+        if (m_scripts->wants(ScriptEvent::PlayerJoined))
+            m_scripts->queue(ScriptEvent::PlayerJoined, {script::Value::tank(t.id)});
+}
+
+std::vector<ScriptMessage> World::takeScriptMessages()
+{
+    return std::exchange(m_scriptMessages, {});
+}
+
+void World::setScriptLog(std::function<void(bool error, const std::string& line)> sink)
+{
+    if (m_scripts)
+        m_scripts->sink = std::move(sink);
+}
+
+std::size_t World::scriptErrorCount() const
+{
+    return m_scripts ? m_scripts->errorCount() : 0;
+}
+
+const script::Runtime* World::scriptRuntime() const
+{
+    return m_scripts ? &m_scripts->runtime() : nullptr;
+}
+
+void World::flushScripts()
+{
+    if (m_scripts)
+        m_scripts->flush();
+}
+
+std::uint32_t World::nextRandom()
+{
+    m_rng ^= m_rng << 13;
+    m_rng ^= m_rng >> 17;
+    m_rng ^= m_rng << 5;
+    return m_rng;
+}
+
+void World::setTankBot(std::uint32_t id, bool bot)
+{
+    if (Tank* t = findTankMutable(id))
+        t->bot = bot;
+}
+
 // ---------------------------------------------------------------------------
 // Movers and triggers
 // ---------------------------------------------------------------------------
 
+namespace {
+
+// Ticks from a mover's start tick to `tick`. The start is a 32-bit tick count
+// that can lie "before 0" (a run reversed early in a room's life), so the
+// difference wraps like the counter does.
+std::int64_t ticksSinceStart(std::uint64_t tick, std::uint32_t start)
+{
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(tick) - start);
+}
+
+double ticksSinceStart(double tick, std::uint32_t start)
+{
+    const double whole = std::floor(std::max(0.0, tick));
+    return static_cast<double>(ticksSinceStart(static_cast<std::uint64_t>(whole), start)) + (std::max(0.0, tick) - whole);
+}
+
+} // namespace
+
 MoverPose Mover::poseAt(double tick) const
 {
-    const double tau = std::max(0.0, tick - static_cast<double>(state.startTick));
+    const double tau = std::max(0.0, ticksSinceStart(tick, state.startTick));
     const double d = pathTicks;
     const double h = holdTicks;
     double t = 0.0; // ticks along the path
@@ -425,7 +508,7 @@ void World::startMover(Mover& m)
         m.state = {static_cast<std::uint32_t>(now), true};
         return;
     }
-    const std::int64_t tau = now - static_cast<std::int64_t>(m.state.startTick);
+    const std::int64_t tau = ticksSinceStart(static_cast<std::uint64_t>(now), m.state.startTick);
     const std::int64_t d = m.pathTicks, h = m.holdTicks;
     if (tau + 1 < d + h)
         return; // opening, or holding with time to spare
@@ -435,6 +518,20 @@ void World::startMover(Mover& m)
         m.state.startTick = static_cast<std::uint32_t>(now - (2 * d + h - tau)); // closing: open again from here
     else
         m.state.startTick = static_cast<std::uint32_t>(now);
+}
+
+void World::stopMover(Mover& m)
+{
+    // Back to rest from where it is: an opening mover reverses, a holding one closes now.
+    if (!m.state.running)
+        return;
+    const auto now = static_cast<std::int64_t>(m_tick);
+    const std::int64_t tau = ticksSinceStart(static_cast<std::uint64_t>(now), m.state.startTick);
+    const std::int64_t d = m.pathTicks, h = m.holdTicks;
+    if (tau < d)
+        m.state.startTick = static_cast<std::uint32_t>(now - (2 * d + h - tau));
+    else if (tau < d + h)
+        m.state.startTick = static_cast<std::uint32_t>(now - (d + h));
 }
 
 void World::stepTriggers()
@@ -452,11 +549,19 @@ void World::stepTriggers()
         }
         std::sort(inside.begin(), inside.end());
         for (const std::uint32_t id : inside)
-            if (!std::binary_search(z.inside.begin(), z.inside.end(), id))
+            if (!std::binary_search(z.inside.begin(), z.inside.end(), id)) {
                 m_events.push_back({SimEvent::Type::TriggerEntered, id, 0, i});
+                if (m_scripts && m_scripts->wants(ScriptEvent::TriggerEntered))
+                    m_scripts->queue(ScriptEvent::TriggerEntered,
+                                     {script::Value::tank(id), script::Value::entity(static_cast<int>(z.entityIndex))});
+            }
         for (const std::uint32_t id : z.inside)
-            if (!std::binary_search(inside.begin(), inside.end(), id))
+            if (!std::binary_search(inside.begin(), inside.end(), id)) {
                 m_events.push_back({SimEvent::Type::TriggerLeft, id, 0, i});
+                if (m_scripts && m_scripts->wants(ScriptEvent::TriggerLeft))
+                    m_scripts->queue(ScriptEvent::TriggerLeft,
+                                     {script::Value::tank(id), script::Value::entity(static_cast<int>(z.entityIndex))});
+            }
         if (!inside.empty())
             for (const std::uint32_t m : z.movers)
                 startMover(m_movers[m]);
@@ -501,7 +606,7 @@ void World::stepMovers()
             }
         }
         if (m.mode == MoverMode::Triggered && m.state.running &&
-            static_cast<std::int64_t>(m_tick + 1) - static_cast<std::int64_t>(m.state.startTick) >=
+            ticksSinceStart(m_tick + 1, m.state.startTick) >=
                 static_cast<std::int64_t>(m.cycleTicks()))
             m.state.running = false;
     }
@@ -589,10 +694,12 @@ std::uint32_t World::addTank(const Loadout& loadout, int team)
         return 0;
     tank.id = m_nextTankId++;
     tank.team = team;
+    if (m_scripts && m_scripts->wants(ScriptEvent::PlayerJoined))
+        m_scripts->queue(ScriptEvent::PlayerJoined, {script::Value::tank(tank.id)});
     spawnTank(tank);
     m_tanks.push_back(std::move(tank));
     m_inputs.emplace_back();
-    return m_tanks.back().id;
+    return m_tanks.back().id; // scripts hear of it at the next step, once the caller has named it
 }
 
 std::uint32_t World::addTank(const std::string& chassisId, const std::string& mainWeaponId, int team)
@@ -605,6 +712,13 @@ std::uint32_t World::addTank(const std::string& chassisId, const std::string& ma
 
 void World::removeTank(std::uint32_t id)
 {
+    if (!findTank(id))
+        return;
+    if (m_scripts && m_scripts->wants(ScriptEvent::PlayerLeft)) {
+        m_scripts->queue(ScriptEvent::PlayerLeft, {script::Value::tank(id)});
+        if (!m_inStep)
+            m_scripts->flush();
+    }
     if (const Tank* t = findTank(id))
         dropFlag(*t);
     for (std::size_t i = 0; i < m_tanks.size(); ++i) {
@@ -615,6 +729,8 @@ void World::removeTank(std::uint32_t id)
         }
     }
     std::erase_if(m_drones, [&](const Drone& d) { return d.owner == id; });
+    if (m_scripts)
+        m_scripts->forgetTank(id);
 }
 
 void World::setInput(std::uint32_t tankId, const TankInput& input)
@@ -658,6 +774,14 @@ LoadoutChange World::requestLoadout(std::uint32_t tankId, const Loadout& loadout
     Tank probe;
     if (!tank || !applyLoadout(m_defs, loadout, probe))
         return LoadoutChange::Invalid;
+    if (m_scripts && m_scripts->hooks(ScriptHook::AllowLoadout)) {
+        const bool allowed = m_scripts->allowLoadout(tankId);
+        if (!m_inStep)
+            m_scripts->flush();
+        tank = findTankMutable(tankId);
+        if (!allowed || !tank)
+            return LoadoutChange::Refused;
+    }
     if (tank->alive && inSpawnZone(*tank)) {
         applyLoadout(m_defs, loadout, *tank);
         tank->pendingLoadout.reset();
@@ -761,6 +885,8 @@ void World::spawnTank(Tank& tank)
     tank.alive = true;
     tank.respawnTimer = 0.0f;
     m_events.push_back({SimEvent::Type::TankSpawned, tank.id, 0, 0, 0.0f, tank.position});
+    if (m_scripts && m_scripts->wants(ScriptEvent::TankSpawned))
+        m_scripts->queue(ScriptEvent::TankSpawned, {script::Value::tank(tank.id)});
 }
 
 void World::setTankState(std::uint32_t id, const glm::vec3& position, float hullYaw)
@@ -794,10 +920,7 @@ bool World::canDamage(std::uint32_t owner, int team, const Tank& victim) const
 
 float World::random01()
 {
-    m_rng ^= m_rng << 13;
-    m_rng ^= m_rng >> 17;
-    m_rng ^= m_rng << 5;
-    return static_cast<float>(m_rng >> 8) / static_cast<float>(1u << 24);
+    return static_cast<float>(nextRandom() >> 8) / static_cast<float>(1u << 24);
 }
 
 // ---------------------------------------------------------------------------
@@ -807,13 +930,20 @@ float World::random01()
 void World::step(float dt)
 {
     m_events.clear();
+    m_inStep = true;
+    if (m_scripts) {
+        m_scripts->beginTick();
+        m_scripts->flush(); // what happened between steps (joins, the first match_started)
+    }
     if (!playing()) {
         // Intermission: everything is frozen until the next match starts,
         // except movers, whose poses follow the clock.
         stepMovers();
         stepMatch(dt);
+        flushScripts();
         ++m_tick;
         recordHitboxHistory();
+        m_inStep = false;
         return;
     }
     updateJamming();
@@ -826,9 +956,22 @@ void World::step(float dt)
     stepPickups(dt);
     stepTargets(dt);
     stepFlags(dt);
-    stepMatch(dt);
+    // Scripts: this tick's events, then timers and delays, then event.tick.
+    if (m_scripts) {
+        m_scripts->flush();
+        if (playing()) {
+            m_scripts->update(dt);
+            if (m_scripts->wants(ScriptEvent::Tick))
+                m_scripts->raiseNow(ScriptEvent::Tick, {script::Value::number(dt)});
+            m_scripts->flush();
+        }
+    }
+    if (playing())
+        stepMatch(dt);
+    flushScripts();
     ++m_tick;
     recordHitboxHistory();
+    m_inStep = false;
 }
 
 void World::updateJamming()
@@ -1504,8 +1647,16 @@ void World::applyDamage(Tank& victim, float amount, std::uint32_t owner, int tea
         return;
     }
 
+    if (m_scripts && m_scripts->hooks(ScriptHook::Damage)) {
+        amount = m_scripts->damage(victim.id, owner, amount);
+        if (!victim.alive || amount <= 0.0f)
+            return; // cancelled, or the hook's actions finished it
+    }
     victim.hitPoints -= amount;
     m_events.push_back({SimEvent::Type::TankDamaged, victim.id, owner, 0, amount, victim.position});
+    if (m_scripts && m_scripts->wants(ScriptEvent::TankDamaged))
+        m_scripts->queue(ScriptEvent::TankDamaged,
+                         {script::Value::tank(victim.id), script::Value::tank(owner), script::Value::number(amount)});
     if (victim.hitPoints <= 0.0f)
         killTank(victim, owner);
 }
@@ -1520,6 +1671,8 @@ void World::killTank(Tank& victim, std::uint32_t attacker)
     victim.markedByTeam = -1;
     victim.respawnTimer = victim.chassis->respawnTime;
     m_events.push_back({SimEvent::Type::TankDestroyed, victim.id, attacker, 0, 0.0f, victim.position});
+    if (m_scripts && m_scripts->wants(ScriptEvent::TankDestroyed))
+        m_scripts->queue(ScriptEvent::TankDestroyed, {script::Value::tank(victim.id), script::Value::tank(attacker)});
     dropFlag(victim);
     scoreKill(victim, attacker);
 
@@ -1620,25 +1773,32 @@ void World::stepPickups(float dt)
     }
 
     for (std::size_t i = 0; i < m_pickups.size();) {
-        Pickup& p = m_pickups[i];
         bool remove = false;
-        if (p.timeLeft >= 0.0f) {
-            p.timeLeft -= dt;
-            remove = p.timeLeft <= 0.0f;
+        if (m_pickups[i].timeLeft >= 0.0f) {
+            m_pickups[i].timeLeft -= dt;
+            remove = m_pickups[i].timeLeft <= 0.0f;
         }
         for (Tank& t : m_tanks) {
             if (remove || !t.alive)
                 continue;
+            const Pickup& p = m_pickups[i]; // again each time: a hook's actions may add pickups
             const glm::vec2 d{t.position.x - p.position.x, t.position.z - p.position.z};
             const float dy = t.position.y - p.position.y;
             if (glm::dot(d, d) > t.stats.pickupRadius * t.stats.pickupRadius || dy < -1.0f || dy > 3.0f)
                 continue;
-            if (collect(t, p.type)) {
-                m_events.push_back({SimEvent::Type::PickupCollected, t.id, 0, static_cast<std::size_t>(p.type), 0.0f,
-                                    p.position});
+            const PickupType type = p.type;
+            if (m_scripts && m_scripts->hooks(ScriptHook::AllowPickup) && !m_scripts->allowPickup(t.id, type))
+                continue;
+            if (t.alive && collect(t, type)) {
+                m_events.push_back({SimEvent::Type::PickupCollected, t.id, 0, static_cast<std::size_t>(type), 0.0f,
+                                    m_pickups[i].position});
+                if (m_scripts && m_scripts->wants(ScriptEvent::PickupCollected))
+                    m_scripts->queue(ScriptEvent::PickupCollected,
+                                     {script::Value::tank(t.id), script::Value::text(pickupKindName(type))});
                 remove = true;
             }
         }
+        const Pickup& p = m_pickups[i];
         if (remove) {
             if (p.spawner >= 0) {
                 PickupSpawner& s = m_spawners[static_cast<std::size_t>(p.spawner)];
@@ -1759,6 +1919,22 @@ void World::stepFlags(float dt)
                 return &f;
         return nullptr;
     };
+    // Scripts see every touch, each tick, before the stock rules act on them.
+    const bool wantsFlag = m_scripts && m_scripts->wants(ScriptEvent::FlagTouched);
+    const bool wantsBase = m_scripts && m_scripts->wants(ScriptEvent::FlagBaseTouched);
+    if (wantsFlag || wantsBase)
+        for (std::size_t i = 0; i < m_flags.size(); ++i)
+            for (const Tank& t : m_tanks) {
+                if (!t.alive)
+                    continue;
+                const Flag& f = m_flags[i];
+                if (wantsFlag && !(f.state == Flag::State::Carried && f.carrier == t.id) && touching(t, f.position))
+                    m_scripts->queue(ScriptEvent::FlagTouched,
+                                     {script::Value::tank(t.id), script::Value::flag(static_cast<int>(i))});
+                if (wantsBase && touching(t, f.home))
+                    m_scripts->queue(ScriptEvent::FlagBaseTouched,
+                                     {script::Value::tank(t.id), script::Value::team(f.team)});
+            }
 
     for (Flag& f : m_flags) {
         if (f.state == Flag::State::Carried) {
@@ -1817,7 +1993,15 @@ void World::stepMatch(float dt)
             startMatch();
         return;
     }
+    const float before = m_match.elapsed;
     m_match.elapsed += dt;
+    if (m_scripts && m_rules.timeLimit > 0.0f && before < m_rules.timeLimit && m_match.elapsed >= m_rules.timeLimit &&
+        m_scripts->wants(ScriptEvent::TimeLimit)) {
+        m_scripts->queue(ScriptEvent::TimeLimit, {});
+        m_scripts->flush();
+        if (!playing())
+            return; // a script ended it
+    }
     checkMatchEnd();
 }
 
@@ -1886,6 +2070,9 @@ void World::endMatch()
     }
     m_events.push_back({SimEvent::Type::MatchEnded, m_match.winnerTank, 0,
                         static_cast<std::size_t>(m_match.winnerTeam + 1), 0.0f, glm::vec3(0.0f)});
+    if (m_scripts && m_scripts->wants(ScriptEvent::MatchEnded))
+        m_scripts->queue(ScriptEvent::MatchEnded,
+                         {script::Value::team(m_match.winnerTeam), script::Value::tank(m_match.winnerTank)});
 }
 
 void World::startMatch()
@@ -1913,6 +2100,11 @@ void World::startMatch()
         addPickup(m_spawners[i].type, m_spawners[i].position, -1.0f, static_cast<int>(i));
     }
     m_events.push_back({SimEvent::Type::MatchStarted, 0, 0, m_match.number, 0.0f, glm::vec3(0.0f)});
+    if (m_scripts) {
+        m_scripts->resetMatch();
+        if (m_scripts->wants(ScriptEvent::MatchStarted))
+            m_scripts->queue(ScriptEvent::MatchStarted, {});
+    }
     for (Tank& t : m_tanks) {
         t.score = t.kills = t.deaths = t.captures = 0;
         spawnTank(t);

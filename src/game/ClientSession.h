@@ -86,6 +86,8 @@ public:
     // through takeLoadoutResult().
     [[nodiscard]] std::vector<std::uint8_t> loadoutRequest(const sim::Loadout& loadout) const;
     std::optional<net::LoadoutResult> takeLoadoutResult() { return std::exchange(m_loadoutResult, std::nullopt); }
+    // Messages the room's scripts showed this player, oldest first.
+    std::vector<std::string> takeHudMessages() { return std::exchange(m_hudMessages, {}); }
 
     // One client simulation tick. Returns the Input packet to send (unreliable).
     std::vector<std::uint8_t> tick(const sim::TankInput& input);
@@ -127,6 +129,7 @@ private:
     std::uint32_t m_tankId = 0;
     std::string m_rejectReason;
     std::optional<net::LoadoutResult> m_loadoutResult;
+    std::vector<std::string> m_hudMessages;
     std::unique_ptr<sim::World> m_world; // map geometry + targets, for prediction and raycasts
     float m_dt = 1.0f / 60.0f;
 

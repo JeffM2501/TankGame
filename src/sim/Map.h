@@ -30,7 +30,8 @@
 //                            { "time": 2, "position": [0, 4, 0], "yaw": 0 } ], // the rest pose (entity space)
 //                  "hold": 3 },                                  // triggered: seconds open before returning
 //       "trigger": { "size": [w, h, d], "team": -1,             // a zone (box, bottom centre); -1 = any team
-//                    "movers": [ "<guid>", ... ] } },             // started while a tank is inside
+//                    "movers": [ "<guid>", ... ] } },             // started while a tank is inside (may be
+//                                                                  // none: scripts hear tanks enter and leave)
 //     { "id": "<guid>", "name": "optional", "transform": { ... },
 //       "prefab": { "name": "crates/stack",                  // data/prefabs/crates/stack.json
 //                   "overrides": { "<child guid>": { JSON merge patch of that child } } } }

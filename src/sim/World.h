@@ -15,9 +15,16 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace tg::script {
+struct Program;
+class Runtime;
+} // namespace tg::script
 
 namespace tg::sim {
 
@@ -133,6 +140,7 @@ struct Tank {
     bool hidden = false;
 
     std::optional<Loadout> pendingLoadout; // server only: applied at the next spawn
+    bool bot = false;                      // server only: a bot drives it
 
     [[nodiscard]] glm::vec3 turretPivot() const;
     [[nodiscard]] glm::vec3 muzzle() const;
@@ -316,14 +324,31 @@ struct SimEvent {
     std::uint16_t weapon = kNoWeapon;
 };
 
-enum class LoadoutChange { Applied, Pending, Invalid };
+enum class LoadoutChange { Applied, Pending, Invalid, Refused /* by a script's hook.allow_loadout */ };
+
+// A message a script shows on players' screens.
+struct ScriptMessage {
+    enum class To : std::uint8_t { Tank, Team, All };
+    To to = To::All;
+    std::uint32_t tank = 0; // To::Tank
+    int team = -1;          // To::Team
+    std::string text;
+};
+inline constexpr std::size_t kMaxScriptMessageLength = 200; // longer texts are cut
+inline constexpr std::size_t kMaxScriptMessagesPerTick = 8; // more are dropped (and logged)
+
+class WorldScripts;
 
 class World {
 public:
     World(const Defs& defs, const Map& map, WorldRules rules = {});
+    ~World();
+    World(const World&) = delete;
+    World& operator=(const World&) = delete;
 
     // Adds a tank and spawns it immediately. Returns its id, or 0 if the
-    // loadout names unknown parts (slot rules are the caller's job).
+    // loadout names unknown parts (slot rules are the caller's job). Scripts
+    // hear of it (player_joined, tank_spawned) at the next step.
     std::uint32_t addTank(const Loadout& loadout, int team = 0);
     // Convenience: the chassis with just a main weapon (tests, tools).
     std::uint32_t addTank(const std::string& chassisId, const std::string& mainWeaponId, int team = 0);
@@ -361,6 +386,21 @@ public:
     [[nodiscard]] int moverOfEntity(std::size_t entityIndex) const;
 
     void setTankName(std::uint32_t id, std::string name);
+    void setTankBot(std::uint32_t id, bool bot);
+
+    // Scripts (server side): the room's rules as node-graph programs, run in
+    // layers (mode, map, overrides; see script/Runtime.h). Events they handle
+    // run at safe points in each step; hooks are asked on the spot. Replaces
+    // any scripts set before; the next step raises event.match_started.
+    void setScripts(std::vector<std::shared_ptr<const script::Program>> layers);
+    [[nodiscard]] bool scripted() const { return m_scripts != nullptr; }
+    // Messages scripts showed to players since the last call.
+    std::vector<ScriptMessage> takeScriptMessages();
+    // Where script errors and debug.log lines go (default: the log). Repeats
+    // of the same error are held back for a while.
+    void setScriptLog(std::function<void(bool error, const std::string& line)> sink);
+    [[nodiscard]] std::size_t scriptErrorCount() const;
+    [[nodiscard]] const script::Runtime* scriptRuntime() const;
 
     // Distance along the ray to the first solid hit (map boxes, live targets,
     // tanks other than `ignoreTank`, the ground), capped at maxDistance.
@@ -409,6 +449,7 @@ public:
     void spawnPickup(PickupType type, const glm::vec3& position);
 
 private:
+    friend class WorldScripts;
     struct HitboxRecord {
         std::uint32_t id;
         CollisionBox box;
@@ -437,6 +478,7 @@ private:
     void stepTriggers();
     void stepMovers();
     void startMover(Mover& mover);
+    void stopMover(Mover& mover);
     // Where movers going from `from` to `to` put a tank: carried if it stands
     // on the mover, pushed if the mover moves into it. nullopt: untouched.
     struct MoverPush {
@@ -461,6 +503,9 @@ private:
     void heal(Tank& tank, float amount, std::uint32_t healer);
     bool canDamage(std::uint32_t owner, int team, const Tank& victim) const;
     float random01();
+    std::uint32_t nextRandom();
+    // Runs the script events queued so far.
+    void flushScripts();
     void addPickup(PickupType type, const glm::vec3& position, float timeLeft, int spawner);
     bool collect(Tank& tank, PickupType type);
 
@@ -524,6 +569,9 @@ private:
     std::size_t m_nextSpawn = 0;
     std::uint64_t m_tick = 0;
     std::uint32_t m_rng = 0x2545F491u;
+    std::unique_ptr<WorldScripts> m_scripts;
+    std::vector<ScriptMessage> m_scriptMessages;
+    bool m_inStep = false;
 };
 
 } // namespace tg::sim

@@ -7,6 +7,7 @@
 #include "game/Protocol.h"
 #include "game/ServerRoom.h"
 #include "net/Net.h"
+#include "sim/RoomScripts.h"
 #include "sim/Visibility.h"
 
 #include <SDL3/SDL.h>
@@ -305,6 +306,16 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
             }
         }
         m_world = std::make_unique<sim::World>(m_defs, *map, rules);
+        if (!practice()) {
+            // The mode's and the map's scripts, as a server would run them.
+            const auto scripts = sim::loadRoomScripts(m_dataDir, *map, std::filesystem::path(options.map).stem().string(),
+                                                      rules.mode, {}, error);
+            if (!scripts)
+                return false;
+            for (const sim::RoomScript& s : *scripts)
+                TG_INFO("script '{}' ({}): {}", s.name, sim::layerName(s.layer), s.file.generic_string());
+            m_world->setScripts(sim::programsOf(*scripts));
+        }
         m_offlineTankId = m_world->addTank(*loadout);
         m_world->setTankName(m_offlineTankId, options.playerName);
         m_prevTanks = m_world->tanks();
@@ -586,6 +597,9 @@ void Game::requestLoadout(const sim::Loadout& loadout, const std::string& label)
         break;
     case sim::LoadoutChange::Invalid:
         notify(ui::MessageKind::Bad, label + " refused");
+        break;
+    case sim::LoadoutChange::Refused:
+        notify(ui::MessageKind::Bad, label + ": not allowed by this room's rules");
         break;
     }
 }
@@ -912,6 +926,11 @@ void Game::stepOffline(double elapsedSeconds)
         m_world->step(step);
         m_offlineVisibility.update(*m_world, m_world->events(), step);
         consumeEvents(m_world->events());
+        const sim::Tank* self = m_world->findTank(m_offlineTankId);
+        for (const sim::ScriptMessage& m : m_world->takeScriptMessages())
+            if (m.to == sim::ScriptMessage::To::All || (m.to == sim::ScriptMessage::To::Tank && m.tank == m_offlineTankId) ||
+                (m.to == sim::ScriptMessage::To::Team && self && self->team == m.team))
+                notify(ui::MessageKind::Info, m.text);
     }
 }
 
@@ -1029,6 +1048,8 @@ bool Game::stepOnline(double elapsedSeconds)
         if (ev.type == net::TransportEvent::Type::Packet)
             m_session->onPacket(ev.bytes);
     }
+    for (const std::string& text : m_session->takeHudMessages())
+        notify(ui::MessageKind::Info, text);
     if (const auto result = m_session->takeLoadoutResult()) {
         switch (result->status) {
         case net::LoadoutResult::Status::Applied:

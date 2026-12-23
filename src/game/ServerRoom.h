@@ -11,6 +11,7 @@
 #include "net/Messages.h"
 #include "sim/Defs.h"
 #include "sim/Map.h"
+#include "sim/RoomScripts.h"
 #include "sim/Visibility.h"
 #include "sim/World.h"
 
@@ -52,6 +53,8 @@ struct RoomConfig {
     std::shared_ptr<const ContentPackage> content = nullptr;
     std::uint32_t contentBytesPerSecond = 256 * 1024; // per client, so downloads can't starve snapshots
     float loadTimeout = 120.0f;                       // seconds from Welcome to Ready before a client is dropped
+    // The room's rules as scripts, in layers (see sim/RoomScripts.h). Empty: the built-in rules only.
+    std::vector<std::shared_ptr<const script::Program>> scripts = {};
 };
 
 // Why a map can't host this mode (capture the flag needs a flag base for
@@ -143,6 +146,7 @@ private:
     void sendRadar();
     int pickTeam() const;
     void logMatchEvents(const std::vector<sim::SimEvent>& events);
+    void sendHudMessages();
     [[nodiscard]] std::string tankName(std::uint32_t tankId) const;
     void send(std::uint32_t clientId, std::vector<std::uint8_t> bytes, bool reliable, bool disconnect = false);
 

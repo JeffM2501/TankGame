@@ -96,6 +96,10 @@ void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
         if (auto result = net::decodeLoadoutResult(bytes))
             m_loadoutResult = std::move(*result);
         break;
+    case net::MessageType::HudMessage:
+        if (auto message = net::decodeHudMessage(bytes); message && m_hudMessages.size() < 64)
+            m_hudMessages.push_back(std::move(message->text));
+        break;
     default:
         break;
     }

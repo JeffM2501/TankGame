@@ -123,6 +123,8 @@ ServerRoom::ServerRoom(const sim::Defs& defs, const sim::Map& map, RoomConfig co
     // The world settles the rules (free-for-all has exactly one team).
     m_config.teams = m_world.rules().teams;
     m_config.mode = m_world.rules().mode;
+    if (!m_config.scripts.empty())
+        m_world.setScripts(m_config.scripts);
 }
 
 std::string ServerRoom::tankName(std::uint32_t tankId) const
@@ -399,6 +401,10 @@ void ServerRoom::handleLoadoutRequest(Client& client, std::span<const std::uint8
             result.status = net::LoadoutResult::Status::Refused;
             result.reason = "unknown parts";
             break;
+        case sim::LoadoutChange::Refused:
+            result.status = net::LoadoutResult::Status::Refused;
+            result.reason = "not allowed by this room's rules";
+            break;
         }
     }
     send(client.id, net::encode(result), true);
@@ -421,6 +427,7 @@ std::uint32_t ServerRoom::addBot(const std::string& presetOrChassis)
         return 0;
     ++m_botCount;
     m_world.setTankName(id, "Bot " + std::to_string(m_botCount) + " (" + role + ")");
+    m_world.setTankBot(id, true);
     // In each team, every third bot guards the base; the rest go for the flag.
     Bot bot{id};
     const sim::Tank* tank = m_world.findTank(id);
@@ -762,6 +769,7 @@ void ServerRoom::tick()
         m_world.setInput(bot.tankId, botInput(bot));
 
     m_world.step(static_cast<float>(1.0 / sim::kTickRate));
+    sendHudMessages();
     sendContent();
     const auto& events = m_world.events();
     logMatchEvents(events);
@@ -772,6 +780,24 @@ void ServerRoom::tick()
         sendSnapshots();
         if (m_world.tickCount() % kRadarInterval == 0)
             sendRadar();
+    }
+}
+
+void ServerRoom::sendHudMessages()
+{
+    // Script messages, to the players they are for (bots have no screen).
+    for (const sim::ScriptMessage& m : m_world.takeScriptMessages()) {
+        const auto bytes = net::encode(net::HudMessage{m.text});
+        for (const auto& [id, client] : m_clients) {
+            if (!client.joined)
+                continue;
+            const sim::Tank* t = m_world.findTank(client.tankId);
+            const bool forThem = m.to == sim::ScriptMessage::To::All ||
+                                 (m.to == sim::ScriptMessage::To::Tank && m.tank == client.tankId) ||
+                                 (m.to == sim::ScriptMessage::To::Team && t && t->team == m.team);
+            if (forThem)
+                send(id, bytes, true);
+        }
     }
 }
 

@@ -344,7 +344,7 @@ void Runtime::evalCall(Instance& inst, Frame& frame, const Call& call)
         for (const PinDecl& p : call.decl->outputs)
             if (!p.type.isExec())
                 results.push_back(Value::zero(p.type));
-        m_host.call(*call.decl, args.data(), results.data());
+        m_host.call(*call.decl, args.data(), results.data(), call.given);
         for (std::size_t k = 0; k < call.out.size(); ++k)
             out(k) = std::move(results[k]);
         return;

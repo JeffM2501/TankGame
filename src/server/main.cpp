@@ -9,6 +9,7 @@
 #include "game/ServerRoom.h"
 #include "net/Net.h"
 #include "net/Transport.h"
+#include "sim/RoomScripts.h"
 #include "sim/SimConfig.h"
 
 #include <atomic>
@@ -42,6 +43,7 @@ struct Options {
     std::string mode;       // ffa, tdm, ctf; empty = tdm (ffa with --teams 1)
     int scoreLimit = -1;    // -1 = defs/modes.json default, 0 = none
     double timeLimitMinutes = -1.0;
+    std::vector<std::string> scripts; // room overrides, layered over the mode's and the map's scripts
     std::uint32_t contentKBps = 256; // per client
     tg::net::LinkSimulation link;
     bool verbose = false;
@@ -91,6 +93,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
         } else if (arg == "--time-limit" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.timeLimitMinutes) || opt.timeLimitMinutes < 0.0)
                 return false;
+        } else if (arg == "--script" && hasValue) {
+            opt.scripts.push_back(argv[++i]);
         } else if (arg == "--friendly-fire") {
             opt.friendlyFire = true;
         } else if (arg == "--sim-latency" && hasValue) {
@@ -120,6 +124,7 @@ int main(int argc, char** argv)
         std::fputs("usage: server [--port N] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]\n"
                    "              [--score-limit N] [--time-limit MINUTES]   (0 = no limit)\n"
                    "              [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]\n"
+                   "              [--script NAME|FILE]...   (room rules layered over the mode's and map's scripts)\n"
                    "              [--content-rate KB/S]   (map downloads, per client; default 256)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT] [-v]\n",
                    stderr);
@@ -189,6 +194,17 @@ int main(int argc, char** argv)
     config.botSkill = opt.botSkill;
     config.scoreLimit = opt.scoreLimit >= 0 ? opt.scoreLimit : limits.scoreLimit;
     config.timeLimit = opt.timeLimitMinutes >= 0.0 ? static_cast<float>(opt.timeLimitMinutes * 60.0) : limits.timeLimit;
+    const auto scripts = tg::sim::loadRoomScripts(*dataDir, *map, mapPath.stem().string(), mode, opt.scripts, &error);
+    if (!scripts) {
+        TG_ERROR("{}", error);
+        return 1;
+    }
+    for (const tg::sim::RoomScript& s : *scripts) {
+        TG_INFO("script '{}' ({}): {}", s.name, tg::sim::layerName(s.layer), s.file.generic_string());
+        for (const std::string& w : s.warnings)
+            TG_WARN("  {}", w);
+    }
+    config.scripts = tg::sim::programsOf(*scripts);
     tg::game::ServerRoom room(*defs, *map, config);
 
     // Bots cycle through the role presets and starter builds unless told otherwise.

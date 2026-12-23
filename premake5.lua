@@ -170,7 +170,7 @@ project "sim"
     useSpdlog()
     files { "src/sim/**.h", "src/sim/**.cpp" }
 
--- Node-graph scripts: the format, the node registry, checking (and later the VM).
+-- Node-graph scripts: the format, the node registry, checking, the compiler and the VM (the sim runs them).
 project "script"
     kind "StaticLib"
     warnings "Extra"
@@ -232,7 +232,7 @@ project "server"
     kind "ConsoleApp"
     warnings "Extra"
     files { "src/server/**.h", "src/server/**.cpp" }
-    links { "game", "net", "sim" }
+    links { "game", "net", "sim", "script" }
     useEnet()
     useCore()
 
@@ -244,7 +244,7 @@ project "client"
     defines { "RMLUI_STATIC_LIB" }
     includedirs { "vendor/RmlUi/Include" }
     -- Dependents before their dependencies (GNU ld resolves static libraries in order).
-    links { "ui", "game", "audio", "render", "net", "sim", "rmlui", "freetype" }
+    links { "ui", "game", "audio", "render", "net", "sim", "script", "rmlui", "freetype" }
     -- Compiles src/render/shaders/*.hlsl to DXIL/SPIR-V next to the executable (skips up-to-date files).
     filter "system:windows"
         prebuildcommands { 'python "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
@@ -260,7 +260,7 @@ project "mapc"
     kind "ConsoleApp"
     warnings "Extra"
     files { "tools/mapc/**.h", "tools/mapc/**.cpp" }
-    links { "sim" }
+    links { "sim", "script" }
     useCore()
 
 -- Script checker: validates node-graph scripts, prints and draws them.
@@ -268,14 +268,14 @@ project "scriptc"
     kind "ConsoleApp"
     warnings "Extra"
     files { "tools/scriptc/**.h", "tools/scriptc/**.cpp" }
-    links { "script", "sim" }
+    links { "sim", "script" }
     useCore()
 
 project "editor"
     kind "ConsoleApp"
     warnings "Extra"
     files { "src/editor/**.h", "src/editor/**.cpp" }
-    links { "sim" }
+    links { "sim", "script" }
     useCore()
 
 group ""
@@ -285,6 +285,6 @@ project "tests"
     warnings "Extra"
     includedirs { "vendor/doctest/include" }
     files { "tests/**.h", "tests/**.cpp" }
-    links { "game", "net", "script", "sim" }
+    links { "game", "net", "sim", "script" }
     useEnet()
     useCore()

@@ -33,7 +33,9 @@ public:
     virtual ~Host() = default;
     // A game query or action (any node the VM doesn't do itself): read the
     // inputs (one per data input pin, in declared order), write the outputs.
-    virtual void call(const NodeDecl& node, const Value* in, Value* out) = 0;
+    // Bit k of `given` is set if input k is linked or has a value in the file
+    // (unset optional inputs read as zero or none).
+    virtual void call(const NodeDecl& node, const Value* in, Value* out, std::uint32_t given) = 0;
     // The next number from the game's deterministic generator.
     virtual std::uint32_t random() = 0;
     // The answer to a hook no script handles (or below the last call_previous).

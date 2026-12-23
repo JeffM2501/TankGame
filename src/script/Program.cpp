@@ -209,9 +209,13 @@ private:
         c.perTank = n.variableIndex >= 0 &&
                     m_g.variables[static_cast<std::size_t>(n.variableIndex)].scope == VariableScope::Tank;
         c.node = static_cast<std::int32_t>(i);
-        for (std::size_t p = 0; p < n.decl->inputs.size(); ++p)
-            if (!n.decl->inputs[p].type.isExec())
-                c.in.push_back(m_inReg[i][p]);
+        for (std::size_t p = 0; p < n.decl->inputs.size(); ++p) {
+            if (n.decl->inputs[p].type.isExec())
+                continue;
+            if (c.in.size() < 32 && (m_g.linkInto(i, p) >= 0 || n.literals.contains(n.decl->inputs[p].name)))
+                c.given |= 1u << c.in.size();
+            c.in.push_back(m_inReg[i][p]);
+        }
         for (std::size_t p = 0; p < n.decl->outputs.size(); ++p)
             if (!n.decl->outputs[p].type.isExec())
                 c.out.push_back(m_outReg[i][p]);

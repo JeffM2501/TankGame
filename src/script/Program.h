@@ -70,6 +70,7 @@ struct Call {
     bool perTank = false;        // ... of a per-tank variable
     std::vector<std::int32_t> in;  // registers, one per data input in declared order
     std::vector<std::int32_t> out; // registers, one per data output in declared order
+    std::uint32_t given = 0;       // bit k: data input k is linked or has a value in the file
     std::int32_t node = -1;
 };
 

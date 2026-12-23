@@ -179,6 +179,23 @@ std::optional<Joined> decodeJoined(std::span<const std::uint8_t> packet)
     return finish(in, std::move(msg));
 }
 
+std::vector<std::uint8_t> encode(const HudMessage& msg)
+{
+    BinaryWriter out = begin(MessageType::HudMessage);
+    out.writeString(msg.text.substr(0, kMaxHudMessageLength));
+    return out.data();
+}
+
+std::optional<HudMessage> decodeHudMessage(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::HudMessage))
+        return std::nullopt;
+    HudMessage msg;
+    msg.text = in.readString(kMaxHudMessageLength);
+    return finish(in, std::move(msg));
+}
+
 std::vector<std::uint8_t> encode(const Reject& msg)
 {
     BinaryWriter out = begin(MessageType::Reject);
