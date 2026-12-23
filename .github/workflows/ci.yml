@@ -9,7 +9,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: microsoft/setup-msbuild@v2
+      - uses: microsoft/setup-msbuild@v3
       # bootstrap.py picks the newest installed Visual Studio (2026 or 2022).
       - name: Generate (SDL3 + premake)
         run: python tools/bootstrap.py
