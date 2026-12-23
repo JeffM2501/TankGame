@@ -20,6 +20,9 @@ public:
     ix::HttpResponsePtr get(const std::string& url, const std::string& bearer = {});
     ix::HttpResponsePtr postForm(const std::string& url, const std::map<std::string, std::string>& fields);
     ix::HttpResponsePtr postJson(const std::string& url, const std::string& body, const std::string& bearer = {});
+    // Any verb, with a JSON body if not empty.
+    ix::HttpResponsePtr send(const std::string& verb, const std::string& url, const std::string& body,
+                             const std::string& bearer);
     // A POST signed with a game server's key (the headers ServerRequest
     // checks in services/central/TankGame.Central/Servers.cs).
     ix::HttpResponsePtr postSigned(const std::string& serviceUrl, const std::string& path, const std::string& body,

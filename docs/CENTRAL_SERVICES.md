@@ -4,9 +4,10 @@ How accounts, the server list, friends and seasons work, and how a player
 signs in and joins a game server.
 
 **Status:** Phase 9 work, partly built. Encrypted game traffic (milestone 2)
-accounts with signing in (milestone 3, `services/central`), and game servers,
-the server list and join tickets (milestone 4) are done; friends and seasons
-are still design.
+accounts with signing in (milestone 3, `services/central`), game servers,
+the server list and join tickets (milestone 4), and friends, account blocks
+and the seasonal DM list (milestone 5) are done; results and ranks are still
+design.
 `PLAN.md` holds the decisions and the full security requirements; if the two
 disagree, the plan wins. Steps marked *(proposed)* fill in details the plan
 leaves open.
@@ -253,11 +254,43 @@ by itself.
 | Friends, across servers | Client → central service → client | The two friends, the central service |
 
 The list of players you can DM on a server resets at the end of each season.
+In your own room you can DM anyone; in another room, only players who have
+messaged you this season. The game server keeps that list and learns the
+season from its heartbeat replies.
 
 Friends chat skips game servers so a community server can't read or forge it.
-The central service enforces friendship, blocks and rate limits on it.
+The central service enforces friendship, blocks and rate limits on it, and
+stores none of it: a friend who is offline (or appears offline) doesn't get it.
+
+### Friends
+
+Requests, accepting, removing and blocking are REST calls; everything live
+goes over one WebSocket per client, `/social`, opened with the access token
+(reopened with a fresh one when it expires). Messages are JSON with a `type`:
+
+| From | Type | What |
+|---|---|---|
+| Client | `where` | `server_id`, `in_game`, `room`: where friends see you |
+| Client | `chat` | `to`, `text` |
+| Service | `presence` | A friend's `online`, `server_id`, `server_name` (approved servers only), `in_game`, `room` |
+| Service | `friends` | The lists changed: fetch them again |
+| Service | `chat`, `chat_sent` | A message from a friend, or yours as delivered (cleaned) |
+| Service | `chat_refused` | `reason`: `offline`, `not_friends`, `too_fast` or `empty` |
+
+Blocks are the account's. A block is never revealed: a friend request either
+way answers "sent" and goes nowhere, and blocking ends any friendship and
+requests between the two. Signed in on a server with accounts, the client
+sends its blocked account ids to the game server, which keeps the blocked
+player's room and team chat from the blocker, delivers their DMs to nobody
+(they look sent), and refuses the blocker's DMs to them.
+
+"Appear offline" shows you as offline to friends and refuses chat to you.
 
 ## Seasons
+
+Seasons are calendar quarters in UTC (`2026-Q4` runs from 1 October to 1
+January), worked out by the central service; game servers get the season and
+when it ends in every heartbeat reply.
 
 Results from official and approved community servers count the same. The
 central service accepts a result only if:

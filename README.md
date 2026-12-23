@@ -51,12 +51,12 @@ server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--score-limit N] [--time-limit MINUTES]
        [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]
        [--script NAME|FILE]... [--content-rate KB/S] [--max-per-address N]
-       [--identity FILE] [-v]
+       [--identity FILE] [--dm-contacts FILE] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
        [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
        [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]
-       [--central URL] [--no-auth] [--claim-server CODE]
+       [--central URL] [--no-auth] [--claim-server CODE] [--no-remember]
 
 # both accept a network-condition simulator (applied in each direction):
        [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]
@@ -109,8 +109,12 @@ a room start with its name.
 
 Players chat with Enter: to the room, or `/t` to the team, `/msg NAME` (or `/msg
 "Two Words"`) to one player in the room and `/r` to reply. `/block NAME` hides a
-player's chat (kept in the settings file), and `/filter` hides lines with filtered
-words instead of showing `***`. The server cleans, caps, rate-limits and filters
+player's chat (kept in the settings file; signed in on a server with accounts,
+the block is your account's and the server enforces it everywhere), and `/filter`
+hides lines with filtered words instead of showing `***`. On a server with
+accounts you can also DM a player in another room once they have messaged you
+this season (the server keeps that list in `dm_contacts.json`, or
+`--dm-contacts FILE`, and starts it over each season). The server cleans, caps, rate-limits and filters
 chat and names (the word list is `data/chat/filter.json`). The server console
 takes operator commands: `players`, `say TEXT`, `kick NAME|#ID [REASON]`, `mute
 NAME|#ID [MINUTES]`, `unmute NAME|#ID` and `quit` (`help` lists them).
@@ -152,6 +156,11 @@ its owner runs `client --central URL --claim-server CODE` signed in, and the
 service's admin approves it (`services/central/README.md`). It is listed once
 the service has checked it answers at its address, and stays listed while its
 heartbeats come in.
+
+Signed in, F9 (or Friends on the main menu or in the Esc menu) opens your
+friends: who is online and where, requests to answer, blocks, "appear
+offline", and a conversation with each friend, from anywhere, across servers,
+through the central service. `/friend NAME` asks someone from the chat box.
 Without `--preset`, the client uses the chosen chassis' starter build, with any
 `--main/--alt/--active/--passive` overrides; the build must pass the slot rules
 (ids are the keys in `data/defs/weapons.json` and `accessories.json`). Bots cycle
@@ -216,6 +225,7 @@ snapshot stats and the size of the last prediction correction.
 | F5–F7 | Switch to the Light, Medium or Heavy starter build |
 | Enter | Online: chat (`/help` lists the commands; Enter sends, Esc cancels) |
 | F8 / F10 | Online: room browser / back to the lobby |
+| F9 | Friends (signed in) |
 | Esc | Menu: resume, rooms, loadout, leave room, disconnect, quit (Esc again resumes) |
 
 A loadout change applies at once inside your spawn zone, otherwise at your next

@@ -45,6 +45,7 @@
 // }
 
 #include "game/Chat.h"
+#include "game/DmContacts.h"
 #include "game/ServerRoom.h"
 #include "net/Ticket.h"
 #include "sim/Defs.h"
@@ -181,6 +182,14 @@ public:
     [[nodiscard]] bool takeKeysWanted() { return std::exchange(m_keysWanted, false); }
     // The account a client signed in as (0: none, on a no-auth server).
     [[nodiscard]] std::int64_t accountOf(std::uint32_t clientId) const;
+
+    // The seasonal DM list (servers with accounts): the season from the
+    // central service, the list itself (to save and restore), and whether it
+    // changed since the last call.
+    void setSeason(const std::string& season);
+    [[nodiscard]] const DmContacts& dmContacts() const { return m_contacts; }
+    void setDmContacts(DmContacts contacts) { m_contacts = std::move(contacts); }
+    [[nodiscard]] bool takeDmContactsChanged() { return std::exchange(m_contactsChanged, false); }
     void onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes);
 
     // Advances every room one tick, in parallel; first opens player rooms
@@ -223,6 +232,7 @@ private:
         std::optional<net::RoomList> lastList;
         RateLimiter chat;                // messages per second, kept across rooms
         std::uint64_t mutedUntil = 0;    // tick; UINT64_MAX until unmuted
+        std::set<std::int64_t> blocked;  // accounts this player blocks (BlockList)
     };
 
     void handleRoomPacket(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes);
@@ -254,6 +264,8 @@ private:
     std::uint32_t m_nextRoomId = 1;
     std::vector<OutgoingPacket> m_outgoing;          // the manager's own (rejections, chat)
     ChatFilter m_filter;
+    DmContacts m_contacts;
+    bool m_contactsChanged = false;
     std::uint64_t m_ticks = 0;
     WorkerPool m_pool;
 

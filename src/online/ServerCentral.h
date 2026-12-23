@@ -69,6 +69,12 @@ public:
         const std::lock_guard lock(m_mutex);
         return m_claimCode;
     }
+    // The current season ("2026-Q4") from the last heartbeat reply, or empty.
+    [[nodiscard]] std::string season()
+    {
+        const std::lock_guard lock(m_mutex);
+        return m_season;
+    }
 
     // Signs a request as Servers.cs checks it (exposed for tests).
     [[nodiscard]] static std::string signRequest(const net::ServerIdentity& identity, const std::string& method,
@@ -94,6 +100,7 @@ private:
     std::map<std::uint32_t, net::PublicKey> m_keys; // worker thread
     std::string m_lastStatus;                        // worker thread: logged when it changes
     std::string m_claimCode;
+    std::string m_season;
     long long m_lastTime = 0;
     std::atomic<bool> m_listed{false};
 };

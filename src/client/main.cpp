@@ -57,6 +57,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
             opt.game.noAuth = true;
         } else if (arg == "--claim-server" && hasValue) {
             opt.game.claimServer = argv[++i];
+        } else if (arg == "--no-remember") {
+            opt.game.noRemember = true;
         } else if (arg == "--sim-latency" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.game.link.latencyMs))
                 return false;
@@ -143,6 +145,7 @@ int main(int argc, char** argv)
                    "              [--central URL]   (the account service for signing in; kept in the settings)\n"
                    "              [--no-auth]   (--connect to a local server that checks no tickets)\n"
                    "              [--claim-server CODE]   (claim the game server that printed CODE for your account)\n"
+                   "              [--no-remember]   (start signed out and keep no sign-in: a second account for testing)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",
                    stderr);
         return 2;

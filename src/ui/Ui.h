@@ -170,13 +170,56 @@ struct UiAction {
         CancelSignIn,
         JoinListed,  // name, serverIndex: a server from the list
         RefreshServers,
+        OpenFriends,
+        FriendsClosed,
+        FriendAdd,     // name
+        FriendAccept,  // accountId
+        FriendDecline, // accountId: decline theirs, or withdraw ours
+        FriendSelect,  // accountId: show the conversation
+        FriendRemove,  // accountId
+        FriendBlock,   // accountId
+        FriendUnblock, // accountId
+        FriendSend,    // accountId, text
+        FriendAppearOffline, // flag
     };
     Kind kind = Kind::Resume;
     std::string name, address, map, mode, provider;
     std::uint32_t roomId = 0;
     std::size_t serverIndex = 0;
     bool noAuth = false; // Connect: without the account service
+    std::int64_t accountId = 0;
+    std::string text;
+    bool flag = false;
     CreateRoomForm form;
+};
+
+// The friends window: lists on the left, the chat with one friend on the right.
+struct FriendRow {
+    std::int64_t id = 0;
+    std::string name;
+    std::string status; // "In Gatehouse TDM on Presence Arena", "In the menus", "Offline"
+    bool online = false;
+    int unread = 0;
+};
+struct PersonRow {
+    std::int64_t id = 0;
+    std::string name;
+};
+struct FriendChatRow {
+    std::string who, text;
+    bool mine = false;
+    bool system = false; // "Bert is offline: not sent"
+};
+struct FriendsState {
+    bool connected = false;
+    bool appearOffline = false;
+    std::vector<FriendRow> friends;
+    std::vector<PersonRow> incoming, outgoing, blocked;
+    std::int64_t selected = 0;
+    std::string selectedName, selectedStatus;
+    std::vector<FriendChatRow> conversation;
+    std::string note;
+    bool noteBad = false;
 };
 
 class Ui {
@@ -230,6 +273,15 @@ public:
     [[nodiscard]] bool roomsOpen() const;
     void setRooms(const RoomBrowserState& state);
     void setRoomProblem(std::string problem);
+
+    // Friends: the lists, presence and friends chat. setFriends refreshes it
+    // (what's typed is kept).
+    void showFriends();
+    void hideFriends();
+    [[nodiscard]] bool friendsOpen() const;
+    void setFriends(const FriendsState& state);
+    // The in-game menu offers Friends (signed in).
+    void setFriendsAvailable(bool available);
 
     // Any screen that takes the mouse and keys (everything but the HUD).
     [[nodiscard]] bool overlayOpen() const;

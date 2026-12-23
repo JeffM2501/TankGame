@@ -662,6 +662,10 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
         case net::MessageType::ChatSend:
             handleChat(clientId, client, bytes);
             break;
+        case net::MessageType::BlockList:
+            if (const auto list = net::decodeBlockList(bytes))
+                client.blocked = std::set<std::int64_t>(list->accounts.begin(), list->accounts.end());
+            break;
         default:
             m_rooms[client.room]->room().onPacket(clientId, bytes);
             break;
@@ -732,6 +736,16 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
     const auto members = room.members();
     if (std::any_of(members.begin(), members.end(), [&](const auto& m) { return m.clientId == clientId; }))
         announce(index, client.hello.playerName + " joined", clientId);
+}
+
+void RoomManager::setSeason(const std::string& season)
+{
+    const auto before = m_contacts.season;
+    if (m_contacts.setSeason(season)) {
+        m_contactsChanged = true;
+        if (!before.empty())
+            TG_INFO("season {} began: the DM contact lists start over", season);
+    }
 }
 
 std::string RoomManager::nameOf(std::uint32_t clientId) const
@@ -811,6 +825,13 @@ void RoomManager::handleChat(std::uint32_t clientId, Client& client, std::span<c
     const auto self = std::find_if(members.begin(), members.end(), [&](const auto& m) { return m.clientId == clientId; });
     if (self == members.end())
         return; // not in the room yet (refused)
+    // Whether a player blocks this one (by account, on servers with accounts).
+    const auto blocksSender = [&](std::uint32_t receiver) {
+        if (client.accountId == 0 || receiver == clientId)
+            return false;
+        const auto it = m_clients.find(receiver);
+        return it != m_clients.end() && it->second.blocked.contains(client.accountId);
+    };
     const ChatFilter::Result filtered = m_filter.apply(text);
     net::ChatMessage line;
     line.channel = request->channel;
@@ -823,7 +844,8 @@ void RoomManager::handleChat(std::uint32_t clientId, Client& client, std::span<c
     switch (request->channel) {
     case net::ChatChannel::Room:
         for (const auto& m : members)
-            sendChat(m.clientId, line);
+            if (!blocksSender(m.clientId))
+                sendChat(m.clientId, line);
         TG_INFO("[{}] {}: {}", hosted.name(), line.from, line.text);
         break;
     case net::ChatChannel::Team:
@@ -832,21 +854,47 @@ void RoomManager::handleChat(std::uint32_t clientId, Client& client, std::span<c
         if (self->team < 0)
             return tellClient(clientId, "You're not on a team yet");
         for (const auto& m : members)
-            if (m.team == self->team)
+            if (m.team == self->team && !blocksSender(m.clientId))
                 sendChat(m.clientId, line);
         TG_INFO("[{}] ({}) {}: {}", hosted.name(), sim::teamName(self->team), line.from, line.text);
         break;
     case net::ChatChannel::Direct: {
         const std::string to = cleanText(request->to, net::kMaxPlayerNameLength, net::kMaxPlayerNameLength);
-        const auto target =
-            std::find_if(members.begin(), members.end(), [&](const auto& m) { return sameName(m.name, to); });
-        if (target == members.end())
-            return tellClient(clientId, "No one named '" + to + "' in this room");
-        if (target->clientId == clientId)
+        std::uint32_t targetId = 0;
+        std::string targetName;
+        if (const auto inRoom =
+                std::find_if(members.begin(), members.end(), [&](const auto& m) { return sameName(m.name, to); });
+            inRoom != members.end()) {
+            targetId = inRoom->clientId;
+            targetName = inRoom->name;
+        } else if (client.accountId != 0) {
+            // Elsewhere on the server: someone who has messaged this player this season.
+            for (const auto& [id, c] : m_clients)
+                if (id != clientId && c.room != kNoRoom && c.accountId != 0 && sameName(c.hello.playerName, to) &&
+                    m_contacts.mayMessage(client.accountId, c.accountId)) {
+                    targetId = id;
+                    targetName = c.hello.playerName;
+                    break;
+                }
+        }
+        if (targetId == 0)
+            return tellClient(clientId, "No one named '" + to + "' in this room" +
+                                            (client.accountId != 0
+                                                 ? std::string(" (in other rooms you can message those who have "
+                                                               "messaged you this season)")
+                                                 : std::string()));
+        if (targetId == clientId)
             return tellClient(clientId, "That's you");
-        line.to = target->name;
-        sendChat(target->clientId, line);
+        const Client& target = m_clients.at(targetId);
+        if (client.accountId != 0 && client.blocked.contains(target.accountId))
+            return tellClient(clientId, "You've blocked " + targetName + ": unblock them to message them");
+        line.to = targetName;
         sendChat(clientId, line);
+        if (blocksSender(targetId))
+            break; // looks sent; a block isn't revealed
+        sendChat(targetId, line);
+        if (client.accountId != 0 && target.accountId != 0 && m_contacts.record(client.accountId, target.accountId))
+            m_contactsChanged = true;
         TG_INFO("[{}] {} -> {}: {}", hosted.name(), line.from, line.to, line.text);
         break;
     }

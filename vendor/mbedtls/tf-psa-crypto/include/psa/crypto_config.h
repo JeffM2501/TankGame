@@ -468,6 +468,15 @@
  * Enable this layer to allow use of mutexes within Mbed TLS
  */
 //#define MBEDTLS_THREADING_C
+/* TankGame: threading on (the game uses TLS from more than one thread):
+ * pthreads on Linux, Win32 locks on Windows (threading_alt.h, set up by
+ * tg::online::initTls()). */
+#define MBEDTLS_THREADING_C
+#if defined(_WIN32)
+#define MBEDTLS_THREADING_ALT
+#else
+#define MBEDTLS_THREADING_PTHREAD
+#endif
 
 /* Memory buffer allocator options */
 //#define MBEDTLS_MEMORY_ALIGN_MULTIPLE      4 /**< Align on multiples of this value */

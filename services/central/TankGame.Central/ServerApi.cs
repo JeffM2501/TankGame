@@ -11,7 +11,7 @@ public static class ServerApi
     public sealed record ApplyResponse(long? ServerId, string Status, string? ClaimCode, int? ClaimExpiresIn);
     public sealed record ClaimRequest(string? Code);
     public sealed record ClaimResponse(long ServerId, string Name, string Status);
-    public sealed record HeartbeatResponse(long ServerId, string Address, int Port);
+    public sealed record HeartbeatResponse(long ServerId, string Address, int Port, string Season, long SeasonEnds);
     public sealed record ListedServer(long Id, string Name, string Address, int Port, string PublicKey, bool Official,
                                       int Players, int MaxPlayers, List<RoomInfo> Rooms);
     public sealed record ServerList(List<ListedServer> Servers);
@@ -121,7 +121,9 @@ public static class ServerApi
                                       server.Name, address, server.Port);
             }
             await store.SaveHeartbeatAsync(server.Id, beat with { Rooms = rooms }, cancel);
-            return Results.Json(new HeartbeatResponse(server.Id, address.ToString(), server.Port));
+            var season = Season.Current();
+            return Results.Json(new HeartbeatResponse(server.Id, address.ToString(), server.Port, season.Id,
+                                                      season.Ends.ToUnixTimeSeconds()));
         }).RequireRateLimiting("servers");
 
         // The server list, for anyone.

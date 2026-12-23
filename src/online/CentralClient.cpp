@@ -7,6 +7,7 @@
 #include <ixwebsocket/IXHttpClient.h>
 #include <ixwebsocket/IXHttpServer.h>
 #include <ixwebsocket/IXNetSystem.h>
+#include <ixwebsocket/IXWebSocket.h>
 #include <nlohmann/json.hpp>
 #include <sodium.h>
 
@@ -49,6 +50,7 @@ CentralClient::~CentralClient()
     m_wake.notify_all();
     if (m_thread.joinable())
         m_thread.join();
+    stopSocial();
 }
 
 void CentralClient::post(std::function<void()> job)
@@ -66,11 +68,29 @@ void CentralClient::run()
         std::function<void()> job;
         {
             std::unique_lock lock(m_mutex);
-            m_wake.wait(lock, [&] { return m_quit || !m_jobs.empty(); });
+            const auto due = [&] {
+                return m_socialRetryAt != std::chrono::steady_clock::time_point{} &&
+                       std::chrono::steady_clock::now() >= m_socialRetryAt;
+            };
+            const auto ready = [&] { return m_quit || !m_jobs.empty() || due(); };
+            if (m_socialRetryAt == std::chrono::steady_clock::time_point{})
+                m_wake.wait(lock, ready);
+            else
+                m_wake.wait_until(lock, m_socialRetryAt, ready);
             if (m_quit)
                 return;
-            job = std::move(m_jobs.front());
-            m_jobs.pop_front();
+            if (m_jobs.empty()) {
+                if (!due())
+                    continue;
+                m_socialRetryAt = {};
+                job = [this] {
+                    if (m_signedIn)
+                        startSocial();
+                };
+            } else {
+                job = std::move(m_jobs.front());
+                m_jobs.pop_front();
+            }
         }
         m_busy = true;
         job();
@@ -124,6 +144,82 @@ void CentralClient::claimServer(const std::string& code)
     post([this, code] { doClaim(code); });
 }
 
+void CentralClient::refreshFriends()
+{
+    post([this] { doFriends(); });
+}
+
+void CentralClient::requestFriend(const std::string& name)
+{
+    post([this, name] {
+        doFriendAction("POST", "/friends/requests", nlohmann::json{{"name", name}}.dump(), "Friend request sent to " + name);
+    });
+}
+
+void CentralClient::acceptFriend(std::int64_t id)
+{
+    post([this, id] { doFriendAction("POST", "/friends/accept", nlohmann::json{{"account_id", id}}.dump(), ""); });
+}
+
+void CentralClient::removeFriendRequest(std::int64_t id)
+{
+    post([this, id] { doFriendAction("DELETE", "/friends/requests/" + std::to_string(id), "", ""); });
+}
+
+void CentralClient::unfriend(std::int64_t id)
+{
+    post([this, id] { doFriendAction("DELETE", "/friends/" + std::to_string(id), "", ""); });
+}
+
+void CentralClient::block(const std::string& name)
+{
+    post([this, name] { doFriendAction("POST", "/blocks", nlohmann::json{{"name", name}}.dump(), "Blocked " + name); });
+}
+
+void CentralClient::block(std::int64_t id)
+{
+    post([this, id] { doFriendAction("POST", "/blocks", nlohmann::json{{"account_id", id}}.dump(), ""); });
+}
+
+void CentralClient::unblock(std::int64_t id)
+{
+    post([this, id] { doFriendAction("DELETE", "/blocks/" + std::to_string(id), "", ""); });
+}
+
+void CentralClient::setAppearOffline(bool value)
+{
+    post([this, value] {
+        doFriendAction("PUT", "/me/presence", nlohmann::json{{"appear_offline", value}}.dump(),
+                       value ? "Friends now see you as offline" : "Friends can see you again");
+    });
+}
+
+void CentralClient::setWhere(std::int64_t serverId, bool inGame, const std::string& room)
+{
+    const std::string message =
+        nlohmann::json{{"type", "where"}, {"server_id", serverId}, {"in_game", inGame}, {"room", room}}.dump(
+            -1, ' ', false, nlohmann::json::error_handler_t::replace);
+    {
+        const std::lock_guard lock(m_mutex);
+        if (message == m_where)
+            return;
+        m_where = message;
+    }
+    const std::lock_guard lock(m_socialMutex);
+    if (m_social && m_socialOpen)
+        m_social->sendText(message);
+}
+
+bool CentralClient::sendFriendChat(std::int64_t to, const std::string& text)
+{
+    const std::string message = nlohmann::json{{"type", "chat"}, {"to", to}, {"text", text}}.dump(
+        -1, ' ', false, nlohmann::json::error_handler_t::replace);
+    const std::lock_guard lock(m_socialMutex);
+    if (!m_social || !m_socialOpen)
+        return false;
+    return m_social->sendText(message).success;
+}
+
 void CentralClient::cancelSignIn()
 {
     m_cancel = true;
@@ -161,6 +257,8 @@ void CentralClient::doProviders()
 
 void CentralClient::doResume()
 {
+    if (!m_config.rememberSession)
+        return; // this client neither uses nor touches the saved sign-in
     const auto saved = m_store.load();
     if (!saved || saved->empty())
         return;
@@ -282,6 +380,7 @@ void CentralClient::doSignIn(const std::string& provider)
 
 void CentralClient::doSignOut()
 {
+    stopSocial();
     if (!m_refreshToken.empty())
         m_http->postForm(m_config.serviceUrl + "/auth/sign-out", {{"refresh_token", m_refreshToken}});
     forget();
@@ -321,6 +420,8 @@ bool CentralClient::fetchAccount(std::string* error)
     }
     m_signedIn = true;
     emit({CentralEvent::Kind::SignedIn, {}, {}, account});
+    m_socialFailures = 0;
+    startSocial();
     return true;
 }
 
@@ -356,23 +457,247 @@ std::string serviceError(const ix::HttpResponsePtr& response)
 
 } // namespace
 
-ix::HttpResponsePtr CentralClient::postAuthorized(const std::string& path, const std::string& body)
+bool CentralClient::renewAccess()
 {
-    auto response = m_http->postJson(m_config.serviceUrl + path, body, m_accessToken);
-    if (response->statusCode != 401 || m_refreshToken.empty())
-        return response;
-    // The access token lasts minutes: renew it with the refresh token and try again.
+    if (m_refreshToken.empty())
+        return false;
+    // The access token lasts minutes: renew it with the refresh token.
     const auto renewed = m_http->postForm(m_config.serviceUrl + "/auth/token",
                                           {{"grant_type", "refresh_token"}, {"refresh_token", m_refreshToken}});
     std::string why;
     if (renewed->statusCode == 400) {
+        stopSocial();
         forget();
         emit({CentralEvent::Kind::SignedOut, "Your sign-in has expired. Sign in again.", {}, {}});
-        return response;
+        return false;
     }
-    if (renewed->statusCode != 200 || !takeTokens(renewed->body, &why))
+    return renewed->statusCode == 200 && takeTokens(renewed->body, &why);
+}
+
+ix::HttpResponsePtr CentralClient::postAuthorized(const std::string& path, const std::string& body)
+{
+    return requestAuthorized("POST", path, body);
+}
+
+ix::HttpResponsePtr CentralClient::requestAuthorized(const std::string& verb, const std::string& path,
+                                                     const std::string& body)
+{
+    auto response = m_http->send(verb, m_config.serviceUrl + path, body, m_accessToken);
+    if (response->statusCode != 401 || !renewAccess())
         return response;
-    return m_http->postJson(m_config.serviceUrl + path, body, m_accessToken);
+    return m_http->send(verb, m_config.serviceUrl + path, body, m_accessToken);
+}
+
+namespace {
+
+std::vector<Person> peopleOf(const nlohmann::json& list)
+{
+    std::vector<Person> out;
+    for (const auto& p : list)
+        out.push_back({p.at("account_id").get<std::int64_t>(), p.at("name").get<std::string>()});
+    return out;
+}
+
+FriendInfo friendOf(const nlohmann::json& f)
+{
+    FriendInfo info;
+    info.id = f.at("account_id").get<std::int64_t>();
+    info.name = f.value("name", std::string());
+    info.online = f.value("online", false);
+    if (f.contains("server_id") && f["server_id"].is_number_integer())
+        info.serverId = f["server_id"].get<std::int64_t>();
+    if (f.contains("server_name") && f["server_name"].is_string())
+        info.serverName = f["server_name"].get<std::string>();
+    info.inGame = f.value("in_game", false);
+    if (f.contains("room") && f["room"].is_string())
+        info.room = f["room"].get<std::string>();
+    return info;
+}
+
+} // namespace
+
+void CentralClient::doFriends()
+{
+    if (!m_signedIn)
+        return;
+    const auto response = requestAuthorized("GET", "/friends", "");
+    if (response->statusCode != 200) {
+        emit({CentralEvent::Kind::FriendNotice, "Can't get your friends list from the account service", {}, {}});
+        return;
+    }
+    CentralEvent event{CentralEvent::Kind::Friends, {}, {}, {}};
+    try {
+        const auto json = nlohmann::json::parse(response->body);
+        for (const auto& f : json.at("friends"))
+            event.friends.friends.push_back(friendOf(f));
+        event.friends.incoming = peopleOf(json.at("incoming"));
+        event.friends.outgoing = peopleOf(json.at("outgoing"));
+        event.friends.blocked = peopleOf(json.at("blocked"));
+        event.friends.appearOffline = json.value("appear_offline", false);
+    } catch (const nlohmann::json::exception&) {
+        emit({CentralEvent::Kind::FriendNotice, "The account service sent something unexpected", {}, {}});
+        return;
+    }
+    emit(std::move(event));
+}
+
+void CentralClient::doFriendAction(const std::string& verb, const std::string& path, const std::string& body,
+                                   const std::string& done)
+{
+    if (!m_signedIn) {
+        emit({CentralEvent::Kind::FriendNotice, "Sign in to have friends", {}, {}});
+        return;
+    }
+    const auto response = requestAuthorized(verb, path, body);
+    if (response->statusCode == 200) {
+        std::string text = done;
+        try { // a request may have made friends at once
+            const auto json = nlohmann::json::parse(response->body);
+            if (json.value("status", std::string()) == "friends")
+                text = "You and " + json.value("name", std::string()) + " are friends";
+        } catch (const nlohmann::json::exception&) {
+        }
+        if (!text.empty()) {
+            CentralEvent e{CentralEvent::Kind::FriendNotice, text, {}, {}};
+            e.ok = true;
+            emit(std::move(e));
+        }
+        doFriends();
+        return;
+    }
+    const auto code = serviceError(response);
+    std::string why;
+    if (code == "unknown_name" || code == "unknown_account")
+        why = "No player has that name";
+    else if (code == "self")
+        why = "That's you";
+    else if (code == "too_many_requests" || response->statusCode == 429)
+        why = "You've sent a lot of friend requests: try again in a while";
+    else if (code == "no_request" || code == "not_friends" || code == "not_blocked")
+        why = "That has already changed";
+    else if (response->statusCode == 0)
+        why = "The account service can't be reached";
+    else
+        why = "The account service refused (" + (code.empty() ? std::to_string(response->statusCode) : code) + ")";
+    emit({CentralEvent::Kind::FriendNotice, why, {}, {}});
+    doFriends();
+}
+
+void CentralClient::startSocial()
+{
+    stopSocial();
+    if (!m_signedIn)
+        return;
+    if (m_socialRenew.exchange(false) && !renewAccess())
+        return;
+    std::string url = m_config.serviceUrl;
+    url.replace(0, url.find("://"), url.starts_with("https") ? "wss" : "ws");
+    auto socket = std::make_unique<ix::WebSocket>();
+    socket->setUrl(url + "/social");
+    socket->setExtraHeaders({{"Authorization", "Bearer " + m_accessToken}});
+    ix::SocketTLSOptions tls;
+    tls.caFile = m_config.caFile.empty() ? systemCaFile() : m_config.caFile;
+    socket->setTLSOptions(tls);
+    socket->disableAutomaticReconnection(); // we renew the token first
+    socket->setPingInterval(30);
+    ix::WebSocket* raw = socket.get();
+    socket->setOnMessageCallback([this, raw](const ix::WebSocketMessagePtr& msg) {
+        switch (msg->type) {
+        case ix::WebSocketMessageType::Open: {
+            m_socialOpen = true;
+            std::string where;
+            {
+                const std::lock_guard lock(m_mutex);
+                where = m_where;
+            }
+            if (!where.empty())
+                raw->sendText(where);
+            CentralEvent e{CentralEvent::Kind::Social, {}, {}, {}};
+            e.ok = true;
+            emit(std::move(e));
+            post([this] {
+                m_socialFailures = 0;
+                doFriends();
+            });
+            break;
+        }
+        case ix::WebSocketMessageType::Message:
+            onSocialMessage(msg->str);
+            break;
+        case ix::WebSocketMessageType::Close:
+        case ix::WebSocketMessageType::Error: {
+            const bool wasOpen = m_socialOpen.exchange(false);
+            if (msg->type == ix::WebSocketMessageType::Error && msg->errorInfo.http_status == 401)
+                m_socialRenew = true;
+            if (wasOpen)
+                emit({CentralEvent::Kind::Social, {}, {}, {}});
+            // Try again soon (the worker backs off), unless we closed it.
+            if (msg->type == ix::WebSocketMessageType::Close && msg->closeInfo.remote == false)
+                break;
+            {
+                const std::lock_guard lock(m_mutex);
+                const int failures = std::min(m_socialFailures.load(), 6);
+                m_socialRetryAt = std::chrono::steady_clock::now() + std::chrono::seconds(2 << failures);
+            }
+            m_wake.notify_all();
+            break;
+        }
+        default:
+            break;
+        }
+    });
+    ++m_socialFailures;
+    {
+        const std::lock_guard lock(m_socialMutex);
+        m_social = std::move(socket);
+        m_social->start();
+    }
+}
+
+void CentralClient::stopSocial()
+{
+    std::unique_ptr<ix::WebSocket> socket;
+    {
+        const std::lock_guard lock(m_socialMutex);
+        socket = std::move(m_social);
+    }
+    {
+        const std::lock_guard lock(m_mutex);
+        m_socialRetryAt = {};
+    }
+    if (socket) {
+        socket->stop(); // joins its thread: its callback may still run until then
+        if (m_socialOpen.exchange(false))
+            emit({CentralEvent::Kind::Social, {}, {}, {}});
+    }
+}
+
+void CentralClient::onSocialMessage(const std::string& text)
+{
+    try {
+        const auto json = nlohmann::json::parse(text);
+        const auto type = json.value("type", std::string());
+        if (type == "presence") {
+            CentralEvent e{CentralEvent::Kind::Presence, {}, {}, {}};
+            e.presence = friendOf(json);
+            emit(std::move(e));
+        } else if (type == "friends") {
+            post([this] { doFriends(); });
+        } else if (type == "chat" || type == "chat_sent") {
+            CentralEvent e{CentralEvent::Kind::FriendChat, {}, {}, {}};
+            e.chat.outgoing = type == "chat_sent";
+            e.chat.with = json.at(e.chat.outgoing ? "to" : "from").get<std::int64_t>();
+            e.chat.name = json.value("name", std::string());
+            e.chat.text = json.at("text").get<std::string>();
+            emit(std::move(e));
+        } else if (type == "chat_refused") {
+            CentralEvent e{CentralEvent::Kind::FriendChatRefused, json.value("reason", std::string()), {}, {}};
+            e.chat.with = json.value("to", std::int64_t{0});
+            emit(std::move(e));
+        }
+    } catch (const nlohmann::json::exception&) {
+        TG_WARN("the friends socket sent something unexpected");
+    }
 }
 
 void CentralClient::doListServers()
@@ -502,7 +827,8 @@ void CentralClient::forget()
     m_accessToken.clear();
     m_refreshToken.clear();
     m_signedIn = false;
-    m_store.remove();
+    if (m_config.rememberSession)
+        m_store.remove();
 }
 
 } // namespace tg::online

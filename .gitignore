@@ -6,6 +6,7 @@
 __pycache__/
 *.tgmap
 server_identity.key
+dm_contacts.json
 services/central/**/bin/
 services/central/**/obj/
 services/central/secrets/

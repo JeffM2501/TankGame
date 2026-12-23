@@ -18,6 +18,7 @@
     <div class="btn wide primary" data-event-click="act('resume')">Resume</div>
     <div class="btn wide" data-if="online" data-event-click="act('rooms')">Rooms</div>
     <div class="btn wide" data-event-click="act('loadout')">Loadout</div>
+    <div class="btn wide" data-if="friends_available" data-event-click="act('friends')">Friends</div>
     <div class="btn wide" data-if="online && !in_lobby" data-event-click="act('leave')">Back to the lobby</div>
     <div class="btn wide" data-event-click="act('main_menu')">{{ online ? 'Disconnect' : 'Main menu' }}</div>
     <div class="btn wide" data-event-click="act('quit')">Quit</div>

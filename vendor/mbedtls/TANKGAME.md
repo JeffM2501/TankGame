@@ -9,7 +9,10 @@
   generated files (driver wrappers, config checks, `error.c`, `version_features.c`,
   `ssl_debug_helpers_generated.c`), so no Python step is needed. Built by premake from the
   source lists of its CMake files, with the default configuration.
-- Threading: the default configuration has no `MBEDTLS_THREADING_C`, so the game uses TLS from
-  one thread only (`online::CentralClient` runs every request on its one worker). Enable
-  threading before a second thread needs TLS (Phase 9 milestone 5, WSS).
+- Threading: changed from the default. `tf-psa-crypto/include/psa/crypto_config.h` turns on
+  `MBEDTLS_THREADING_C`, with `MBEDTLS_THREADING_PTHREAD` on Linux and `MBEDTLS_THREADING_ALT` on
+  Windows, whose types are in our `tf-psa-crypto/include/mbedtls/threading_alt.h` (not part of the
+  release) and whose functions (Win32 SRW locks and condition variables) `tg::online::initTls()`
+  installs before the first TLS use. The friends WebSocket runs on its own thread beside the
+  HTTPS worker.
 - License: Apache-2.0 OR GPL-2.0-or-later (`LICENSE`), used under Apache-2.0.

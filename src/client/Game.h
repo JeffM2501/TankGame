@@ -65,6 +65,7 @@ struct GameOptions {
     bool noAuth = false;             // join connectHost directly, without a ticket (a local no-auth server)
     std::int64_t serverId = 0;       // join this listed server (from the account service) instead of connectHost
     std::string claimServer;         // --claim-server CODE: claim a game server for the signed-in account
+    bool noRemember = false;         // --no-remember: start signed out, keep no sign-in (a second test account)
     std::filesystem::path cacheDir; // downloaded maps and models; empty = the user's app data folder
     net::LinkSimulation link;
 };
@@ -220,6 +221,29 @@ private:
     // Asks the account service for a ticket to the server named by
     // m_options (serverId, or connectHost:port), waiting for the answer.
     bool fetchTicket(const net::PublicKey& connectionKey, std::string* error);
+    std::int64_t m_serverId = 0; // the listed server we're on (from the ticket), or 0
+
+    // Friends (GameFriends.cpp): the lists and chats from the account
+    // service, the friends window, presence, and account blocks on servers.
+    void onFriendsEvent(online::CentralEvent& e);
+    void openFriends();
+    void refreshFriends();          // the window, from the state below
+    void handleFriendAction(const ui::UiAction& a);
+    void updatePresence();          // tells friends where we are (throttled)
+    void sendBlockList();           // to the game server, when signed in
+    void forgetFriends();           // signed out
+    [[nodiscard]] std::string friendStatus(const online::FriendInfo& f) const;
+    [[nodiscard]] bool accountBlocked(const std::string& name) const;
+    std::int64_t m_accountId = 0;
+    std::string m_accountName;
+    online::FriendLists m_friends;
+    std::map<std::int64_t, std::vector<ui::FriendChatRow>> m_friendChats;
+    std::map<std::int64_t, int> m_friendUnread;
+    std::int64_t m_selectedFriend = 0;
+    std::string m_friendsNote;
+    bool m_friendsNoteBad = false;
+    bool m_socialOpen = false;
+    double m_presenceAt = -1e9;
     std::mutex m_openUrlMutex;
     std::vector<std::string> m_openUrls; // from the central client's thread: opened on this one
     std::filesystem::path m_settingsFile;

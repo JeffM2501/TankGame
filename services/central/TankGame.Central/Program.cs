@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 using TankGame.Central;
 
 // The TankGame central service (Phase 9): accounts and signing in, game
-// servers, the server list and join tickets so far.
+// servers, the server list, join tickets, friends and friends chat so far.
 // docs/CENTRAL_SERVICES.md describes the whole design.
 
 var builder = WebApplication.CreateBuilder(args);
@@ -42,6 +42,8 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddSingleton<AccountStore>();
 builder.Services.AddSingleton<ServerStore>();
 builder.Services.AddSingleton<TicketKeys>();
+builder.Services.AddSingleton<SocialStore>();
+builder.Services.AddSingleton<SocialHub>();
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton(sp =>
 {
@@ -101,6 +103,14 @@ builder.Services.AddRateLimiter(o =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0,
         }));
+    o.AddPolicy("social", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = options.SocialRequestsPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+        }));
     o.AddPolicy("joins", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
@@ -114,6 +124,7 @@ builder.Services.AddRateLimiter(o =>
 var app = builder.Build();
 app.UseForwardedHeaders();
 app.UseRateLimiter();
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 
 // The schema is brought up to date before anything is served.
 await app.Services.GetRequiredService<Database>().MigrateAsync(app.Logger);
@@ -127,6 +138,7 @@ app.MapGet("/health", async (Database db, CancellationToken cancel) =>
 SignIn.Map(app, fakeAllowed && options.FakeProvider);
 AccountApi.Map(app);
 ServerApi.Map(app);
+SocialApi.Map(app);
 
 app.Run();
 
@@ -136,7 +148,7 @@ public partial class Program;
 namespace TankGame.Central
 {
     // Drops expired sign-ins, codes and tokens every ten minutes.
-    internal sealed class CleanUp(AccountStore store, ILogger<CleanUp> logger) : BackgroundService
+    internal sealed class CleanUp(AccountStore store, SocialStore social, ILogger<CleanUp> logger) : BackgroundService
     {
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
@@ -146,6 +158,7 @@ namespace TankGame.Central
                 try
                 {
                     await store.CleanUpAsync(stoppingToken);
+                    await social.CleanUpAsync(stoppingToken);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {

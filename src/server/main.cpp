@@ -75,6 +75,7 @@ struct Options {
     std::size_t maxPerAddress = tg::net::kDefaultMaxPerAddress; // connections from one IP address
     std::string config;              // server config file; empty = one room from the flags
     std::string identity = "server_identity.key"; // the server's private key (made on first start)
+    std::string dmContacts = "dm_contacts.json";  // the seasonal DM list (with --central)
     std::string roomName = "Main";   // the flags' room
     std::string lobbyMap = "proving_ground";
     tg::net::LinkSimulation link;
@@ -148,6 +149,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
             opt.publicHost = argv[++i];
         } else if (arg == "--identity" && hasValue) {
             opt.identity = argv[++i];
+        } else if (arg == "--dm-contacts" && hasValue) {
+            opt.dmContacts = argv[++i];
         } else if (arg == "--room-name" && hasValue) {
             opt.roomName = argv[++i];
         } else if (arg == "--lobby-map" && hasValue) {
@@ -197,6 +200,7 @@ int main(int argc, char** argv)
                    "              [--content-rate KB/S]   (map downloads, per client; default 256)\n"
                    "              [--max-per-address N]   (connections from one IP address; default 8)\n"
                    "              [--identity FILE]   (the server's private key; made if missing; default server_identity.key)\n"
+                   "              [--dm-contacts FILE]   (who may DM whom this season, with --central; default dm_contacts.json)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT] [-v]\n",
                    stderr);
         return 2;
@@ -329,8 +333,23 @@ int main(int argc, char** argv)
         central->start();
         rooms.requireTickets(&tickets);
         TG_INFO("players sign in through the account service at {}", *url);
+        std::string contactsError;
+        auto contacts = tg::game::loadDmContacts(opt.dmContacts, &contactsError);
+        if (!contacts) {
+            TG_ERROR("{}", contactsError);
+            return 2;
+        }
+        rooms.setDmContacts(std::move(*contacts));
     }
     double lastFigures = -1e9;
+    double lastContactsSave = tg::monotonicSeconds();
+    const auto saveContacts = [&] {
+        if (!rooms.takeDmContactsChanged())
+            return;
+        std::string why;
+        if (!tg::game::saveDmContacts(opt.dmContacts, rooms.dmContacts(), &why))
+            TG_WARN("{}", why);
+    };
 
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
@@ -393,6 +412,11 @@ int main(int argc, char** argv)
                 tickets.setKeys(std::move(*keys));
             if (rooms.takeKeysWanted())
                 central->wantKeys();
+            rooms.setSeason(central->season());
+            if (now - lastContactsSave >= 30.0) {
+                lastContactsSave = now;
+                saveContacts();
+            }
             if (now - lastFigures >= 5.0) { // the heartbeat's figures, kept fresh
                 lastFigures = now;
                 tg::online::ServerFigures figures;
@@ -430,6 +454,8 @@ int main(int argc, char** argv)
     }
 
     TG_INFO("shutting down after {} ticks", clock.tickCount());
+    if (central)
+        saveContacts();
     central.reset();
     transport.shutdown();
     return 0;

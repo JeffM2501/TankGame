@@ -5,14 +5,18 @@
 // OS credential store, and signing out. docs/CENTRAL_SERVICES.md, "Signing
 // in", describes the flow.
 //
-// All HTTPS runs on one worker thread (mbedTLS is built without threading),
-// so nothing here blocks the game; results arrive through poll().
+// Signed in, it also keeps the friends WebSocket open (presence and friends
+// chat) and manages friends, requests and blocks.
+//
+// HTTPS runs on one worker thread and the WebSocket on its own, so nothing
+// here blocks the game; results arrive through poll().
 
 #include "net/Secure.h"
 #include "online/CredentialStore.h"
 #include "online/ServerCentral.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -26,6 +30,7 @@
 
 namespace ix {
 struct HttpResponse;
+class WebSocket;
 }
 
 namespace tg::online {
@@ -58,6 +63,35 @@ struct JoinTicket {
     std::vector<std::uint8_t> ticket;
 };
 
+// A friend and where they are (as they let friends see).
+struct FriendInfo {
+    std::int64_t id = 0;
+    std::string name;
+    bool online = false;
+    std::int64_t serverId = 0; // a listed server, or 0
+    std::string serverName;
+    bool inGame = false;       // false: in the menus
+    std::string room;
+};
+
+struct Person {
+    std::int64_t id = 0;
+    std::string name;
+};
+
+struct FriendLists {
+    std::vector<FriendInfo> friends;
+    std::vector<Person> incoming, outgoing, blocked;
+    bool appearOffline = false;
+};
+
+struct FriendChatLine {
+    std::int64_t with = 0; // the friend
+    std::string name;      // theirs
+    std::string text;
+    bool outgoing = false; // we sent it
+};
+
 struct CentralEvent {
     enum class Kind {
         Providers,  // providers: what the service offers
@@ -69,6 +103,12 @@ struct CentralEvent {
         Ticket,     // ticket: for join()
         JoinFailed, // text: why join() got no ticket
         Claimed,    // text: what claimServer() did
+        Friends,    // friends: the lists, fetched again
+        Presence,   // presence: one friend's
+        FriendChat, // chat: a line from a friend, or ours as sent
+        FriendChatRefused, // chat.with, text: why ("offline", "not_friends", "too_fast", "empty")
+        FriendNotice,      // text: what a friends action did (ok: it worked)
+        Social,            // ok: the friends socket opened or closed
     };
     Kind kind = Kind::Failed;
     std::string text;
@@ -76,6 +116,10 @@ struct CentralEvent {
     Account account;
     std::vector<ListedServer> servers = {};
     JoinTicket ticket = {};
+    FriendLists friends = {};
+    FriendInfo presence = {};
+    FriendChatLine chat = {};
+    bool ok = false;
 };
 
 class CentralClient {
@@ -87,7 +131,7 @@ public:
         std::string caFile;                // empty: the system's trusted certificates
         OpenUrl openUrl;                   // opens the player's browser
         double signInTimeoutSeconds = 300; // waiting for the browser
-        bool rememberSession = true;       // keep the refresh token in the credential store
+        bool rememberSession = true;       // resume from, and keep the refresh token in, the credential store
     };
 
     explicit CentralClient(Config config);
@@ -108,6 +152,24 @@ public:
     void join(const std::string& address, const net::PublicKey& connectionKey);
     // Claims a game server for this account with the code it printed.
     void claimServer(const std::string& code);
+
+    // Friends (signed in). Each answers with a FriendNotice and new Friends.
+    void refreshFriends();
+    void requestFriend(const std::string& name);
+    void acceptFriend(std::int64_t id);
+    void removeFriendRequest(std::int64_t id); // decline theirs or withdraw ours
+    void unfriend(std::int64_t id);
+    void block(const std::string& name);
+    void block(std::int64_t id);
+    void unblock(std::int64_t id);
+    void setAppearOffline(bool value);
+    // Where the player is, for friends to see: a listed server (or 0), in a
+    // game or in the menus, and the room.
+    void setWhere(std::int64_t serverId, bool inGame, const std::string& room);
+    // False if the friends socket isn't open.
+    bool sendFriendChat(std::int64_t to, const std::string& text);
+    [[nodiscard]] bool socialOpen() const { return m_socialOpen; }
+
     [[nodiscard]] std::vector<CentralEvent> poll();
 
     [[nodiscard]] bool signedIn() const { return m_signedIn; }
@@ -132,6 +194,17 @@ private:
     void doClaim(const std::string& code);
     // A JSON POST with the access token, refreshing it once if it has expired.
     std::shared_ptr<ix::HttpResponse> postAuthorized(const std::string& path, const std::string& body);
+    std::shared_ptr<ix::HttpResponse> requestAuthorized(const std::string& verb, const std::string& path,
+                                                        const std::string& body);
+    // A new access token from the refresh token. False (signed out if it was refused) if not.
+    bool renewAccess();
+    void doFriends();
+    void doFriendAction(const std::string& verb, const std::string& path, const std::string& body,
+                        const std::string& done);
+    // The friends socket: opened once signed in, reopened after it drops.
+    void startSocial();
+    void stopSocial();
+    void onSocialMessage(const std::string& text);
 
     Config m_config;
     CredentialStore m_store;
@@ -147,6 +220,14 @@ private:
     std::atomic<bool> m_cancel{false};
     std::atomic<bool> m_signedIn{false};
     std::atomic<bool> m_busy{false};
+
+    std::mutex m_socialMutex;                 // m_social's lifetime and sends
+    std::unique_ptr<ix::WebSocket> m_social;  // created and destroyed on the worker
+    std::atomic<bool> m_socialOpen{false};
+    std::atomic<bool> m_socialRenew{false};   // the socket was refused: renew the token first
+    std::chrono::steady_clock::time_point m_socialRetryAt{}; // m_mutex; zero: none due
+    std::atomic<int> m_socialFailures{0};     // for the back-off
+    std::string m_where;                      // m_mutex: the last "where" message
 };
 
 } // namespace tg::online

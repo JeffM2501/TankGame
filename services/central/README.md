@@ -27,7 +27,15 @@ through Npgsql and plain SQL.
 | `GET /tickets/keys` | The ticket-signing public keys game servers check tickets with |
 | `POST /servers/apply` | Signed by the server: name, host, port. A new key gets a claim code |
 | `POST /servers/claim` | Bearer. `{"code": "..."}`: the account owns that server |
-| `POST /servers/heartbeat` | Signed by the server: rooms and players. Proves the address first if needed |
+| `POST /servers/heartbeat` | Signed by the server: rooms and players. Proves the address first if needed. The reply has the `season` and `season_ends` |
+| `GET /friends` | Bearer. Friends with presence, requests in and out, blocks, and `appear_offline` |
+| `POST /friends/requests` | Bearer. `{"name": "..."}`: a friend request (20 an hour); asking someone who asked you makes you friends |
+| `POST /friends/accept` | Bearer. `{"account_id": N}` |
+| `DELETE /friends/requests/{id}` | Bearer. Declines theirs or withdraws yours |
+| `DELETE /friends/{id}` | Bearer. Unfriend |
+| `POST /blocks`, `DELETE /blocks/{id}` | Bearer. Block (`{"account_id": N}` or `{"name": "..."}`) or unblock |
+| `PUT /me/presence` | Bearer. `{"appear_offline": true\|false}` |
+| `GET /social` | Bearer. The WebSocket for presence and friends chat (`docs/CENTRAL_SERVICES.md`) |
 
 A game server signs its requests with its Ed25519 identity key: headers
 `X-TankGame-Key` (hex), `X-TankGame-Time` (milliseconds) and

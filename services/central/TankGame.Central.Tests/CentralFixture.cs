@@ -63,6 +63,7 @@ public sealed class CentralFixture : IAsyncLifetime
             web.UseSetting("Central:SignInPerMinute", "100000");
             web.UseSetting("Central:ServerRequestsPerMinute", "100000");
             web.UseSetting("Central:JoinsPerMinute", "100000");
+            web.UseSetting("Central:SocialRequestsPerMinute", "100000");
             web.UseSetting("Central:TicketKeyReloadSeconds", "1");
             web.UseSetting("Central:AllowPrivateAddresses", "true"); // the test game servers are on 127.0.0.1
         });

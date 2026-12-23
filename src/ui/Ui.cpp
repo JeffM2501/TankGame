@@ -53,6 +53,20 @@ struct ScoreRow {
     bool carrier = false;
     bool alive = true;
 };
+struct FriendRowModel {
+    std::int64_t id = 0;
+    Rml::String name, status;
+    bool online = false;
+    int unread = 0;
+};
+struct PersonRowModel {
+    std::int64_t id = 0;
+    Rml::String name;
+};
+struct FriendLineModel {
+    Rml::String who, text;
+    bool mine = false, system = false;
+};
 struct ServerRowModel {
     int index = 0;
     Rml::String name, detail;
@@ -172,6 +186,124 @@ struct Ui::Impl {
     bool online = false, inLobby = false;
 
     // Room browser model.
+    // The friends window.
+    Rml::ElementDocument* friendsDoc = nullptr;
+    Rml::DataModelHandle friendsModel;
+    bool friendsConnected = false, appearOffline = false, friendsNoteBad = false, friendsAvailable = false;
+    std::vector<FriendRowModel> friendRows;
+    std::vector<PersonRowModel> incomingRows, outgoingRows, blockedRows;
+    std::vector<FriendLineModel> conversation;
+    std::int64_t selectedFriend = 0;
+    Rml::String selectedName, selectedStatus, friendsNote, addName, say;
+    bool scrollConversation = false;
+
+    void sendFriendChat()
+    {
+        if (selectedFriend == 0 || say.empty())
+            return;
+        UiAction a;
+        a.kind = UiAction::Kind::FriendSend;
+        a.accountId = selectedFriend;
+        a.text = say;
+        actions.push_back(std::move(a));
+        say.clear();
+        friendsModel.DirtyVariable("say");
+    }
+
+    void addFriend()
+    {
+        if (addName.empty())
+            return;
+        UiAction a;
+        a.kind = UiAction::Kind::FriendAdd;
+        a.name = addName;
+        actions.push_back(std::move(a));
+        addName.clear();
+        friendsModel.DirtyVariable("add_name");
+    }
+
+    bool bindFriends()
+    {
+        Rml::DataModelConstructor c = context->CreateDataModel("friends");
+        if (!c)
+            return false;
+        if (auto s = c.RegisterStruct<FriendRowModel>()) {
+            s.RegisterMember("id", &FriendRowModel::id);
+            s.RegisterMember("name", &FriendRowModel::name);
+            s.RegisterMember("status", &FriendRowModel::status);
+            s.RegisterMember("online", &FriendRowModel::online);
+            s.RegisterMember("unread", &FriendRowModel::unread);
+        }
+        c.RegisterArray<std::vector<FriendRowModel>>();
+        if (auto s = c.RegisterStruct<PersonRowModel>()) {
+            s.RegisterMember("id", &PersonRowModel::id);
+            s.RegisterMember("name", &PersonRowModel::name);
+        }
+        c.RegisterArray<std::vector<PersonRowModel>>();
+        if (auto s = c.RegisterStruct<FriendLineModel>()) {
+            s.RegisterMember("who", &FriendLineModel::who);
+            s.RegisterMember("text", &FriendLineModel::text);
+            s.RegisterMember("mine", &FriendLineModel::mine);
+            s.RegisterMember("system", &FriendLineModel::system);
+        }
+        c.RegisterArray<std::vector<FriendLineModel>>();
+        c.Bind("connected", &friendsConnected);
+        c.Bind("appear_offline", &appearOffline);
+        c.Bind("friends", &friendRows);
+        c.Bind("incoming", &incomingRows);
+        c.Bind("outgoing", &outgoingRows);
+        c.Bind("blocked", &blockedRows);
+        c.Bind("selected", &selectedFriend);
+        c.Bind("selected_name", &selectedName);
+        c.Bind("selected_status", &selectedStatus);
+        c.Bind("conversation", &conversation);
+        c.Bind("note", &friendsNote);
+        c.Bind("note_bad", &friendsNoteBad);
+        c.Bind("add_name", &addName);
+        c.Bind("say", &say);
+        const auto withId = [this](UiAction::Kind kind) {
+            return [this, kind](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
+                if (args.empty())
+                    return;
+                UiAction a;
+                a.kind = kind;
+                a.accountId = args[0].Get<std::int64_t>();
+                if (a.accountId != 0)
+                    actions.push_back(std::move(a));
+            };
+        };
+        c.BindEventCallback("accept", withId(UiAction::Kind::FriendAccept));
+        c.BindEventCallback("decline", withId(UiAction::Kind::FriendDecline));
+        c.BindEventCallback("select", withId(UiAction::Kind::FriendSelect));
+        c.BindEventCallback("unfriend", withId(UiAction::Kind::FriendRemove));
+        c.BindEventCallback("block", withId(UiAction::Kind::FriendBlock));
+        c.BindEventCallback("unblock", withId(UiAction::Kind::FriendUnblock));
+        c.BindEventCallback("add", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { addFriend(); });
+        c.BindEventCallback("add_on_enter", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
+            if (!args.empty() && args[0].Get<bool>())
+                addFriend();
+        });
+        c.BindEventCallback("send", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            sendFriendChat();
+        });
+        c.BindEventCallback("send_on_enter", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
+            if (!args.empty() && args[0].Get<bool>())
+                sendFriendChat();
+        });
+        c.BindEventCallback("toggle_offline", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            UiAction a;
+            a.kind = UiAction::Kind::FriendAppearOffline;
+            a.flag = appearOffline;
+            actions.push_back(std::move(a));
+        });
+        c.BindEventCallback("close", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            friendsDoc->Hide();
+            act(UiAction::Kind::FriendsClosed);
+        });
+        friendsModel = c.GetModelHandle();
+        return true;
+    }
+
     Rml::DataModelHandle roomsModel;
     Rml::String server, roomProblem;
     bool roomsInLobby = true, canCreate = false, creating = false;
@@ -436,6 +568,9 @@ struct Ui::Impl {
         c.BindEventCallback("sign_out", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
             act(UiAction::Kind::SignOut);
         });
+        c.BindEventCallback("open_friends", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            act(UiAction::Kind::OpenFriends);
+        });
         c.BindEventCallback("cancel_sign_in", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
             act(UiAction::Kind::CancelSignIn);
         });
@@ -474,6 +609,7 @@ struct Ui::Impl {
         c.Bind("where", &where);
         c.Bind("online", &online);
         c.Bind("in_lobby", &inLobby);
+        c.Bind("friends_available", &friendsAvailable);
         c.BindEventCallback("act", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
             if (args.empty())
                 return;
@@ -483,6 +619,8 @@ struct Ui::Impl {
                 act(UiAction::Kind::Resume);
             else if (what == "rooms")
                 act(UiAction::Kind::OpenRooms);
+            else if (what == "friends")
+                act(UiAction::Kind::OpenFriends);
             else if (what == "loadout")
                 act(UiAction::Kind::OpenLoadout);
             else if (what == "leave")
@@ -639,7 +777,7 @@ bool Ui::init(render::Renderer& renderer, const std::filesystem::path& dataDir, 
 
     m->context = Rml::CreateContext("main", {1280, 720});
     if (!m->context || !m->bindHud() || !m->bindLoadout() || !m->bindMenu() || !m->bindGameMenu() ||
-        !m->bindRooms()) {
+        !m->bindRooms() || !m->bindFriends()) {
         *error = "cannot create the UI context";
         return false;
     }
@@ -650,7 +788,9 @@ bool Ui::init(render::Renderer& renderer, const std::filesystem::path& dataDir, 
     m->gameMenuDoc = m->context->LoadDocument((uiDir / "gamemenu.rml").generic_string());
     m->roomsDoc = m->context->LoadDocument((uiDir / "rooms.rml").generic_string());
     m->chatDoc = m->context->LoadDocument((uiDir / "chat.rml").generic_string());
-    if (!m->hudDoc || !m->loadoutDoc || !m->menuDoc || !m->gameMenuDoc || !m->roomsDoc || !m->chatDoc) {
+    m->friendsDoc = m->context->LoadDocument((uiDir / "friends.rml").generic_string());
+    if (!m->hudDoc || !m->loadoutDoc || !m->menuDoc || !m->gameMenuDoc || !m->roomsDoc || !m->chatDoc ||
+        !m->friendsDoc) {
         *error = "cannot load the documents in data/ui/";
         return false;
     }
@@ -701,6 +841,9 @@ bool Ui::handleEvent(SDL_Event& event)
                 closeChat();
             } else if (loadoutOpen()) {
                 closeLoadout();
+            } else if (friendsOpen()) {
+                hideFriends();
+                m->act(UiAction::Kind::FriendsClosed);
             } else if (roomsOpen() && m->creating) {
                 m->creating = false;
                 m->roomProblem.clear();
@@ -714,7 +857,8 @@ bool Ui::handleEvent(SDL_Event& event)
             }
             return true;
         }
-        if ((event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) && mainMenuOpen() && !loadoutOpen()) {
+        if ((event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) && mainMenuOpen() && !loadoutOpen() &&
+            !friendsOpen()) {
             RmlSDL::InputEventHandler(m->context, m->window, event); // the field's last edit first
             m->connectFromMenu();
             return true;
@@ -806,6 +950,13 @@ void Ui::update(float dt, const HudState& hud)
     }
     m->hudModel.DirtyAllVariables();
     m->context->Update();
+    // The newest friends chat in view (the lines are laid out by now).
+    if (m->scrollConversation && friendsOpen()) {
+        if (Rml::Element* messages = m->friendsDoc->GetElementById("messages")) {
+            messages->SetScrollTop(messages->GetScrollHeight());
+            m->scrollConversation = false;
+        }
+    }
 }
 
 void Ui::pushMessage(std::string text, MessageKind kind)
@@ -1011,9 +1162,72 @@ void Ui::setRoomProblem(std::string problem)
     m->roomsModel.DirtyVariable("problem");
 }
 
+void Ui::showFriends()
+{
+    m->scrollConversation = true;
+    m->friendsModel.DirtyAllVariables();
+    m->friendsDoc->Show(Rml::ModalFlag::Modal);
+}
+
+void Ui::hideFriends()
+{
+    m->friendsDoc->Hide();
+}
+
+bool Ui::friendsOpen() const
+{
+    return m->friendsDoc && m->friendsDoc->IsVisible();
+}
+
+void Ui::setFriends(const FriendsState& s)
+{
+    m->friendsConnected = s.connected;
+    m->appearOffline = s.appearOffline;
+    m->friendRows.clear();
+    for (const FriendRow& f : s.friends)
+        m->friendRows.push_back({f.id, f.name, f.status, f.online, f.unread});
+    const auto people = [](const std::vector<PersonRow>& from, std::vector<PersonRowModel>& to) {
+        to.clear();
+        for (const PersonRow& p : from)
+            to.push_back({p.id, p.name});
+    };
+    people(s.incoming, m->incomingRows);
+    people(s.outgoing, m->outgoingRows);
+    people(s.blocked, m->blockedRows);
+    if (s.selected != m->selectedFriend || s.conversation.size() != m->conversation.size())
+        m->scrollConversation = true;
+    m->selectedFriend = s.selected;
+    m->selectedName = s.selectedName;
+    m->selectedStatus = s.selectedStatus;
+    m->conversation.clear();
+    for (const FriendChatRow& l : s.conversation)
+        m->conversation.push_back({l.who, l.text, l.mine, l.system});
+    m->friendsNote = s.note;
+    m->friendsNoteBad = s.noteBad;
+    // add_name and say are what the player is typing: left alone.
+    m->friendsModel.DirtyVariable("connected");
+    m->friendsModel.DirtyVariable("appear_offline");
+    m->friendsModel.DirtyVariable("friends");
+    m->friendsModel.DirtyVariable("incoming");
+    m->friendsModel.DirtyVariable("outgoing");
+    m->friendsModel.DirtyVariable("blocked");
+    m->friendsModel.DirtyVariable("selected");
+    m->friendsModel.DirtyVariable("selected_name");
+    m->friendsModel.DirtyVariable("selected_status");
+    m->friendsModel.DirtyVariable("conversation");
+    m->friendsModel.DirtyVariable("note");
+    m->friendsModel.DirtyVariable("note_bad");
+}
+
+void Ui::setFriendsAvailable(bool available)
+{
+    m->friendsAvailable = available;
+    m->gameMenuModel.DirtyVariable("friends_available");
+}
+
 bool Ui::overlayOpen() const
 {
-    return loadoutOpen() || mainMenuOpen() || gameMenuOpen() || roomsOpen() || chatOpen();
+    return loadoutOpen() || mainMenuOpen() || gameMenuOpen() || roomsOpen() || chatOpen() || friendsOpen();
 }
 
 std::vector<UiAction> Ui::takeActions()

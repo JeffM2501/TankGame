@@ -39,6 +39,11 @@ public sealed class CentralOptions
     public int ListedSeconds { get; set; } = 90;        // listed this long after a heartbeat
     public int ServerRequestsPerMinute { get; set; } = 120; // signed server requests from one address
     public int JoinsPerMinute { get; set; } = 60;       // join requests from one address
+    public int SocialRequestsPerMinute { get; set; } = 120;  // friends requests from one address
+    public int FriendRequestsPerHour { get; set; } = 20;     // friend requests one account may send
+    public int SocialMessagesPer10Seconds { get; set; } = 40; // anything on the friends socket
+    public int FriendChatBurst { get; set; } = 5;             // friends chat: this many at once,
+    public double FriendChatPerSecond { get; set; } = 1;      // then this many a second
     // Development and tests only (refused elsewhere, like FakeProvider):
     // approve servers as soon as they are claimed, and let them be on
     // private or loopback addresses.

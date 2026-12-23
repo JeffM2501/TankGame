@@ -1,6 +1,7 @@
 #include "online/Http.h"
 
 #include "online/Pkce.h"
+#include "online/Tls.h"
 
 #include <ixwebsocket/IXNetSystem.h>
 
@@ -29,6 +30,7 @@ std::string systemCaFile()
 
 ServiceHttp::ServiceHttp(const std::string& caFile)
 {
+    initTls();
     ix::initNetSystem();
     ix::SocketTLSOptions tls;
     tls.caFile = caFile.empty() ? systemCaFile() : caFile;
@@ -64,6 +66,15 @@ ix::HttpResponsePtr ServiceHttp::postJson(const std::string& url, const std::str
     auto a = args(bearer);
     a->extraHeaders["Content-Type"] = "application/json";
     return m_client.post(url, body, a);
+}
+
+ix::HttpResponsePtr ServiceHttp::send(const std::string& verb, const std::string& url, const std::string& body,
+                                      const std::string& bearer)
+{
+    auto a = args(bearer);
+    if (!body.empty())
+        a->extraHeaders["Content-Type"] = "application/json";
+    return m_client.request(url, verb, body, a);
 }
 
 ix::HttpResponsePtr ServiceHttp::postSigned(const std::string& serviceUrl, const std::string& path,

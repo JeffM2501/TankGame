@@ -35,6 +35,7 @@ enum class MessageType : std::uint8_t {
     CreateRoom = 19,      // client -> server, reliable: open a player room and move me there
     ChatSend = 20,        // client -> server, reliable: a chat line for the room, the team or one player
     ChatMessage = 21,     // server -> client, reliable: a chat line (or a system line) to show
+    BlockList = 22,       // client -> server, reliable: the accounts this player blocks (servers with accounts)
 };
 
 // A tank build as part ids (validated by the server against the game data).
@@ -288,6 +289,16 @@ struct ChatMessage {
     bool operator==(const ChatMessage&) const = default;
 };
 
+// The accounts a signed-in player blocks: the server keeps their chat and
+// DMs from the player, and the player's DMs from them. Sent after joining and
+// whenever the list changes; each one replaces the last.
+inline constexpr std::size_t kMaxBlockList = 1000;
+struct BlockList {
+    std::vector<std::int64_t> accounts;
+
+    bool operator==(const BlockList&) const = default;
+};
+
 std::optional<MessageType> peekType(std::span<const std::uint8_t> packet);
 
 std::vector<std::uint8_t> encode(const Hello& msg);
@@ -330,6 +341,8 @@ std::optional<RoomResult> decodeRoomResult(std::span<const std::uint8_t> packet)
 std::optional<CreateRoom> decodeCreateRoom(std::span<const std::uint8_t> packet);
 std::vector<std::uint8_t> encode(const ChatSend& msg);
 std::optional<ChatSend> decodeChatSend(std::span<const std::uint8_t> packet);
+std::vector<std::uint8_t> encode(const BlockList& msg);
+std::optional<BlockList> decodeBlockList(std::span<const std::uint8_t> packet);
 std::vector<std::uint8_t> encode(const ChatMessage& msg);
 std::optional<ChatMessage> decodeChatMessage(std::span<const std::uint8_t> packet);
 

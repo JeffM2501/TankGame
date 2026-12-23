@@ -634,6 +634,31 @@ std::optional<ChatSend> decodeChatSend(std::span<const std::uint8_t> packet)
     return finish(in, std::move(msg));
 }
 
+std::vector<std::uint8_t> encode(const BlockList& msg)
+{
+    BinaryWriter out = begin(MessageType::BlockList);
+    const std::size_t count = std::min(msg.accounts.size(), kMaxBlockList);
+    out.writeU16(static_cast<std::uint16_t>(count));
+    for (std::size_t i = 0; i < count; ++i)
+        out.writeI64(msg.accounts[i]);
+    return out.data();
+}
+
+std::optional<BlockList> decodeBlockList(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::BlockList))
+        return std::nullopt;
+    const std::uint16_t count = in.readU16();
+    if (count > kMaxBlockList)
+        return std::nullopt;
+    BlockList msg;
+    msg.accounts.reserve(count);
+    for (std::uint16_t i = 0; i < count && in.ok(); ++i)
+        msg.accounts.push_back(in.readI64());
+    return finish(in, std::move(msg));
+}
+
 std::vector<std::uint8_t> encode(const ChatMessage& msg)
 {
     BinaryWriter out = begin(MessageType::ChatMessage);

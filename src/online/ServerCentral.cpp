@@ -190,6 +190,16 @@ void ServerCentral::heartbeat()
                                              signRequest(m_config.identity, "POST", "/servers/heartbeat", t, text), t);
     const std::string status = response->statusCode == 200 ? "listed" : errorOf(response);
     m_listed = response->statusCode == 200;
+    if (m_listed) {
+        try {
+            const auto json = nlohmann::json::parse(response->body);
+            if (json.contains("season") && json["season"].is_string()) {
+                const std::lock_guard lock(m_mutex);
+                m_season = json["season"].get<std::string>();
+            }
+        } catch (const nlohmann::json::exception&) {
+        }
+    }
     if (status == m_lastStatus)
         return;
     m_lastStatus = status;

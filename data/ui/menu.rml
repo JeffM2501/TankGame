@@ -45,6 +45,7 @@
     <div id="account" data-if="account_enabled">
         <div data-if="account_name != ''">
             <span class="dim">Signed in as </span><span>{{ account_name }}</span>
+            <div class="btn" data-event-click="open_friends()">Friends</div>
             <div class="btn" data-event-click="sign_out()">Sign out</div>
         </div>
         <div data-if="account_name == '' && !account_waiting">

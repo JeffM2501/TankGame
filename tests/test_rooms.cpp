@@ -7,10 +7,12 @@
 #include "game/RoomManager.h"
 #include "net/Messages.h"
 #include "net/Net.h"
+#include "net/Ticket.h"
 #include "sim/Defs.h"
 #include "sim/SimConfig.h"
 
 #include <doctest/doctest.h>
+#include <sodium.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -267,9 +269,10 @@ struct Player {
     ClientSession session;
     bool autoReady = true; // answer each Welcome with Ready, as the client does once content is in
 
-    Player(RoomManager& r, std::uint32_t clientId, const net::Hello& h) : rooms(r), id(clientId), session(defs(), h)
+    Player(RoomManager& r, std::uint32_t clientId, const net::Hello& h, const net::PublicKey& connectionKey = {})
+        : rooms(r), id(clientId), session(defs(), h)
     {
-        rooms.onConnect(id);
+        rooms.onConnect(id, connectionKey);
         rooms.onPacket(id, session.helloPacket());
     }
     void send(const std::vector<std::uint8_t>& bytes) { rooms.onPacket(id, bytes); }
@@ -865,4 +868,234 @@ TEST_CASE("Chat goes to the room, the team or one player, cleaned, filtered and 
     rooms.onDisconnect(2);
     pump(rooms, all);
     CHECK(saw(textsOf(ann), "Bo left the server"));
+}
+
+namespace {
+
+// A server with accounts, for the tests below: its ticket checker, and
+// tickets for players (account id, name) bound to their connection keys.
+struct TicketedServer {
+    net::PublicKey serverKey{};
+    net::PublicKey signerPublic{};
+    std::array<std::uint8_t, 64> signerSecret{};
+    std::unique_ptr<net::TicketChecker> checker;
+    static constexpr std::int64_t kNow = 1'900'000'000;
+
+    explicit TicketedServer(RoomManager& rooms)
+    {
+        net::cryptoInit();
+        randombytes_buf(serverKey.data(), serverKey.size());
+        crypto_sign_keypair(signerPublic.data(), signerSecret.data());
+        checker = std::make_unique<net::TicketChecker>(serverKey);
+        checker->setKeys({{1, signerPublic}});
+        rooms.requireTickets(checker.get(), [] { return kNow; });
+    }
+
+    // A Hello with a ticket, and the connection key it is for.
+    std::pair<net::Hello, net::PublicKey> hello(std::int64_t account, const std::string& name, const std::string& room)
+    {
+        net::PublicKey connection{};
+        randombytes_buf(connection.data(), connection.size());
+        net::Ticket t;
+        t.keyId = 1;
+        randombytes_buf(t.id.data(), t.id.size());
+        t.accountId = account;
+        t.serverKey = serverKey;
+        t.clientKey = connection;
+        t.expires = kNow + 60;
+        t.name = name;
+        net::Hello h = ::hello(name, room);
+        h.ticket = net::signTicket(t, signerSecret);
+        return {h, connection};
+    }
+};
+
+std::unique_ptr<Player> ticketed(RoomManager& rooms, TicketedServer& server, std::uint32_t id, std::int64_t account,
+                                 const std::string& name, const std::string& room)
+{
+    auto [h, key] = server.hello(account, name, room);
+    return std::make_unique<Player>(rooms, id, h, key);
+}
+
+std::vector<net::ChatMessage> directOf(Player& p)
+{
+    std::vector<net::ChatMessage> out;
+    for (auto& line : p.session.takeChat())
+        if (line.channel != net::ChatChannel::System)
+            out.push_back(std::move(line));
+    return out;
+}
+
+bool systemSaid(Player& p, const std::string& part)
+{
+    for (const auto& line : p.session.takeChat())
+        if (line.channel == net::ChatChannel::System && line.text.find(part) != std::string::npos)
+            return true;
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("Seasonal DMs: players reach those who messaged them this season, in any room")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(twoRooms(), &error), error);
+    TicketedServer server(rooms);
+    rooms.setSeason("2026-Q4");
+    auto ann = ticketed(rooms, server, 1, 101, "Ann", "Twin Bases CTF");
+    auto bo = ticketed(rooms, server, 2, 102, "Bo", "Twin Bases CTF");
+    auto di = ticketed(rooms, server, 3, 103, "Di", "Free for all");
+    std::vector<Player*> all = {ann.get(), bo.get(), di.get()};
+    pump(rooms, all, 2);
+    REQUIRE(di->session.state() == ClientSession::State::Playing);
+    for (Player* p : all)
+        p->session.takeChat();
+    (void)rooms.takeDmContactsChanged();
+
+    // Di is in another room and has never messaged Ann: Ann can't reach her.
+    ann->send(ann->session.chatSend(net::ChatChannel::Direct, "hi Di", "Di"));
+    pump(rooms, all);
+    CHECK(systemSaid(*ann, "messaged you this season"));
+    CHECK(directOf(*di).empty());
+
+    // Ann DMs Bo in her room: Bo may now reach Ann from anywhere.
+    ann->send(ann->session.chatSend(net::ChatChannel::Direct, "hello Bo", "Bo"));
+    pump(rooms, all);
+    CHECK(directOf(*bo).size() == 1);
+    CHECK(rooms.takeDmContactsChanged());
+    CHECK(rooms.dmContacts().mayMessage(102, 101));
+    CHECK_FALSE(rooms.dmContacts().mayMessage(101, 102)); // Bo hasn't messaged Ann yet
+
+    // Bo moves to the other room and still reaches Ann.
+    rooms.onDisconnect(2);
+    auto bo2 = ticketed(rooms, server, 4, 102, "Bo", "Free for all");
+    all = {ann.get(), bo2.get(), di.get()};
+    pump(rooms, all, 2);
+    bo2->session.takeChat();
+    ann->session.takeChat();
+    bo2->send(bo2->session.chatSend(net::ChatChannel::Direct, "still here", "ann"));
+    pump(rooms, all);
+    const auto toAnn = directOf(*ann);
+    REQUIRE(toAnn.size() == 1);
+    CHECK(toAnn[0].text == "still here");
+    CHECK(toAnn[0].from == "Bo");
+    CHECK(directOf(*bo2).size() == 1); // senders see their own DMs
+    // And now Ann may answer Bo across rooms too.
+    ann->send(ann->session.chatSend(net::ChatChannel::Direct, "good", "Bo"));
+    pump(rooms, all);
+    CHECK(directOf(*bo2).size() == 1);
+    CHECK(directOf(*ann).size() == 1);
+
+    // A new season: the lists start over (but the first season heard keeps them).
+    rooms.setSeason("2027-Q1");
+    CHECK(rooms.takeDmContactsChanged());
+    CHECK(rooms.dmContacts().heardFrom.empty());
+    bo2->send(bo2->session.chatSend(net::ChatChannel::Direct, "new season", "Ann"));
+    pump(rooms, all);
+    CHECK(directOf(*ann).empty());
+    CHECK(systemSaid(*bo2, "messaged you this season"));
+}
+
+TEST_CASE("Account blocks: the server keeps a blocked player's chat and DMs away")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(twoRooms(), &error), error);
+    TicketedServer server(rooms);
+    auto ann = ticketed(rooms, server, 1, 101, "Ann", "Free for all");
+    auto bo = ticketed(rooms, server, 2, 102, "Bo", "Free for all");
+    auto cy = ticketed(rooms, server, 3, 103, "Cy", "Free for all");
+    std::vector<Player*> all = {ann.get(), bo.get(), cy.get()};
+    pump(rooms, all, 2);
+    for (Player* p : all)
+        p->session.takeChat();
+
+    // Ann blocks Bo's account.
+    ann->send(net::encode(net::BlockList{{102}}));
+    bo->send(bo->session.chatSend(net::ChatChannel::Room, "hello all"));
+    pump(rooms, all);
+    CHECK(directOf(*ann).empty());
+    CHECK(directOf(*cy).size() == 1);
+    CHECK(directOf(*bo).size() == 1); // Bo sees his own line, as ever
+
+    // Bo's DM to Ann looks sent to Bo, but never arrives.
+    bo->send(bo->session.chatSend(net::ChatChannel::Direct, "psst", "Ann"));
+    pump(rooms, all);
+    CHECK(directOf(*ann).empty());
+    const auto echo = directOf(*bo);
+    REQUIRE(echo.size() == 1);
+    CHECK(echo[0].to == "Ann");
+    CHECK_FALSE(rooms.dmContacts().mayMessage(102, 101)); // and earns no contact
+
+    // Ann can't DM Bo while she blocks him, and is told why.
+    ann->send(ann->session.chatSend(net::ChatChannel::Direct, "go away", "Bo"));
+    pump(rooms, all);
+    CHECK(systemSaid(*ann, "You've blocked Bo"));
+    CHECK(directOf(*bo).empty());
+
+    // Each list replaces the last: unblocked, Bo is heard again.
+    ann->send(net::encode(net::BlockList{}));
+    bo->send(bo->session.chatSend(net::ChatChannel::Room, "back"));
+    pump(rooms, all);
+    CHECK(directOf(*ann).size() == 1);
+}
+
+TEST_CASE("Block lists round-trip, capped")
+{
+    net::BlockList list{{1, 2, -3, std::numeric_limits<std::int64_t>::max()}};
+    const auto bytes = net::encode(list);
+    const auto back = net::decodeBlockList(bytes);
+    REQUIRE(back);
+    CHECK(*back == list);
+    CHECK_FALSE(net::decodeBlockList(std::span(bytes).first(bytes.size() - 1)));
+    auto longer = bytes;
+    longer.push_back(0);
+    CHECK_FALSE(net::decodeBlockList(longer));
+
+    net::BlockList many;
+    many.accounts.resize(net::kMaxBlockList + 50, 7);
+    const auto capped = net::decodeBlockList(net::encode(many));
+    REQUIRE(capped);
+    CHECK(capped->accounts.size() == net::kMaxBlockList);
+    auto tooMany = net::encode(net::BlockList{});
+    tooMany[1] = 0xFF; // a count past the cap
+    tooMany[2] = 0xFF;
+    CHECK_FALSE(net::decodeBlockList(tooMany));
+}
+
+TEST_CASE("The seasonal DM list: seasons, and its file")
+{
+    DmContacts c;
+    CHECK(c.record(1, 2));
+    CHECK_FALSE(c.record(1, 2));
+    CHECK(c.mayMessage(2, 1));
+    CHECK_FALSE(c.mayMessage(1, 2));
+    CHECK(c.setSeason("2026-Q4")); // the first season heard keeps what's there
+    CHECK(c.mayMessage(2, 1));
+    CHECK_FALSE(c.setSeason("2026-Q4"));
+    CHECK_FALSE(c.setSeason(""));
+    c.record(3, 2);
+    c.record(5, 4);
+
+    const auto file = std::filesystem::temp_directory_path() / "tg_dm_contacts.json";
+    std::filesystem::remove(file);
+    std::string error;
+    const auto missing = loadDmContacts(file, &error);
+    REQUIRE(missing);
+    CHECK(missing->heardFrom.empty());
+    REQUIRE_MESSAGE(saveDmContacts(file, c, &error), error);
+    const auto back = loadDmContacts(file, &error);
+    REQUIRE_MESSAGE(back, error);
+    CHECK(*back == c);
+
+    CHECK(c.setSeason("2027-Q1"));
+    CHECK(c.heardFrom.empty());
+    CHECK(c.season == "2027-Q1");
+
+    std::ofstream(file) << "{ not json";
+    CHECK_FALSE(loadDmContacts(file, &error));
+    std::ofstream(file) << R"({"season": "x", "heard_from": {"7": ["not a number"]}})";
+    CHECK_FALSE(loadDmContacts(file, &error));
+    std::filesystem::remove(file);
 }

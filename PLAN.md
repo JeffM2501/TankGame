@@ -1084,6 +1084,43 @@ to fit the ticket design above). Game traffic is encrypted with
    you this season, in any room. A friends panel and a DM window in the
    client. Tests: friend flows, blocks in both directions, presence
    updates, rate limits, and the seasonal list resetting at a season change.
+   *Done:* the service keeps friendships, friend requests and blocks in
+   PostgreSQL (`003_friends_and_blocks.sql`) behind a REST API (`/friends`,
+   `/blocks`, `/me/presence`), and live traffic goes over one WebSocket per
+   client (`/social`, bearer token, held in memory only): presence, list
+   changes and friends chat. Chat is live only, never stored; the service
+   cleans it as the game does (200 characters) and leaves word filtering to
+   the reader's client. Limits: chat 5 at once then 1 a second, 40 socket
+   messages in 10 s (more closes it), 20 friend requests an hour, 4 sockets
+   an account. Blocks are secret: requests between a blocker and the
+   blocked answer "sent" and go nowhere, and a block ends any friendship
+   and requests between them. Presence is where the client says it is;
+   the server's name is shown only for approved servers. "Appear offline"
+   hides you from friends and refuses chat to you. Seasons are calendar
+   quarters in UTC ("2026-Q4"), worked out by the service; heartbeat
+   replies carry the season and its end. Mbed TLS now has threading on
+   (pthreads, or SRW locks on Windows) since the socket and HTTPS run on
+   separate threads. Protocol 16 adds `BlockList` (the signed-in player's
+   blocked account ids, at most 1000), which a server with accounts
+   enforces: a blocker doesn't get the blocked player's room or team chat,
+   a DM to someone who blocks you looks sent but isn't delivered, and you
+   can't DM someone you block. Game servers keep the seasonal DM list
+   (`dm_contacts.json`, or `--dm-contacts FILE`; saved every 30 s and at
+   shutdown): a DM to a player in another room goes through if they have
+   messaged you this season, and the list starts over when the season
+   changes. The client has a friends window (F9, Friends in the Esc menu
+   and on the main menu's account strip): friends with where they are,
+   requests both ways, blocks, appear offline, and a conversation per
+   friend; friends' messages also show in the chat feed. Signed in on a
+   server with accounts, `/block` and `/unblock` act on the account, and
+   `/friend NAME` asks someone. Tests: in the service, request, accept,
+   decline and unfriend, mutual requests, blocks both ways and kept
+   secret, presence (named, unapproved and hidden servers, leaving), chat
+   rules and limits, the friend request limit, and seasons; in the game,
+   block lists, block enforcement in rooms and DMs, seasonal DMs across
+   rooms and their reset, and the contact file. A friends run (two
+   accounts: request, accept, presence, chat, block) against a local
+   service runs when `TG_CENTRAL_URL` is set.
 6. **Seasons, results and ranks**: seasons as fixed windows; game servers
    report signed match results, accepted only for players who joined with a
    valid ticket and only after plausibility checks (match length, scores,

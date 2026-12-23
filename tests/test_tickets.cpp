@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <functional>
+#include <mutex>
 #include <map>
 #include <thread>
 
@@ -352,6 +353,58 @@ TEST_CASE("Signed server requests are signed as the central service checks them"
                                       identity.publicKey.data()) == 0);
 }
 
+namespace {
+
+// A client config whose "browser" signs in through the fake provider as
+// `login`, following the real redirects (on a thread the caller joins).
+online::CentralClient::Config fakeBrowserConfig(const std::string& central, const std::string& login,
+                                                std::vector<std::thread>& browsers)
+{
+    online::CentralClient::Config cc;
+    cc.serviceUrl = central;
+    cc.rememberSession = false;
+    cc.openUrl = [&browsers, central, login](const std::string& url) {
+        static std::mutex mutex; // two players may sign in at once
+        const std::lock_guard lock(mutex);
+        browsers.emplace_back([url, central, login] {
+            ix::HttpClient http;
+            auto args = http.createRequest();
+            args->followRedirects = false;
+            const auto location = [](const ix::HttpResponsePtr& r) {
+                const auto it = r->headers.find("Location");
+                return it == r->headers.end() ? std::string() : it->second;
+            };
+            const auto authorize = location(http.get(url, args)); // -> the fake provider's page
+            const auto q = online::parseQuery(authorize);
+            args->extraHeaders["Content-Type"] = "application/x-www-form-urlencoded";
+            const auto callback = location(http.post(central + "/fake-provider/authorize",
+                                                     online::formBody({{"login", login},
+                                                                       {"state", q.at("state")},
+                                                                       {"redirect_uri", q.at("redirect_uri")},
+                                                                       {"code_challenge", q.at("code_challenge")}}),
+                                                     args));
+            args->extraHeaders.clear();
+            const auto loopback = location(http.get(callback, args)); // our callback -> the game's loopback
+            http.get(loopback, args);
+        });
+        return true;
+    };
+    return cc;
+}
+
+// Joins the stand-in browsers' threads however the test ends.
+struct JoinThreads {
+    std::vector<std::thread>& threads;
+    ~JoinThreads()
+    {
+        for (auto& t : threads)
+            if (t.joinable())
+                t.join();
+    }
+};
+
+} // namespace
+
 // The whole thing against a real central service: run one in the Development
 // environment (fake provider, servers approved when claimed, loopback
 // addresses allowed) on a fresh database and set TG_CENTRAL_URL, e.g.
@@ -391,34 +444,8 @@ TEST_CASE("Sign in, claim a server, see it listed, get a ticket and join it, aga
     // The player: signs in through the fake provider (a stand-in browser
     // following the real redirects).
     std::vector<std::thread> browsers;
-    online::CentralClient::Config cc;
-    cc.serviceUrl = central;
-    cc.rememberSession = false;
-    cc.openUrl = [&](const std::string& url) {
-        browsers.emplace_back([url, central] {
-            ix::HttpClient http;
-            auto args = http.createRequest();
-            args->followRedirects = false;
-            const auto location = [](const ix::HttpResponsePtr& r) {
-                const auto it = r->headers.find("Location");
-                return it == r->headers.end() ? std::string() : it->second;
-            };
-            const auto authorize = location(http.get(url, args)); // -> the fake provider's page
-            const auto q = online::parseQuery(authorize);
-            args->extraHeaders["Content-Type"] = "application/x-www-form-urlencoded";
-            const auto callback = location(http.post(central + "/fake-provider/authorize",
-                                                     online::formBody({{"login", "e2eplayer"},
-                                                                       {"state", q.at("state")},
-                                                                       {"redirect_uri", q.at("redirect_uri")},
-                                                                       {"code_challenge", q.at("code_challenge")}}),
-                                                     args));
-            args->extraHeaders.clear();
-            const auto loopback = location(http.get(callback, args)); // our callback -> the game's loopback
-            http.get(loopback, args);
-        });
-        return true;
-    };
-    online::CentralClient client(cc);
+    const JoinThreads joinBrowsers{browsers};
+    online::CentralClient client(fakeBrowserConfig(central, "e2eplayer", browsers));
 
     std::vector<online::CentralEvent> seen;
     std::vector<net::TransportEvent> events;
@@ -519,6 +546,119 @@ TEST_CASE("Sign in, claim a server, see it listed, get a ticket and join it, aga
 
     player.disconnect();
     transport.shutdown();
-    for (auto& t : browsers)
-        t.join();
+}
+
+TEST_CASE("Friends over the account service: requests, presence and chat, against a local central service" *
+          doctest::skip(std::getenv("TG_CENTRAL_URL") == nullptr))
+{
+    const std::string central = std::getenv("TG_CENTRAL_URL");
+    std::vector<std::thread> browsers;
+    const JoinThreads joinBrowsers{browsers};
+    // Fresh names each run (the fake provider makes an account per login).
+    const std::string suffix = std::to_string(randombytes_uniform(900000) + 100000);
+    online::CentralClient anna(fakeBrowserConfig(central, "anna" + suffix, browsers));
+    online::CentralClient bert(fakeBrowserConfig(central, "bert" + suffix, browsers));
+
+    std::vector<online::CentralEvent> a, b;
+    const auto pump = [&](const std::function<bool()>& done, double seconds) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+        while (std::chrono::steady_clock::now() < until) {
+            for (auto& e : anna.poll())
+                a.push_back(std::move(e));
+            for (auto& e : bert.poll())
+                b.push_back(std::move(e));
+            if (done())
+                return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    };
+    const auto find = [](std::vector<online::CentralEvent>& events,
+                         const std::function<bool(const online::CentralEvent&)>& match) -> online::CentralEvent* {
+        for (auto& e : events)
+            if (match(e))
+                return &e;
+        return nullptr;
+    };
+    const auto kind = [](online::CentralEvent::Kind k) {
+        return [k](const online::CentralEvent& e) { return e.kind == k; };
+    };
+    const auto notices = [](const std::vector<online::CentralEvent>& events) {
+        std::string out;
+        for (const auto& e : events)
+            if (e.kind == online::CentralEvent::Kind::FriendNotice || e.kind == online::CentralEvent::Kind::Failed)
+                out += e.text + "; ";
+        return out;
+    };
+
+    anna.signIn("fake");
+    bert.signIn("fake");
+    online::Account annaAccount, bertAccount;
+    REQUIRE_MESSAGE(pump([&] { return find(a, kind(online::CentralEvent::Kind::SignedIn)) &&
+                                      find(b, kind(online::CentralEvent::Kind::SignedIn)); }, 20),
+                    (notices(a) + notices(b)));
+    annaAccount = find(a, kind(online::CentralEvent::Kind::SignedIn))->account;
+    bertAccount = find(b, kind(online::CentralEvent::Kind::SignedIn))->account;
+    // Both sockets open.
+    REQUIRE(pump([&] { return anna.socialOpen() && bert.socialOpen(); }, 10));
+
+    // Anna asks; Bert hears of it and accepts.
+    anna.requestFriend(bertAccount.displayName);
+    REQUIRE_MESSAGE(pump([&] {
+        return find(b, [&](const online::CentralEvent& e) {
+            return e.kind == online::CentralEvent::Kind::Friends && e.friends.incoming.size() == 1;
+        }) != nullptr;
+    }, 10), notices(a));
+    CHECK(find(b, [](const online::CentralEvent& e) {
+              return e.kind == online::CentralEvent::Kind::Friends && !e.friends.incoming.empty();
+          })->friends.incoming[0].id == annaAccount.id);
+    a.clear();
+    b.clear();
+    bert.acceptFriend(annaAccount.id);
+    REQUIRE(pump([&] {
+        return find(a, [&](const online::CentralEvent& e) {
+            return e.kind == online::CentralEvent::Kind::Friends && e.friends.friends.size() == 1;
+        }) != nullptr;
+    }, 10));
+
+    // Where Anna is reaches Bert.
+    anna.setWhere(0, true, "Gatehouse TDM");
+    REQUIRE(pump([&] {
+        return find(b, [&](const online::CentralEvent& e) {
+            return e.kind == online::CentralEvent::Kind::Presence && e.presence.id == annaAccount.id &&
+                   e.presence.online && e.presence.room == "Gatehouse TDM";
+        }) != nullptr;
+    }, 10));
+
+    // Chat both ways, cleaned on the way.
+    REQUIRE(anna.sendFriendChat(bertAccount.id, "  hello\x1b  Bert "));
+    REQUIRE(pump([&] {
+        return find(b, [&](const online::CentralEvent& e) {
+            return e.kind == online::CentralEvent::Kind::FriendChat && !e.chat.outgoing && e.chat.text == "hello Bert";
+        }) != nullptr;
+    }, 10));
+    CHECK(find(b, kind(online::CentralEvent::Kind::FriendChat))->chat.with == annaAccount.id);
+    REQUIRE(pump([&] {
+        return find(a, [&](const online::CentralEvent& e) {
+            return e.kind == online::CentralEvent::Kind::FriendChat && e.chat.outgoing;
+        }) != nullptr;
+    }, 10));
+
+    // Bert blocks Anna: friendship gone, chat refused.
+    b.clear();
+    a.clear();
+    bert.block(annaAccount.id);
+    REQUIRE(pump([&] {
+        return find(b, [&](const online::CentralEvent& e) {
+            return e.kind == online::CentralEvent::Kind::Friends && e.friends.blocked.size() == 1 &&
+                   e.friends.friends.empty();
+        }) != nullptr;
+    }, 10));
+    REQUIRE(anna.sendFriendChat(bertAccount.id, "hello?"));
+    REQUIRE(pump([&] { return find(a, kind(online::CentralEvent::Kind::FriendChatRefused)) != nullptr; }, 10));
+    CHECK(find(a, kind(online::CentralEvent::Kind::FriendChatRefused))->text == "not_friends");
+
+    // Signing out closes the socket.
+    bert.signOut();
+    REQUIRE(pump([&] { return !bert.socialOpen() && find(b, kind(online::CentralEvent::Kind::SignedOut)); }, 10));
 }

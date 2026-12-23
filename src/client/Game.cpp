@@ -444,6 +444,7 @@ void Game::startCentral()
     }
     online::CentralClient::Config config;
     config.serviceUrl = *url;
+    config.rememberSession = !m_options.noRemember;
     // The browser is opened from this thread (SDL wants the main thread).
     config.openUrl = [this](const std::string& address) {
         const std::lock_guard lock(m_openUrlMutex);
@@ -504,9 +505,14 @@ void Game::pollCentral()
             m_account.name = e.account.displayName;
             m_account.note.clear();
             m_account.noteBad = false;
+            m_accountId = e.account.id;
+            m_accountName = e.account.displayName;
+            m_ui.setFriendsAvailable(true);
+            m_presenceAt = -1e9;
             TG_INFO("signed in as {} (account {})", e.account.displayName, e.account.id);
             break;
         case online::CentralEvent::Kind::SignedOut:
+            forgetFriends();
             m_account.waiting = false;
             m_account.name.clear();
             m_account.note = e.text;
@@ -543,8 +549,17 @@ void Game::pollCentral()
             m_account.noteBad = false;
             TG_INFO("account service: {}", e.text);
             break;
+        case online::CentralEvent::Kind::Friends:
+        case online::CentralEvent::Kind::Presence:
+        case online::CentralEvent::Kind::FriendChat:
+        case online::CentralEvent::Kind::FriendChatRefused:
+        case online::CentralEvent::Kind::FriendNotice:
+        case online::CentralEvent::Kind::Social:
+            onFriendsEvent(e);
+            break;
         }
     }
+    updatePresence();
     // The server list, while the main menu is up.
     if (!inGame() && monotonicSeconds() - m_serversAt > 30.0) {
         m_serversAt = monotonicSeconds();
@@ -563,6 +578,7 @@ bool Game::fetchTicket(const net::PublicKey& connectionKey, std::string* error)
     }
     m_ticket.reset();
     m_joinFailure.clear();
+    m_serverId = 0;
     if (m_options.serverId != 0)
         m_central->join(m_options.serverId, connectionKey);
     else
@@ -585,6 +601,7 @@ bool Game::fetchTicket(const net::PublicKey& connectionKey, std::string* error)
         return false;
     }
     // From here on, the server is where (and who) the account service says.
+    m_serverId = m_ticket->serverId;
     m_options.connectHost = m_ticket->address;
     m_options.port = m_ticket->port;
     TG_INFO("join ticket for {} (server {}) at {}:{}", m_ticket->name, m_ticket->serverId, m_ticket->address,
@@ -614,6 +631,7 @@ bool Game::connect(std::string* error)
     // local no-auth server takes us on our word.
     std::optional<net::PublicKey> expected;
     std::vector<std::uint8_t> ticket;
+    m_serverId = 0;
     if (!m_options.noAuth) {
         if (!fetchTicket(m_transport->prepareKey(), error))
             return false;
@@ -701,6 +719,12 @@ bool Game::enterRoom(std::string* error)
     m_clock = FixedTimestep(static_cast<double>(welcome.tickRate));
     TG_INFO("joined as client {}, tank {} ({} teams{})", welcome.clientId, m_session->localTankId(),
             int{welcome.teams}, welcome.friendlyFire ? ", friendly fire" : "");
+    if (m_central && m_central->signedIn() && m_serverId != 0) {
+        sendBlockList();
+        if (!m_ui.roomsOpen()) // the room's name, for friends to see
+            m_transport->send(m_session->roomListRequest(false), true);
+        m_presenceAt = -1e9;
+    }
     return true;
 }
 
@@ -991,6 +1015,8 @@ void Game::handleEvent(const SDL_Event& event)
             requestLoadout(m_defs.defaultLoadout(chassis), std::string(chassis) + " starter");
         } else if (!event.key.repeat && m_session && event.key.key == SDLK_F8) {
             openRooms();
+        } else if (!event.key.repeat && event.key.key == SDLK_F9) {
+            openFriends();
         } else if (!event.key.repeat && m_session && event.key.key == SDLK_F10) {
             m_transport->send(m_session->leaveRoom(), true);
         }
@@ -1439,7 +1465,7 @@ void Game::showChat(const net::ChatMessage& line)
 {
     const bool mine = m_session && line.fromClient == m_session->welcome().clientId && line.fromClient != 0;
     if (line.channel != net::ChatChannel::System && !mine) {
-        if (blocked(line.from))
+        if (blocked(line.from) || accountBlocked(line.from))
             return;
         if (line.filtered && m_settings.hideFiltered)
             return;
@@ -1502,10 +1528,37 @@ void Game::submitChat(const std::string& typed)
             return chatNote("/msg NAME text (names with spaces in quotes)");
         return send(net::ChatChannel::Direct, body, name);
     }
+    if (verb == "friend") {
+        const std::string name = splitName(args).first;
+        if (name.empty())
+            return chatNote("/friend NAME (F9 opens your friends)");
+        if (!m_central || !m_central->signedIn())
+            return chatNote("Sign in to have friends");
+        m_central->requestFriend(name);
+        return;
+    }
+    if (verb == "friends") {
+        openFriends();
+        return;
+    }
     if (verb == "block" || verb == "unblock") {
         const std::string name = splitName(args).first;
         if (name.empty())
             return chatNote("/" + verb + " NAME");
+        // Signed in on a server with accounts: the block is the account's,
+        // everywhere (the server enforces it too).
+        if (m_central && m_central->signedIn() && m_serverId != 0) {
+            if (verb == "block") {
+                m_central->block(name);
+                return chatNote("Blocking " + name + " on your account...");
+            }
+            const auto it = std::find_if(m_friends.blocked.begin(), m_friends.blocked.end(),
+                                         [&](const online::Person& p) { return game::sameName(p.name, name); });
+            if (it == m_friends.blocked.end())
+                return chatNote(name + " isn't blocked on your account (F9 lists your blocks)");
+            m_central->unblock(it->id);
+            return chatNote("Unblocking " + name + "...");
+        }
         auto& list = m_settings.blockedNames;
         if (verb == "block") {
             if (!blocked(name))
@@ -1535,7 +1588,8 @@ void Game::submitChat(const std::string& typed)
     }
     if (verb == "help" || verb == "?") {
         chatNote("Enter: chat to the room. /t team, /msg NAME private message, /r reply,");
-        chatNote("/block NAME, /unblock NAME, /blocks, /filter (hide or show filtered lines)");
+        chatNote("/block NAME, /unblock NAME, /blocks, /filter (hide or show filtered lines),");
+        chatNote("/friend NAME asks someone to be friends; F9 or /friends opens your friends");
         return;
     }
     chatNote("Unknown command /" + verb + " (/help lists them)");
@@ -1742,6 +1796,19 @@ void Game::handleUiActions()
             break;
         case ui::UiAction::Kind::OpenRooms:
             openRooms();
+            break;
+        case ui::UiAction::Kind::OpenFriends:
+        case ui::UiAction::Kind::FriendsClosed:
+        case ui::UiAction::Kind::FriendAdd:
+        case ui::UiAction::Kind::FriendAccept:
+        case ui::UiAction::Kind::FriendDecline:
+        case ui::UiAction::Kind::FriendSelect:
+        case ui::UiAction::Kind::FriendRemove:
+        case ui::UiAction::Kind::FriendBlock:
+        case ui::UiAction::Kind::FriendUnblock:
+        case ui::UiAction::Kind::FriendSend:
+        case ui::UiAction::Kind::FriendAppearOffline:
+            handleFriendAction(a);
             break;
         case ui::UiAction::Kind::OpenLoadout:
             toggleLoadoutScreen();
