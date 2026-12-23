@@ -6,8 +6,10 @@ signs in and joins a game server.
 **Status:** Phase 9 work, partly built. Encrypted game traffic (milestone 2)
 accounts with signing in (milestone 3, `services/central`), game servers,
 the server list and join tickets (milestone 4), and friends, account blocks
-and the seasonal DM list (milestone 5), and seasons, results and ranks
-(milestone 6) are done; moderation is still design.
+and the seasonal DM list (milestone 5), seasons, results and ranks
+(milestone 6), and moderation with its admin page and abuse limits
+(milestone 7) are done. Hosting, backups, monitoring and the incident plan
+are written up in `docs/OPERATIONS.md`, to be set up before launch.
 `PLAN.md` holds the decisions and the full security requirements; if the two
 disagree, the plan wins. Steps marked *(proposed)* fill in details the plan
 leaves open.
@@ -336,17 +338,86 @@ How it works:
   tanks (on everyone's scoreboard). Clients read `/stats/seasons`,
   `/stats/leaderboard` and `/stats/me`.
 
+## Moderation
+
+Players report each other; admins look at the reports on a private admin page
+and mute or ban accounts. Everything admins do is in an audit log.
+
+### Reports
+
+- **In a game**: `/report NAME cheating|chat|name|griefing|other [what
+  happened]`. The game server keeps each player's received chat (lines from
+  signed-in players, as said before the word filter) **in memory only, for
+  two minutes, at most 50 lines**. A report goes to the central service signed
+  by the server, with the reported player's lines that the reporter saw. The
+  service takes it only if both players got join tickets for that server in
+  the last day, keeps only the reported player's lines, and cleans them.
+- **Outside a game**: `POST /reports` with the player's access token (no chat
+  is attached).
+- Limits: 10 reports an hour per player; the same player reported again by
+  the same reporter within ten minutes counts once (and is still answered
+  "received", so it says nothing about the limit).
+- Kept: the chat in a report for **90 days**, then deleted; closed reports for
+  a year.
+
+### Mutes and bans
+
+Account-wide, timed (an end time) or until lifted, each with a reason the
+player is shown.
+
+| | Mute | Ban |
+|---|---|---|
+| Room chat and DMs on game servers | Refused, with the reason | Dropped from the server |
+| Friends chat | Refused ("muted") | Friends socket closed |
+| Signing in, refreshing, join tickets | Allowed | Refused with the reason and end time |
+
+- Game servers learn of them in **heartbeat replies**, which name the mutes
+  and bans of the players they listed; a new player brings the next heartbeat
+  forward. So a banned player is dropped within one heartbeat (30 seconds),
+  and a lifted mute ends the same way.
+- A ban deletes the account's access tokens at once. Its refresh tokens are
+  kept unused: when the ban ends or is lifted, the game signs back in by
+  itself.
+
+### The admin page
+
+- On its **own port** (`Central:AdminPort`, 5081), bound to loopback or a VPN,
+  never the internet; admins reach it through an SSH tunnel. The public port
+  answers `/admin` with 404, as does the admin port behind the proxy.
+- **Passkeys only** (WebAuthn, user verification required). The admin tool
+  adds an admin and prints a one-time link (30 minutes) for registering a
+  passkey; there are no passwords.
+- Sessions: an `HttpOnly`, `SameSite=Strict` cookie, 8 hours at most and 30
+  minutes idle. Every POST must come from the page itself (its `Origin`); a
+  strict content security policy; player text is only ever shown as text.
+- Pages: open and closed reports with their chat, account lookup with its
+  sanctions and reports, mute and ban (with a length and reason) and lift,
+  server approval, and the audit log.
+- The **audit log** has every admin sign-in (and refused one), sanction,
+  report decision, server decision, and every change made with the admin
+  tool (as `cli:USER`). Rows are only ever added.
+
+### Abuse limits
+
+Besides the per-address rate limits on every endpoint group: at most 5 new
+accounts per address a day, 10 new server keys per address a day, 10 claim
+attempts per account a day, 20 join tickets per account a minute, 20 friend
+requests an hour, and the chat limits. Per-address counts are kept in memory
+only, never stored.
+
 ## Privacy
 
 - No passwords are stored, and as little personal data as possible.
 - A game server's operator can see its players' IP addresses. Players are told
   this.
+- Chat is not kept, except the lines a report attaches (deleted after 90 days).
+  Game servers hold the last two minutes of received chat in memory for
+  reports.
+- Addresses used for abuse limits are held in memory for a day at most.
 
 ## Still open
 
 - The exact game traffic handshake (sketched in PLAN, Phase 9 milestone 2).
 - Hosting with DDoS protection that passes WSS, and UDP flood filtering for
-  game servers.
+  game servers: compared in `docs/OPERATIONS.md`, chosen at launch.
 - Exact lifetimes for access and refresh tokens.
-- How a server learns that a player was banned after they joined.
-- Which room chat and DMs, if any, are kept for moderation, and for how long.

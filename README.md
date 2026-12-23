@@ -169,6 +169,14 @@ played half of it. The rating is a skill rating (starting at 1000), with tiers
 Bronze, Silver, Gold, Platinum and Diamond after 5 placement matches; the tier
 shows beside names on the scoreboard. Stats and leaderboards (main menu or Esc
 menu) shows your season, the top 100 and past seasons.
+
+On a server with accounts, `/report NAME cheating|chat|name|griefing|other
+[what happened]` reports a player to the moderators, with their last two
+minutes of chat that you saw. Moderators mute or ban accounts (with a reason
+and usually an end time) on the central service's private admin page; a
+banned player is told why at sign-in and dropped from game servers.
+`docs/OPERATIONS.md` covers hosting, backups, monitoring and what to do after
+a leak.
 Without `--preset`, the client uses the chosen chassis' starter build, with any
 `--main/--alt/--active/--passive` overrides; the build must pass the slot rules
 (ids are the keys in `data/defs/weapons.json` and `accessories.json`). Bots cycle
@@ -284,5 +292,6 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tools/scriptc` | Script checker (`scriptc`): checks, lists and draws node-graph scripts |
 | `tests/` | Unit tests |
-| `services/central` | The central service (C# / ASP.NET Core, PostgreSQL): accounts and signing in, with its own tests and deployment files |
+| `fuzz/` | libFuzzer targets for every parser of untrusted bytes, with ASan and UBSan (`tools/fuzz.sh`, Linux) |
+| `services/central` | The central service (C# / ASP.NET Core, PostgreSQL): accounts, signing in, servers, friends, seasons and moderation (with its passkey admin page), with its own tests and deployment files |
 | `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15, RmlUi 6.3, FreeType 2.15.0, libsodium 1.0.23, Mbed TLS 4.3.0, IXWebSocket 13.0.0 (see each `TANKGAME.md` for trims and patches) |

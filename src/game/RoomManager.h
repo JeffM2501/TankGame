@@ -46,6 +46,7 @@
 
 #include "game/Chat.h"
 #include "game/DmContacts.h"
+#include "game/Moderation.h"
 #include "game/ServerRoom.h"
 #include "net/Ticket.h"
 #include "sim/Defs.h"
@@ -54,6 +55,7 @@
 #include "core/WorkerPool.h"
 
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -197,6 +199,14 @@ public:
     [[nodiscard]] std::vector<std::int64_t> accounts() const;
     void setRankTiers(std::map<std::int64_t, std::uint8_t> tiers);
     [[nodiscard]] std::vector<MatchResult> takeResults();
+
+    // Moderation (Phase 9 milestone 7): the mutes and bans the account
+    // service names for players here (from heartbeat replies; each set
+    // replaces the last). Banned players are dropped, with the reason;
+    // muted ones can't chat. Reports from players (/report) wait in
+    // takeReports() for the account service.
+    void setSanctions(SanctionMap sanctions);
+    [[nodiscard]] std::vector<PlayerReport> takeReports() { return std::exchange(m_reports, {}); }
     void onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes);
 
     // Advances every room one tick, in parallel; first opens player rooms
@@ -241,6 +251,8 @@ private:
         RateLimiter chat;                // messages per second, kept across rooms
         std::uint64_t mutedUntil = 0;    // tick; UINT64_MAX until unmuted
         std::set<std::int64_t> blocked;  // accounts this player blocks (BlockList)
+        std::deque<SeenLine> seen;       // chat lines it was sent lately, from signed-in players
+        std::uint64_t nextReport = 0;    // tick its next report may come
     };
 
     void handleRoomPacket(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes);
@@ -255,7 +267,13 @@ private:
     void refuse(std::uint32_t clientId, std::uint32_t roomId, const std::string& reason);
     void sendList(std::uint32_t clientId, Client& client, bool onlyIfChanged);
     void handleChat(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes);
-    void sendChat(std::uint32_t clientId, const net::ChatMessage& message);
+    // `said`: the text before the filter, kept a while in case the receiver
+    // reports the sender (empty: a system line, not kept).
+    void sendChat(std::uint32_t clientId, const net::ChatMessage& message, std::string_view said = {});
+    void handleReport(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes);
+    [[nodiscard]] std::int64_t unixNow() const;
+    // The account's ban or mute, if one is in force.
+    [[nodiscard]] const Sanction* sanction(std::int64_t account, bool ban) const;
     void tellClient(std::uint32_t clientId, const std::string& text); // a system line to one client
     void announce(std::size_t room, const std::string& text, std::uint32_t except = 0);
     // A unique, clean, filtered name for a newcomer.
@@ -277,6 +295,8 @@ private:
     DmContacts m_contacts;
     bool m_contactsChanged = false;
     std::map<std::int64_t, std::uint8_t> m_tiers; // by account
+    SanctionMap m_sanctions;                      // by account
+    std::vector<PlayerReport> m_reports;
     std::uint64_t m_ticks = 0;
     WorkerPool m_pool;
 

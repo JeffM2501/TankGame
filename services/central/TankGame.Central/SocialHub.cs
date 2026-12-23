@@ -18,7 +18,8 @@ namespace TankGame.Central;
 //                   {"type":"chat","from":N,"name":"...","text":"..."}
 //                   {"type":"chat_sent","to":N,"text":"..."}
 //                   {"type":"chat_refused","to":N,"reason":"offline|not_friends|too_fast|empty"}
-public sealed class SocialHub(SocialStore store, ServerStore servers, CentralOptions options, ILogger<SocialHub> logger)
+public sealed class SocialHub(SocialStore store, ServerStore servers, ModerationStore moderation,
+                              CentralOptions options, ILogger<SocialHub> logger)
 {
     public const int MaxMessageBytes = 4096;
     public const int MaxConnectionsPerAccount = 4;
@@ -289,6 +290,8 @@ public sealed class SocialHub(SocialStore store, ServerStore servers, CentralOpt
             refused = "too_fast";
         else if (text.Length == 0)
             refused = "empty";
+        else if (await moderation.LiveAsync(connection.Account.Id, "mute", cancel) is not null)
+            refused = "muted";
         else if (to == connection.Account.Id || !await store.AreFriendsAsync(connection.Account.Id, to, cancel))
             refused = "not_friends";
         else if (!IsOnline(to))
@@ -341,16 +344,43 @@ public sealed class SocialHub(SocialStore store, ServerStore servers, CentralOpt
         }
     }
 
-    private static async Task CloseAsync(Connection connection, WebSocketCloseStatus status, string why)
+    // A ban: the account's sockets close now (its tokens already stopped working).
+    public async Task DisconnectAsync(long accountId, string why)
     {
-        await connection.SendLock.WaitAsync();
+        List<Connection> targets;
+        lock (_lock)
+        {
+            targets = _connections.TryGetValue(accountId, out var list) ? [.. list] : [];
+        }
+        foreach (var target in targets)
+            await CloseAsync(target, WebSocketCloseStatus.PolicyViolation, why, fromOutside: true);
+    }
+
+    // Closes a socket, waiting at most five seconds on a slow client. From
+    // outside its receive loop (a ban), it only sends the close frame: the
+    // loop, still reading, sees the reply and ends.
+    private static async Task CloseAsync(Connection connection, WebSocketCloseStatus status, string why,
+                                         bool fromOutside = false)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await connection.SendLock.WaitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            connection.Socket.Abort();
+            return;
+        }
         try
         {
             if (connection.Socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
-                await connection.Socket.CloseAsync(status, why, CancellationToken.None);
+                await (fromOutside ? connection.Socket.CloseOutputAsync(status, why, timeout.Token)
+                                   : connection.Socket.CloseAsync(status, why, timeout.Token));
         }
-        catch (Exception e) when (e is WebSocketException or ObjectDisposedException)
+        catch (Exception e) when (e is WebSocketException or ObjectDisposedException or OperationCanceledException)
         {
+            connection.Socket.Abort();
         }
         finally
         {

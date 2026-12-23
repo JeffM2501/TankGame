@@ -691,4 +691,46 @@ std::optional<ChatMessage> decodeChatMessage(std::span<const std::uint8_t> packe
     return finish(in, std::move(msg));
 }
 
+namespace {
+constexpr const char* kReportCategories[] = {"cheating", "chat", "name", "griefing", "other"};
+}
+
+const char* reportCategoryId(ReportCategory category)
+{
+    const auto i = static_cast<std::size_t>(category);
+    return i < std::size(kReportCategories) ? kReportCategories[i] : "other";
+}
+
+std::optional<ReportCategory> parseReportCategory(std::string_view id)
+{
+    for (std::size_t i = 0; i < std::size(kReportCategories); ++i)
+        if (id == kReportCategories[i])
+            return static_cast<ReportCategory>(i);
+    return std::nullopt;
+}
+
+std::vector<std::uint8_t> encode(const ReportPlayer& msg)
+{
+    BinaryWriter out = begin(MessageType::ReportPlayer);
+    out.writeString(msg.name.substr(0, kMaxPlayerNameLength * 4));
+    out.writeU8(static_cast<std::uint8_t>(msg.category));
+    out.writeString(msg.details.substr(0, kMaxReportDetails));
+    return out.data();
+}
+
+std::optional<ReportPlayer> decodeReportPlayer(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::ReportPlayer))
+        return std::nullopt;
+    ReportPlayer msg;
+    msg.name = in.readString(kMaxPlayerNameLength * 4);
+    const std::uint8_t category = in.readU8();
+    if (category > static_cast<std::uint8_t>(ReportCategory::Other))
+        return std::nullopt;
+    msg.category = static_cast<ReportCategory>(category);
+    msg.details = in.readString(kMaxReportDetails);
+    return finish(in, std::move(msg));
+}
+
 } // namespace tg::net

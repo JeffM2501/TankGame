@@ -1173,6 +1173,40 @@ to fit the ticket design above). Game traffic is encrypted with
    an outside review of sign-in, tickets and the handshake before anything
    goes public. Hosting (DDoS protection that passes WSS, UDP flood
    filtering) is chosen here.
+   *Done (code; the operations are written up for launch):* players report
+   others in a game with `/report NAME CATEGORY [details]` (protocol 18,
+   `ReportPlayer`); the game server keeps each player's received chat in
+   memory for two minutes (50 lines at most) and sends the report, signed,
+   to `/servers/reports` with the reported player's lines that the reporter
+   saw. The service takes it only if both players had tickets for that
+   server in the last day, keeps only those lines (90 days), and limits
+   reports to 10 an hour per player, counting a repeat within ten minutes
+   once; `/reports` takes reports from outside a game. Mutes and bans are
+   account-wide, timed or until lifted, with a reason the player sees: a
+   ban deletes the account's access tokens, refuses refresh (`403 banned`,
+   with the reason and end time, shown by the client), sign-in, tickets and
+   friends, and closes the friends socket; a mute refuses friends chat.
+   Heartbeat replies name the mutes and bans of the server's players, so
+   game servers drop banned players and silence muted ones within one
+   heartbeat. Admins use a private admin page on its own port (loopback,
+   reached by SSH tunnel), signed in with a passkey (WebAuthn, Fido2NetLib)
+   enrolled through a one-time link from `tankgame-admin add-admin`; it
+   lists reports with their chat, looks up accounts, mutes, bans and lifts,
+   decides on servers and shows the audit log, which records every admin
+   and admin-tool action. Abuse limits: 5 sign-ups and 10 server
+   applications per address a day (kept in memory only), 10 claim attempts
+   per account a day and 20 join tickets per account a minute, beside the
+   existing rate limits. Fuzzing: `fuzz/` has libFuzzer targets for every
+   message, a server's whole packet handling, the handshake, snapshots,
+   tickets, maps and models, built with ASan and UBSan throughout
+   (`premake5 --fuzz`, `tools/fuzz.sh`), run in CI on each push. CI also
+   runs the service tests against PostgreSQL, fails on vulnerable NuGet
+   packages and scans for secrets (gitleaks); Dependabot updates NuGet and
+   actions. `docs/OPERATIONS.md` compares hosting, and has the encrypted
+   off-site backup and restore runbook, monitoring and alerts, the leaked
+   key and breach plans (`rotate-ticket-key --now` added for a leak) and
+   the launch checklist: staging attacks and the outside review happen
+   there, before anything goes public.
 
 *Not in Phase 9:* voice chat, clans, match history pages, a web site for
 accounts, and the web client (it waits for SDL's WebGPU backend).

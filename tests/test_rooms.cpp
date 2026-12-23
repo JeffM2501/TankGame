@@ -1192,3 +1192,135 @@ TEST_CASE("Finished matches are reported with each signed-in player's part, and 
     CHECK(json.at("players")[0].at("ticket_id").get<std::string>().size() == 32);
     CHECK(json.at("team_scores").size() == 1);
 }
+
+TEST_CASE("Moderation: bans drop players, mutes silence them, and reports carry the reported player's chat")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(twoRooms(), &error), error);
+    TicketedServer server(rooms);
+    constexpr std::int64_t kNow = TicketedServer::kNow;
+    auto ann = ticketed(rooms, server, 1, 101, "Ann", "Free for all");
+    auto bo = ticketed(rooms, server, 2, 102, "Bo", "Free for all");
+    auto cy = ticketed(rooms, server, 3, 103, "Cy", "Lobby");
+    std::vector<Player*> all = {ann.get(), bo.get(), cy.get()};
+    pump(rooms, all, 2);
+    for (Player* p : all)
+        p->session.takeChat();
+
+    // Bo says things; Ann reports him (by name, any case). Only Bo's lines
+    // go with it, as said (before the filter), and only Ann's account and his.
+    bo->send(bo->session.chatSend(net::ChatChannel::Room, "first"));
+    ann->send(ann->session.chatSend(net::ChatChannel::Room, "stop it"));
+    bo->send(bo->session.chatSend(net::ChatChannel::Direct, "no", "Ann"));
+    pump(rooms, all);
+    ann->send(net::encode(net::ReportPlayer{"bo", net::ReportCategory::Chat, "  rude \x07 all game "}));
+    pump(rooms, all);
+    CHECK(systemSaid(*ann, "your report about Bo went to the moderators"));
+    auto reports = rooms.takeReports();
+    REQUIRE(reports.size() == 1);
+    CHECK(reports[0].reporter == 101);
+    CHECK(reports[0].reported == 102);
+    CHECK(reports[0].category == net::ReportCategory::Chat);
+    CHECK(reports[0].details == "rude all game");
+    REQUIRE(reports[0].chat.size() == 2);
+    CHECK(reports[0].chat[0].text == "first");
+    CHECK(reports[0].chat[0].channel == "room");
+    CHECK(reports[0].chat[1].channel == "dm");
+    CHECK(reports[0].chat[1].fromAccount == 102);
+    CHECK(reports[0].chat[1].at == kNow);
+    const auto json = nlohmann::json::parse(playerReportJson(reports[0]));
+    CHECK(json["category"] == "chat");
+    CHECK(json["chat"].size() == 2);
+    CHECK(json["chat"][0]["from"] == 102);
+
+    // Not straight after the last one; not oneself; not someone absent.
+    ann->send(net::encode(net::ReportPlayer{"Cy", net::ReportCategory::Other, ""}));
+    pump(rooms, all);
+    CHECK(systemSaid(*ann, "wait a moment"));
+    pump(rooms, all, static_cast<int>(15 * sim::kTickRate));
+    for (Player* p : all)
+        p->session.takeChat();
+    ann->send(net::encode(net::ReportPlayer{"Ann", net::ReportCategory::Other, ""}));
+    pump(rooms, all);
+    CHECK(systemSaid(*ann, "That's you"));
+    ann->send(net::encode(net::ReportPlayer{"Dee", net::ReportCategory::Other, ""}));
+    pump(rooms, all);
+    CHECK(systemSaid(*ann, "No one named 'Dee'"));
+    // Cy, in another room, can be reported (with no chat of his seen).
+    ann->send(net::encode(net::ReportPlayer{"Cy", net::ReportCategory::Cheating, ""}));
+    pump(rooms, all);
+    reports = rooms.takeReports();
+    REQUIRE(reports.size() == 1);
+    CHECK(reports[0].chat.empty());
+
+    // Muted by the moderators: Ann's chat goes nowhere, and she is told why.
+    SanctionMap sanctions;
+    sanctions[101].mute = Sanction{"Spam", kNow + 3600};
+    rooms.setSanctions(sanctions);
+    for (Player* p : all)
+        p->session.takeChat();
+    ann->send(ann->session.chatSend(net::ChatChannel::Room, "hello?"));
+    pump(rooms, all);
+    CHECK(systemSaid(*ann, "You are muted for 1 more hour: Spam"));
+    CHECK(directOf(*bo).empty());
+    // Lifted (the next heartbeat no longer names it): heard again.
+    rooms.setSanctions({});
+    ann->send(ann->session.chatSend(net::ChatChannel::Room, "hello"));
+    pump(rooms, all);
+    CHECK(directOf(*bo).size() == 1);
+    // A mute that has run out doesn't count.
+    sanctions[101].mute = Sanction{"Spam", kNow - 1};
+    rooms.setSanctions(sanctions);
+    ann->send(ann->session.chatSend(net::ChatChannel::Room, "again"));
+    pump(rooms, all);
+    CHECK(directOf(*bo).size() == 1);
+
+    // Banned: Bo is dropped, told why; he can't come back while it lasts.
+    sanctions.clear();
+    sanctions[102].ban = Sanction{"Cheating", 0};
+    rooms.setSanctions(sanctions);
+    bool dropped = false;
+    for (const auto& p : rooms.takeOutgoing())
+        if (p.clientId == 2 && p.disconnectAfter && net::peekType(p.bytes) == net::MessageType::Reject)
+            dropped = net::decodeReject(p.bytes)->reason == "You are banned until it is lifted: Cheating";
+    CHECK(dropped);
+    const auto accounts = rooms.accounts();
+    CHECK(std::find(accounts.begin(), accounts.end(), 102) == accounts.end());
+    rooms.onDisconnect(2);
+    auto again = ticketed(rooms, server, 4, 102, "Bo", "Free for all");
+    pump(rooms, {again.get()});
+    CHECK(again->session.state() == ClientSession::State::Rejected);
+    CHECK(again->session.rejectReason() == "You are banned until it is lifted: Cheating");
+}
+
+TEST_CASE("Moderation: reports round-trip, sanctions parse, and how long they last reads well")
+{
+    const net::ReportPlayer report{"Some One", net::ReportCategory::Griefing, "blocked the spawn"};
+    const auto bytes = net::encode(report);
+    CHECK(net::decodeReportPlayer(bytes) == report);
+    CHECK_FALSE(net::decodeReportPlayer(std::span(bytes).first(bytes.size() - 1)));
+    auto bad = bytes;
+    const auto other = net::encode(net::ReportPlayer{report.name, net::ReportCategory::Cheating, report.details});
+    const auto at = std::mismatch(bad.begin(), bad.end(), other.begin()).first;
+    REQUIRE(at != bad.end());
+    *at = 9; // no such category
+    CHECK_FALSE(net::decodeReportPlayer(bad));
+    CHECK(net::parseReportCategory("cheating") == net::ReportCategory::Cheating);
+    CHECK_FALSE(net::parseReportCategory("rudeness"));
+
+    const auto parsed = parseSanctions(
+        R"({"7":{"ban":{"reason":"Cheating","until":0}},"8":{"mute":{"reason":"Spam","until":1900000600}},)"
+        R"("x":{"ban":{}},"9":"no","10":{}})");
+    REQUIRE(parsed.size() == 2);
+    CHECK(parsed.at(7).ban == Sanction{"Cheating", 0});
+    CHECK_FALSE(parsed.at(7).mute);
+    CHECK(parsed.at(8).mute == Sanction{"Spam", 1900000600});
+    CHECK(parseSanctions("not json").empty());
+
+    constexpr std::int64_t now = 1'900'000'000;
+    CHECK(describeUntil({"", 0}, now) == "until it is lifted");
+    CHECK(describeUntil({"", now + 30}, now) == "for 1 more minute");
+    CHECK(describeUntil({"", now + 3 * 3600}, now) == "for 3 more hours");
+    CHECK(describeUntil({"", now + 7 * 86400}, now) == "for 7 more days");
+}

@@ -1,0 +1,16 @@
+# Weekly update pull requests for the central service's NuGet packages and
+# the CI actions. The C++ libraries are vendored: docs/OPERATIONS.md,
+# "Dependencies", has the monthly check for those.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /services/central
+    schedule:
+      interval: weekly
+    groups:
+      aspnetcore:
+        patterns: ["Microsoft.*", "System.*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

@@ -5,7 +5,9 @@
 // the first time), sends signed heartbeats that keep it in the server list,
 // and fetches the keys join tickets are signed with. Milestone 6 adds match
 // results (signed, retried for a while) and players' rank tiers, which come
-// back in heartbeat replies. docs/CENTRAL_SERVICES.md,
+// back in heartbeat replies. Milestone 7 adds players' reports (sent like
+// results) and the mutes and bans of players here, also in heartbeat
+// replies. docs/CENTRAL_SERVICES.md,
 // "Game servers", has the flow; services/central has the other side.
 //
 // Everything runs on one worker thread; the game loop hands it the latest
@@ -70,6 +72,15 @@ public:
     // A finished match (JSON, game::matchReportJson), sent signed; retried
     // while the service can't be reached, for up to ten minutes.
     void reportResult(std::string body);
+    // A player's report (JSON, game::playerReportJson), sent and retried like results.
+    void reportPlayer(std::string body);
+    // The "sanctions" object (JSON; game::parseSanctions reads it) from the
+    // latest heartbeat reply, if new.
+    [[nodiscard]] std::optional<std::string> takeSanctions()
+    {
+        const std::lock_guard lock(m_mutex);
+        return std::exchange(m_sanctions, std::nullopt);
+    }
     // The players' rank tiers from the latest heartbeat reply, if new.
     [[nodiscard]] std::optional<std::map<std::int64_t, std::uint8_t>> takeTiers()
     {
@@ -103,7 +114,9 @@ private:
     void sendResults();
     long long nextTime();
 
+    void queue(const char* path, std::string body);
     struct PendingResult {
+        const char* path = ""; // /servers/results or /servers/reports
         std::string body;
         std::chrono::steady_clock::time_point first, next;
     };
@@ -121,6 +134,7 @@ private:
     std::vector<std::int64_t> m_beatAccounts; // as last sent
     std::deque<PendingResult> m_results;
     std::optional<std::map<std::int64_t, std::uint8_t>> m_tiers;
+    std::optional<std::string> m_sanctions;
     std::optional<std::map<std::uint32_t, net::PublicKey>> m_newKeys;
     std::map<std::uint32_t, net::PublicKey> m_keys; // worker thread
     std::string m_lastStatus;                        // worker thread: logged when it changes

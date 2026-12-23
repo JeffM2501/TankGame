@@ -36,6 +36,7 @@ enum class MessageType : std::uint8_t {
     ChatSend = 20,        // client -> server, reliable: a chat line for the room, the team or one player
     ChatMessage = 21,     // server -> client, reliable: a chat line (or a system line) to show
     BlockList = 22,       // client -> server, reliable: the accounts this player blocks (servers with accounts)
+    ReportPlayer = 23,    // client -> server, reliable: report a player to the moderators (servers with accounts)
 };
 
 // A tank build as part ids (validated by the server against the game data).
@@ -299,6 +300,21 @@ struct BlockList {
     bool operator==(const BlockList&) const = default;
 };
 
+// A report about another player on the server (/report NAME CATEGORY
+// [DETAILS]). The server sends it to the account service with the reported
+// player's recent chat that this player saw.
+enum class ReportCategory : std::uint8_t { Cheating = 0, Chat = 1, Name = 2, Griefing = 3, Other = 4 };
+inline constexpr std::size_t kMaxReportDetails = 500; // bytes, as the service keeps them
+[[nodiscard]] const char* reportCategoryId(ReportCategory category); // "cheating", ...
+[[nodiscard]] std::optional<ReportCategory> parseReportCategory(std::string_view id);
+struct ReportPlayer {
+    std::string name; // the player, as named on this server
+    ReportCategory category = ReportCategory::Other;
+    std::string details;
+
+    bool operator==(const ReportPlayer&) const = default;
+};
+
 std::optional<MessageType> peekType(std::span<const std::uint8_t> packet);
 
 std::vector<std::uint8_t> encode(const Hello& msg);
@@ -345,5 +361,7 @@ std::vector<std::uint8_t> encode(const BlockList& msg);
 std::optional<BlockList> decodeBlockList(std::span<const std::uint8_t> packet);
 std::vector<std::uint8_t> encode(const ChatMessage& msg);
 std::optional<ChatMessage> decodeChatMessage(std::span<const std::uint8_t> packet);
+std::vector<std::uint8_t> encode(const ReportPlayer& msg);
+std::optional<ReportPlayer> decodeReportPlayer(std::span<const std::uint8_t> packet);
 
 } // namespace tg::net

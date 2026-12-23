@@ -40,3 +40,62 @@ jobs:
         run: make -C build config=release -j"$(nproc)"
       - name: Test
         run: bin/linux-Release/tests
+
+  # Every message, the handshake, snapshots, tickets, and the map and model
+  # parsers, under libFuzzer with the address and undefined-behaviour
+  # sanitizers (fuzz/README.md). A crash keeps its input as an artifact.
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install clang
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Fuzz (60 seconds a target)
+        run: bash tools/fuzz.sh 60
+      - name: Keep crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes
+          path: build/fuzz/crash-*
+
+  # The central service's tests, against a throwaway PostgreSQL, and a check
+  # for NuGet packages with known vulnerabilities.
+  services:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: tankgame_test
+          POSTGRES_PASSWORD: throwaway-ci-database
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test
+        working-directory: services/central
+        env:
+          TANKGAME_TEST_DB: Host=127.0.0.1;Port=5432;Username=tankgame_test;Password=throwaway-ci-database;Database=postgres
+        run: dotnet test
+      - name: No vulnerable packages
+        working-directory: services/central
+        run: |
+          dotnet list package --vulnerable --include-transitive | tee vulnerable.txt
+          ! grep -q "has the following vulnerable packages" vulnerable.txt
+
+  # Secrets committed by mistake (keys, tokens, connection strings).
+  secrets:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TankGame admin</title>
+<link rel="stylesheet" href="/admin/admin.css">
+<script src="/admin/admin.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>TankGame admin</h1>
+  <nav id="tabs" hidden>
+    <button data-tab="reports" class="on">Reports</button>
+    <button data-tab="accounts">Accounts</button>
+    <button data-tab="servers">Servers</button>
+    <button data-tab="audit">Audit log</button>
+  </nav>
+  <span id="who"></span>
+  <button id="sign-out" hidden>Sign out</button>
+</header>
+
+<main>
+  <section id="signed-out" hidden>
+    <p>Sign in with your passkey.</p>
+    <button id="sign-in" class="primary">Sign in with a passkey</button>
+    <div id="enrol" hidden>
+      <h2>Add a passkey</h2>
+      <p>This link adds a passkey to your admin account. It works once, for 30 minutes.</p>
+      <button id="enrol-button" class="primary">Add a passkey</button>
+    </div>
+  </section>
+
+  <section id="reports" class="tab" hidden>
+    <div class="bar">
+      <label><input type="radio" name="report-status" value="open" checked> Open</label>
+      <label><input type="radio" name="report-status" value="closed"> Closed</label>
+      <button id="reports-refresh">Refresh</button>
+    </div>
+    <div id="report-list"></div>
+  </section>
+
+  <section id="accounts" class="tab" hidden>
+    <form id="account-search" class="bar">
+      <input id="account-q" placeholder="Account id or display name" maxlength="64" autocomplete="off">
+      <button type="submit">Look up</button>
+    </form>
+    <div id="account-view"></div>
+  </section>
+
+  <section id="servers" class="tab" hidden>
+    <div class="bar">
+      <select id="server-status">
+        <option value="">All</option>
+        <option value="pending" selected>Pending</option>
+        <option value="approved">Approved</option>
+        <option value="unclaimed">Unclaimed</option>
+        <option value="refused">Refused</option>
+        <option value="revoked">Revoked</option>
+      </select>
+      <button id="servers-refresh">Refresh</button>
+    </div>
+    <div id="server-list"></div>
+  </section>
+
+  <section id="audit" class="tab" hidden>
+    <div id="audit-list"></div>
+    <button id="audit-more">Older</button>
+  </section>
+
+  <p id="message" role="status"></p>
+</main>
+</body>
+</html>

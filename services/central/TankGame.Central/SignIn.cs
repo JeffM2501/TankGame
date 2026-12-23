@@ -21,6 +21,7 @@ public static class SignIn
 {
     public sealed record TokenResponse(string AccessToken, string RefreshToken, int ExpiresIn, string TokenType = "Bearer");
     public sealed record ErrorResponse(string Error);
+    public sealed record BannedResponse(string Error, string Reason, long Until);
 
     public static void Map(WebApplication app, bool fakeProvider)
     {
@@ -52,6 +53,7 @@ public static class SignIn
         });
 
         auth.MapGet("/callback/{provider}", async (string provider, HttpContext http, AccountStore store,
+                                                   ModerationStore moderation, AbuseLimits limits,
                                                    CentralOptions options,
                                                    Dictionary<string, IIdentityProvider> providers,
                                                    ILogger<AccountStore> logger, CancellationToken cancel) =>
@@ -71,16 +73,33 @@ public static class SignIn
                                               pending.ProviderPkce, cancel);
             if (who is null)
                 return Results.Redirect(back + "&error=provider_refused");
-            var account = await store.FindOrCreateAsync(provider, who.Subject, who.SuggestedName, cancel);
+            var address = AbuseLimits.Address(http);
+            var (account, signUpRefused) = await store.FindOrCreateAsync(
+                provider, who.Subject, who.SuggestedName,
+                () => limits.TryTake("sign-up", address, options.SignUpsPerAddressPerDay, TimeSpan.FromDays(1)),
+                cancel);
+            if (signUpRefused)
+            {
+                logger.LogWarning("Too many new accounts from one address today: refused another");
+                return Results.Redirect(back + "&error=too_many_accounts");
+            }
             if (account is null)
                 return Results.Redirect(back + "&error=account_unavailable");
+            // Banned: the game shows why, and until when (0: until lifted).
+            if (await moderation.LiveAsync(account.Id, "ban", cancel) is { } ban)
+            {
+                logger.LogInformation("Account {Account} is banned: sign-in refused", account.Id);
+                return Results.Redirect(back + "&error=banned&until=" + ban.Until + "&reason=" +
+                                        Uri.EscapeDataString(ban.Reason));
+            }
             var oneTime = await store.CreateSignInCodeAsync(account.Id, pending.CodeChallenge, pending.RedirectUri,
                                                             cancel);
             logger.LogInformation("Account {Account} signed in with {Provider}", account.Id, provider);
             return Results.Redirect(back + "&code=" + Uri.EscapeDataString(oneTime));
         });
 
-        auth.MapPost("/token", async (IFormCollection form, AccountStore store, CancellationToken cancel) =>
+        auth.MapPost("/token", async (IFormCollection form, AccountStore store, ModerationStore moderation,
+                                      CancellationToken cancel) =>
         {
             string? code = Field(form, "code"), verifier = Field(form, "code_verifier"),
                     redirect = Field(form, "redirect_uri"), refresh = Field(form, "refresh_token");
@@ -93,9 +112,14 @@ public static class SignIn
                     await store.RefreshAsync(refresh, cancel),
                 _ => null,
             };
-            return tokens is null
-                ? Results.Json(new ErrorResponse("invalid_grant"), statusCode: 400)
-                : Results.Json(new TokenResponse(tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresIn));
+            if (tokens is not null)
+                return Results.Json(new TokenResponse(tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresIn));
+            // A good refresh token refused because its account is banned: say so,
+            // with the reason and the end (0: until lifted).
+            if (refresh is { Length: > 0 and <= 128 } && await store.RefreshAccountAsync(refresh, cancel) is { } id &&
+                await moderation.LiveAsync(id, "ban", cancel) is { } ban)
+                return Results.Json(new BannedResponse("banned", ban.Reason, ban.Until), statusCode: 403);
+            return Results.Json(new ErrorResponse("invalid_grant"), statusCode: 400);
         }).DisableAntiforgery();
 
         auth.MapPost("/sign-out", async (IFormCollection form, AccountStore store, CancellationToken cancel) =>

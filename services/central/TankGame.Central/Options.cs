@@ -31,6 +31,8 @@ public sealed class CentralOptions
 
     // Sign-in requests per minute from one address.
     public int SignInPerMinute { get; set; } = 30;
+    // New accounts a day from one address (Phase 9 milestone 7).
+    public int SignUpsPerAddressPerDay { get; set; } = 5;
 
     // Game servers (Phase 9 milestone 4).
     public int TicketSeconds { get; set; } = 60;        // a join ticket's life
@@ -39,6 +41,9 @@ public sealed class CentralOptions
     public int ListedSeconds { get; set; } = 90;        // listed this long after a heartbeat
     public int ServerRequestsPerMinute { get; set; } = 120; // signed server requests from one address
     public int JoinsPerMinute { get; set; } = 60;       // join requests from one address
+    public int JoinsPerAccountPerMinute { get; set; } = 20;          // join tickets one account may ask for
+    public int ServerApplicationsPerAddressPerDay { get; set; } = 10; // new server keys from one address
+    public int ClaimsPerAccountPerDay { get; set; } = 10;            // claim tries (good or bad) from one account
     public int SocialRequestsPerMinute { get; set; } = 120;  // friends requests from one address
     public int FriendRequestsPerHour { get; set; } = 20;     // friend requests one account may send
     public int SocialMessagesPer10Seconds { get; set; } = 40; // anything on the friends socket
@@ -47,6 +52,16 @@ public sealed class CentralOptions
     // Results and ranks (Phase 9 milestone 6).
     public int PlacementMatches { get; set; } = 5;       // matches before a player is ranked
     public int StatsRequestsPerMinute { get; set; } = 120; // stats and leaderboard requests from one address
+    // The admin page (Phase 9 milestone 7). Off unless AdminOrigin is set.
+    // It answers only on AdminPort, which must be one of the addresses the
+    // service listens on (ASPNETCORE_URLS) and bound to loopback or a VPN,
+    // never the internet; admins reach it through an SSH tunnel. AdminOrigin
+    // is the address their browser uses (WebAuthn needs a name, not an IP:
+    // http://localhost:5081 through a tunnel).
+    public string AdminOrigin { get; set; } = "";
+    public int AdminPort { get; set; } = 5081;
+    public int AdminSessionHours { get; set; } = 8;
+    public int AdminIdleMinutes { get; set; } = 30;
     // Development and tests only (refused elsewhere, like FakeProvider):
     // approve servers as soon as they are claimed, and let them be on
     // private or loopback addresses.

@@ -11,7 +11,9 @@
 #include <nlohmann/json.hpp>
 #include <sodium.h>
 
+#include <charconv>
 #include <chrono>
+#include <format>
 
 namespace tg::online {
 
@@ -255,6 +257,33 @@ void CentralClient::doProviders()
     emit(std::move(event));
 }
 
+namespace {
+
+// What a banned player is told: why, and until when.
+std::string bannedText(const std::string& reason, long long until)
+{
+    std::string when = "until it is lifted";
+    if (until > 0) {
+        const std::chrono::sys_seconds t{std::chrono::seconds(until)};
+        when = std::format("until {:%Y-%m-%d %H:%M} UTC", t);
+    }
+    return "This account is banned " + when + (reason.empty() ? std::string(".") : ": " + reason);
+}
+
+// A 403 from the token endpoint saying the account is banned, as text; empty if it isn't one.
+std::string bannedAnswer(const ix::HttpResponsePtr& response)
+{
+    if (response->statusCode != 403)
+        return {};
+    const auto json = nlohmann::json::parse(response->body, nullptr, false);
+    if (!json.is_object() || json.value("error", std::string()) != "banned")
+        return {};
+    return bannedText(json.contains("reason") && json["reason"].is_string() ? json["reason"].get<std::string>() : "",
+                      json.contains("until") && json["until"].is_number_integer() ? json["until"].get<long long>() : 0);
+}
+
+} // namespace
+
 void CentralClient::doResume()
 {
     if (!m_config.rememberSession)
@@ -270,6 +299,12 @@ void CentralClient::doResume()
         TG_INFO("the saved sign-in is no longer valid");
         m_store.remove();
         emit({CentralEvent::Kind::SignedOut, "Your saved sign-in has expired. Sign in again.", {}, {}});
+        return;
+    }
+    if (const std::string banned = bannedAnswer(response); !banned.empty()) {
+        // Kept: it works again when the ban ends.
+        TG_INFO("the saved sign-in's account is banned");
+        emit({CentralEvent::Kind::SignedOut, banned, {}, {}});
         return;
     }
     if (response->statusCode != 200 || !takeTokens(response->body, &error) || !fetchAccount(&error)) {
@@ -360,9 +395,15 @@ void CentralClient::doSignIn(const std::string& provider)
         return;
     }
     if (const auto error = query.find("error"); error != query.end()) {
+        long long until = 0;
+        if (const auto u = query.find("until"); u != query.end())
+            std::from_chars(u->second.data(), u->second.data() + u->second.size(), until);
         emit({CentralEvent::Kind::Failed,
               error->second == "access_denied" ? "Sign-in was cancelled at the provider"
-                                               : "Sign-in failed (" + error->second + ")",
+              : error->second == "banned"      ? bannedText(query.contains("reason") ? query["reason"] : "", until)
+              : error->second == "too_many_accounts"
+                  ? "Too many new accounts were made from your address today: try again tomorrow"
+                  : "Sign-in failed (" + error->second + ")",
               {}, {}});
         return;
     }
@@ -469,6 +510,15 @@ bool CentralClient::renewAccess()
         stopSocial();
         forget();
         emit({CentralEvent::Kind::SignedOut, "Your sign-in has expired. Sign in again.", {}, {}});
+        return false;
+    }
+    if (const std::string banned = bannedAnswer(renewed); !banned.empty()) {
+        // Signed out, but the saved sign-in is kept: it works again when the ban ends.
+        stopSocial();
+        m_accessToken.clear();
+        m_refreshToken.clear();
+        m_signedIn = false;
+        emit({CentralEvent::Kind::SignedOut, banned, {}, {}});
         return false;
     }
     return renewed->statusCode == 200 && takeTokens(renewed->body, &why);

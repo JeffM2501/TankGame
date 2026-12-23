@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Fido2" Version="4.3.3" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
     <PackageReference Include="NSec.Cryptography" Version="26.4.0" />
   </ItemGroup>
@@ -17,6 +18,8 @@
   <ItemGroup>
     <!-- Numbered SQL files, applied in order at start-up (see Database.cs). -->
     <EmbeddedResource Include="Migrations\*.sql" />
+    <!-- The admin page (AdminApi.cs). -->
+    <EmbeddedResource Include="AdminPage\*" />
   </ItemGroup>
 
 </Project>

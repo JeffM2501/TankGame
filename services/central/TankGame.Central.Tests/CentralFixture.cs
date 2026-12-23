@@ -65,7 +65,14 @@ public sealed class CentralFixture : IAsyncLifetime
             web.UseSetting("Central:JoinsPerMinute", "100000");
             web.UseSetting("Central:SocialRequestsPerMinute", "100000");
             web.UseSetting("Central:StatsRequestsPerMinute", "100000");
+            web.UseSetting("Central:SignUpsPerAddressPerDay", "100000");
+            web.UseSetting("Central:JoinsPerAccountPerMinute", "100000");
+            web.UseSetting("Central:ServerApplicationsPerAddressPerDay", "100000");
+            web.UseSetting("Central:ClaimsPerAccountPerDay", "100000");
             web.UseSetting("Central:TicketKeyReloadSeconds", "1");
+            // The admin page: the test server's connections have no local port.
+            web.UseSetting("Central:AdminOrigin", "http://localhost:5081");
+            web.UseSetting("Central:AdminPort", "0");
             web.UseSetting("Central:AllowPrivateAddresses", "true"); // the test game servers are on 127.0.0.1
         });
         _ = Factory.Server; // start it (and run the migrations)

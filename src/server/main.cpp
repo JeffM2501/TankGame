@@ -429,6 +429,10 @@ int main(int argc, char** argv)
             rooms.setSeason(central->season());
             if (auto tiers = central->takeTiers())
                 rooms.setRankTiers(std::move(*tiers));
+            if (auto sanctions = central->takeSanctions())
+                rooms.setSanctions(tg::game::parseSanctions(*sanctions));
+            for (const tg::game::PlayerReport& report : rooms.takeReports())
+                central->reportPlayer(tg::game::playerReportJson(report));
             if (now - lastContactsSave >= 30.0) {
                 lastContactsSave = now;
                 saveContacts();

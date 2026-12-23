@@ -34,6 +34,14 @@ services:
       Central__GitHub__ClientSecretFile: /run/secrets/github_client_secret
       Central__Google__ClientId: ${GOOGLE_CLIENT_ID:-}
       Central__Google__ClientSecretFile: /run/secrets/google_client_secret
+      # The admin page: its own port, published on this machine's loopback
+      # only. Admins reach it with an SSH tunnel:
+      #   ssh -L 5081:127.0.0.1:5081 THIS-MACHINE   then open http://localhost:5081/admin
+      ASPNETCORE_URLS: http://0.0.0.0:8080;http://0.0.0.0:8081
+      Central__AdminPort: 8081
+      Central__AdminOrigin: http://localhost:5081
+    ports:
+      - "127.0.0.1:5081:8081"
     secrets: [pgpass, github_client_secret, google_client_secret]
     networks: [edge, data]
     depends_on:

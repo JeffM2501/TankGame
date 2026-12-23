@@ -1,6 +1,12 @@
 -- TankGame build. Generate projects with:  python tools/bootstrap.py
 -- (or directly: premake5 vs2026 / premake5 gmake once SDL3 is built).
 
+-- Fuzzing (Linux, clang): premake5 --fuzz gmake writes build/fuzz, where
+-- every library is built with the address and undefined-behaviour
+-- sanitizers and the fuzz/ targets link libFuzzer. tools/fuzz.sh runs them.
+newoption { trigger = "fuzz", description = "Fuzz targets with libFuzzer and sanitizers (clang, Linux)" }
+local FUZZ = _OPTIONS["fuzz"] ~= nil
+
 local ROOT = path.getabsolute(".")
 local SDL_INSTALL = ROOT .. "/build/sdl3/install-%{cfg.system}"
 
@@ -15,6 +21,16 @@ workspace "TankGame"
     targetdir "bin/%{cfg.system}-%{cfg.buildcfg}"
     defines { "GLM_FORCE_DEPTH_ZERO_TO_ONE", "GLM_FORCE_RADIANS" }
     objdir "build/obj/%{cfg.system}-%{cfg.buildcfg}/%{prj.name}"
+    if FUZZ then
+        location "build/fuzz"
+        targetdir "bin/fuzz-%{cfg.buildcfg}"
+        objdir "build/obj/fuzz-%{cfg.buildcfg}/%{prj.name}"
+        toolset "clang"
+        defines { "TG_FUZZING" }
+        buildoptions { "-fsanitize=fuzzer-no-link,address,undefined", "-fno-sanitize-recover=undefined",
+                       "-fno-omit-frame-pointer" }
+        linkoptions { "-fsanitize=address,undefined" }
+    end
 
     filter "configurations:Debug"
         defines { "TG_DEBUG_BUILD" }
@@ -395,3 +411,22 @@ project "tests"
     useOnline()
     useEnet()
     useCore()
+
+-- ---------------------------------------------------------------------------
+-- Fuzz targets (premake5 --fuzz gmake; see fuzz/README.md)
+-- ---------------------------------------------------------------------------
+if FUZZ then
+    group "fuzz"
+    for _, name in ipairs({ "fuzz_messages", "fuzz_server", "fuzz_handshake", "fuzz_snapshot", "fuzz_ticket", "fuzz_map",
+                            "fuzz_model" }) do
+        project(name)
+            kind "ConsoleApp"
+            warnings "Extra"
+            files { "fuzz/" .. name .. ".cpp", "fuzz/FuzzCommon.h" }
+            linkoptions { "-fsanitize=fuzzer" }
+            links { "game", "net", "sim", "script" }
+            useEnet()
+            useCore()
+    end
+    group ""
+end

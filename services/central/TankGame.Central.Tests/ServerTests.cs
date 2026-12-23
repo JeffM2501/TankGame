@@ -319,6 +319,14 @@ public sealed class ServerTests(CentralFixture fixture)
             .EnumerateArray().Select(k => k.GetProperty("id").GetInt32()).ToList();
         Assert.Contains(before, published);
         Assert.Contains(rotated, published);
+
+        // After a leak: rotated at once, the old keys (both) are no longer published.
+        var fresh = await TicketKeys.RotateAsync(fixture.Db.Source, CancellationToken.None, immediately: true);
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
+        Assert.Equal(fresh, await KeyOfNextTicket());
+        published = (await _http.GetFromJsonAsync<JsonElement>("/tickets/keys")).GetProperty("keys")
+            .EnumerateArray().Select(k => k.GetProperty("id").GetInt32()).ToList();
+        Assert.Equal([fresh], published);
     }
 
     [Theory]

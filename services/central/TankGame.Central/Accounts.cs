@@ -49,10 +49,13 @@ public sealed class AccountStore(Database db, CentralOptions options, DisplayNam
 
     // --- Accounts ---------------------------------------------------------------
 
-    // The account linked to this provider account, made on first sign-in.
-    public async Task<Account?> FindOrCreateAsync(string provider, string subject, string suggestedName,
-                                                  CancellationToken cancel)
+    // The account linked to this provider account, made on first sign-in if
+    // mayCreate() agrees (the per-address limit on new accounts). Null if the
+    // account is disabled or couldn't be made; signUpRefused says it was the limit.
+    public async Task<(Account? Account, bool SignUpRefused)> FindOrCreateAsync(
+        string provider, string subject, string suggestedName, Func<bool> mayCreate, CancellationToken cancel)
     {
+        var asked = false;
         for (var attempt = 0; attempt < 8; ++attempt)
         {
             await using var connection = await db.Source.OpenConnectionAsync(cancel);
@@ -65,7 +68,13 @@ public sealed class AccountStore(Database db, CentralOptions options, DisplayNam
                 find.Parameters.AddWithValue("s", subject);
                 await using var reader = await find.ExecuteReaderAsync(cancel);
                 if (await reader.ReadAsync(cancel))
-                    return reader.GetBoolean(2) ? null : new Account(reader.GetInt64(0), reader.GetString(1));
+                    return (reader.GetBoolean(2) ? null : new Account(reader.GetInt64(0), reader.GetString(1)), false);
+            }
+            if (!asked)
+            {
+                asked = true;
+                if (!mayCreate())
+                    return (null, true);
             }
 
             // A new account: the provider's name if it's allowed and free,
@@ -92,7 +101,7 @@ public sealed class AccountStore(Database db, CentralOptions options, DisplayNam
                 }
                 await transaction.CommitAsync(cancel);
                 logger.LogInformation("New account {Account} from {Provider}", id, provider);
-                return new Account(id, name);
+                return (new Account(id, name), false);
             }
             catch (PostgresException e) when (e.SqlState == UniqueViolation)
             {
@@ -100,7 +109,7 @@ public sealed class AccountStore(Database db, CentralOptions options, DisplayNam
                 // once: try again (the second finds the first's account).
             }
         }
-        return null;
+        return (null, false);
     }
 
     public async Task<Account?> GetAsync(long id, CancellationToken cancel)
@@ -244,6 +253,10 @@ public sealed class AccountStore(Database db, CentralOptions options, DisplayNam
             if (expired || revoked)
                 return null;
         }
+        // A banned account keeps its refresh token (unused) for when the ban
+        // ends; the token endpoint answers "banned" (see RefreshAccountAsync).
+        if (await BannedAsync(connection, transaction, accountId, cancel))
+            return null;
         await using (var burn = new NpgsqlCommand("UPDATE refresh_tokens SET used_at = now() WHERE token_hash = @h",
                                                   connection, transaction))
         {
@@ -283,12 +296,25 @@ public sealed class AccountStore(Database db, CentralOptions options, DisplayNam
         await transaction.CommitAsync(cancel);
     }
 
-    // The account an access token belongs to, if it's live.
+    // The account a refresh token belongs to while the token itself is still
+    // good (unused, unrevoked, unexpired), else null: for saying why a
+    // refresh was refused.
+    public async Task<long?> RefreshAccountAsync(string refreshToken, CancellationToken cancel)
+    {
+        await using var command = db.Source.CreateCommand(
+            "SELECT account_id FROM refresh_tokens WHERE token_hash = @h AND expires_at > now() AND used_at IS NULL " +
+            "AND revoked_at IS NULL");
+        command.Parameters.AddWithValue("h", Tokens.Hash(refreshToken));
+        return await command.ExecuteScalarAsync(cancel) as long?;
+    }
+
+    // The account an access token belongs to, if it's live (and not banned).
     public async Task<Account?> AuthenticateAsync(string accessToken, CancellationToken cancel)
     {
         await using var command = db.Source.CreateCommand(
             "SELECT a.id, a.display_name FROM access_tokens t JOIN accounts a ON a.id = t.account_id " +
-            "WHERE t.token_hash = @h AND t.expires_at > now() AND NOT a.disabled");
+            "WHERE t.token_hash = @h AND t.expires_at > now() AND NOT a.disabled AND NOT " +
+            ModerationStore.BannedSql("a.id"));
         command.Parameters.AddWithValue("h", Tokens.Hash(accessToken));
         await using var reader = await command.ExecuteReaderAsync(cancel);
         return await reader.ReadAsync(cancel) ? new Account(reader.GetInt64(0), reader.GetString(1)) : null;
@@ -346,7 +372,17 @@ public sealed class AccountStore(Database db, CentralOptions options, DisplayNam
     private static async Task<bool> ActiveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
                                                 long accountId, CancellationToken cancel)
     {
-        await using var command = new NpgsqlCommand("SELECT NOT disabled FROM accounts WHERE id = @a", connection,
+        await using var command = new NpgsqlCommand(
+            "SELECT NOT disabled AND NOT " + ModerationStore.BannedSql("id") + " FROM accounts WHERE id = @a",
+            connection, transaction);
+        command.Parameters.AddWithValue("a", accountId);
+        return await command.ExecuteScalarAsync(cancel) is true;
+    }
+
+    private static async Task<bool> BannedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+                                                long accountId, CancellationToken cancel)
+    {
+        await using var command = new NpgsqlCommand("SELECT " + ModerationStore.BannedSql("@a"), connection,
                                                     transaction);
         command.Parameters.AddWithValue("a", accountId);
         return await command.ExecuteScalarAsync(cancel) is true;

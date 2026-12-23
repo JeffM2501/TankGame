@@ -27,7 +27,9 @@ through Npgsql and plain SQL.
 | `GET /tickets/keys` | The ticket-signing public keys game servers check tickets with |
 | `POST /servers/apply` | Signed by the server: name, host, port. A new key gets a claim code |
 | `POST /servers/claim` | Bearer. `{"code": "..."}`: the account owns that server |
-| `POST /servers/heartbeat` | Signed by the server: rooms, players and the signed-in `accounts`. Proves the address first if needed. The reply has the `season`, `season_ends` and those players' rank `tiers` |
+| `POST /servers/heartbeat` | Signed by the server: rooms, players and the signed-in `accounts`. Proves the address first if needed. The reply has the `season`, `season_ends`, those players' rank `tiers` and their `sanctions` (`{"ID": {"ban": {"reason", "until"}, "mute": {...}}}`, `until` 0 = until lifted) |
+| `POST /servers/reports` | Signed by an approved server: `reporter`, `reported`, `category`, `details` and the reported player's recent `chat` lines. `202`; `409 not_on_server` unless both had tickets for it in the last day |
+| `POST /reports` | Bearer. `{"account_id": N}` or `{"name": "..."}`, `category` (`cheating`, `chat`, `name`, `griefing`, `other`), `details`: a report from outside a game. `202`; `429` past 10 an hour |
 | `POST /servers/results` | Signed by an approved server: a finished match's result (`docs/CENTRAL_SERVICES.md`, Seasons). Answers `counted`, `not_counted` or `duplicate`; `422` if implausible |
 | `GET /stats/seasons` | The current season, when it ends, and the seasons with ranks |
 | `GET /stats/leaderboard` | `season`, `offset`, `limit` (at most 100): places, ratings and tiers |
@@ -48,7 +50,26 @@ time and the body's SHA-256, one per line. Times must be within 2 minutes and
 rise from one request to the next.
 
 Access tokens last 15 minutes; refresh tokens 30 days, and each is good
-once: a used one coming back revokes its whole session.
+once: a used one coming back revokes its whole session. A banned account's
+refresh gets `403 {"error": "banned", "reason", "until"}` (and the sign-in
+callback sends the game `error=banned&reason=..&until=..`).
+
+## The admin page
+
+Moderation (reports, mutes and bans), servers and the audit log, for admins
+signed in with a **passkey**. It answers only on `Central:AdminPort` and only
+when `Central:AdminOrigin` is set (`docs/CENTRAL_SERVICES.md`, Moderation):
+
+| Setting | Default | What |
+|---|---|---|
+| `Central:AdminOrigin` | empty (off) | The address admins' browsers use, e.g. `http://localhost:5081` through an SSH tunnel |
+| `Central:AdminPort` | `5081` | The port it answers on; also add it to `ASPNETCORE_URLS`, bound to loopback |
+| `Central:AdminSessionHours`, `Central:AdminIdleMinutes` | 8, 30 | How long a sign-in lasts |
+
+The Development profile listens on `http://127.0.0.1:5081` too, with the
+page switched on. Add yourself with the admin tool (below), open the link it
+prints, and register a passkey (Windows Hello, a phone, or a security key).
+From then on, sign in at `http://localhost:5081/admin`.
 
 ## Running it locally
 
@@ -106,7 +127,15 @@ dotnet run --project TankGame.Central.Admin -- --db "Host=127.0.0.1;Database=tan
 | `approve ID`, `refuse ID`, `revoke ID` | Decide on a claimed server; revoking delists it, stops its tickets and takes its results out of the ranks (approving puts them back) |
 | `recalculate SEASON` | Replays a season's ranks (`2026-Q4`) from the stored results |
 | `official ID on\|off` | Mark an official server |
-| `rotate-ticket-key` | A new ticket-signing key; the old one stays published for 10 minutes |
+| `rotate-ticket-key [--now]` | A new ticket-signing key; the old one stays published for 10 minutes (`--now`: not at all, after a leak) |
+| `admins` | The admins and how many passkeys each has |
+| `add-admin NAME` | A new admin (2-32 of `a-z 0-9 _ -`), and a one-time link (30 minutes) for adding their passkey |
+| `enrol NAME` | Another link: a second passkey, or one to replace a lost one |
+| `disable-admin NAME`, `enable-admin NAME` | Disabling signs them out and stops their passkeys |
+
+Everything the tool changes goes in the audit log as `cli:USER`. The links
+point at `TANKGAME_ADMIN_ORIGIN` (default `http://localhost:5081`). Mutes and
+bans are made on the admin page, not here.
 
 ## Tests
 
@@ -154,3 +183,8 @@ else can reach. Make `secrets/` beside it (it is git-ignored) holding:
 
 then `TANKGAME_DOMAIN=central.example.org GITHUB_CLIENT_ID=... GOOGLE_CLIENT_ID=... docker compose up -d --build`.
 Logs are JSON lines on standard output (`docker compose logs central`).
+
+The admin page is published on the machine's loopback only (port 5081).
+From your own computer: `ssh -L 5081:127.0.0.1:5081 THE-SERVER`, then open
+`http://localhost:5081/admin`. Backups, monitoring and what to do after a
+leak are in `docs/OPERATIONS.md`.

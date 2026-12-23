@@ -46,6 +46,9 @@ builder.Services.AddSingleton<TicketKeys>();
 builder.Services.AddSingleton<SocialStore>();
 builder.Services.AddSingleton<SocialHub>();
 builder.Services.AddSingleton<ResultStore>();
+builder.Services.AddSingleton<ModerationStore>();
+builder.Services.AddSingleton<AdminStore>();
+builder.Services.AddSingleton(new AbuseLimits());
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton(sp =>
 {
@@ -150,6 +153,10 @@ AccountApi.Map(app);
 ServerApi.Map(app);
 SocialApi.Map(app);
 StatsApi.Map(app);
+AdminApi.Map(app, options);
+if (options.AdminOrigin.Length > 0)
+    app.Logger.LogInformation("Admin page at {Origin}/admin (port {Port} only)", options.AdminOrigin.TrimEnd('/'),
+                              options.AdminPort);
 
 app.Run();
 
@@ -159,7 +166,8 @@ public partial class Program;
 namespace TankGame.Central
 {
     // Drops expired sign-ins, codes and tokens every ten minutes.
-    internal sealed class CleanUp(AccountStore store, SocialStore social, ResultStore results, ILogger<CleanUp> logger)
+    internal sealed class CleanUp(AccountStore store, SocialStore social, ResultStore results,
+                                  ModerationStore moderation, AdminStore admins, ILogger<CleanUp> logger)
         : BackgroundService
     {
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -172,6 +180,8 @@ namespace TankGame.Central
                     await store.CleanUpAsync(stoppingToken);
                     await social.CleanUpAsync(stoppingToken);
                     await results.CleanUpAsync(stoppingToken);
+                    await moderation.CleanUpAsync(stoppingToken);
+                    await admins.CleanUpAsync(stoppingToken);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {

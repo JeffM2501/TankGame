@@ -85,10 +85,20 @@ void ServerCentral::setFigures(ServerFigures figures)
 
 void ServerCentral::reportResult(std::string body)
 {
+    queue("/servers/results", std::move(body));
+}
+
+void ServerCentral::reportPlayer(std::string body)
+{
+    queue("/servers/reports", std::move(body));
+}
+
+void ServerCentral::queue(const char* path, std::string body)
+{
     {
         const std::lock_guard lock(m_mutex);
         const auto now = std::chrono::steady_clock::now();
-        m_results.push_back({std::move(body), now, now});
+        m_results.push_back({path, std::move(body), now, now});
         while (m_results.size() > 200)
             m_results.pop_front(); // the service has been away a long time
     }
@@ -246,6 +256,10 @@ void ServerCentral::heartbeat()
                 }
                 m_tiers = std::move(tiers);
             }
+            // Always set (an empty object when nobody here is muted or
+            // banned), so lifted sanctions end.
+            m_sanctions = json.contains("sanctions") && json["sanctions"].is_object() ? json["sanctions"].dump()
+                                                                                       : std::string("{}");
         } catch (const nlohmann::json::exception&) {
         }
     }
@@ -287,9 +301,14 @@ void ServerCentral::sendResults()
         }
         const auto t = nextTime();
         const auto response =
-            m_http->postSigned(m_config.serviceUrl, "/servers/results", pending.body, m_keyHex,
-                               signRequest(m_config.identity, "POST", "/servers/results", t, pending.body), t);
-        if (response->statusCode == 200) {
+            m_http->postSigned(m_config.serviceUrl, pending.path, pending.body, m_keyHex,
+                               signRequest(m_config.identity, "POST", pending.path, t, pending.body), t);
+        const bool report = std::string_view(pending.path) == "/servers/reports";
+        if (report && response->statusCode == 202) {
+            TG_INFO("account service: player report received");
+            continue;
+        }
+        if (!report && response->statusCode == 200) {
             std::string result = "sent";
             try {
                 result = nlohmann::json::parse(response->body).value("result", result);
@@ -310,7 +329,7 @@ void ServerCentral::sendResults()
             m_results.push_back(std::move(pending));
             return;
         }
-        TG_WARN("account service: match result not taken: {}", errorOf(response));
+        TG_WARN("account service: {} not taken: {}", report ? "player report" : "match result", errorOf(response));
     }
 }
 

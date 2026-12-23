@@ -133,7 +133,7 @@ struct CentralEvent {
         Friends,    // friends: the lists, fetched again
         Presence,   // presence: one friend's
         FriendChat, // chat: a line from a friend, or ours as sent
-        FriendChatRefused, // chat.with, text: why ("offline", "not_friends", "too_fast", "empty")
+        FriendChatRefused, // chat.with, text: why ("offline", "not_friends", "too_fast", "empty", "muted")
         FriendNotice,      // text: what a friends action did (ok: it worked)
         Social,            // ok: the friends socket opened or closed
         Stats,             // stats: a season's leaderboard, and yours

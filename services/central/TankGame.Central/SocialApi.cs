@@ -11,6 +11,7 @@ namespace TankGame.Central;
 //   POST   /blocks            {account_id} or {name}
 //   DELETE /blocks/{id}
 //   PUT    /me/presence       {appear_offline}
+//   POST   /reports           {account_id} or {name}, {category, details}: report a player
 //   GET    /social                      the WebSocket (SocialHub)
 public static class SocialApi
 {
@@ -22,6 +23,7 @@ public static class SocialApi
     public sealed record AccountRequest(long? AccountId, string? Name);
     public sealed record PresenceRequest(bool AppearOffline);
     public sealed record RequestResponse(string Status, long AccountId, string Name);
+    public sealed record ReportRequest(long? AccountId, string? Name, string? Category, string? Details);
 
     private static IResult Error(string error, int status) =>
         Results.Json(new SignIn.ErrorResponse(error), statusCode: status);
@@ -123,6 +125,21 @@ public static class SocialApi
             await store.BlockAsync(me.Id, id, cancel);
             await hub.ListsChangedAsync(cancel, me.Id, id);
             return Results.Ok();
+        });
+
+        // A report straight from a player (from the friends window, say); one
+        // made in a game goes through the game server, with the chat it saw.
+        social.MapPost("/reports", async (HttpContext http, ReportRequest request, SocialStore store,
+                                          ModerationStore moderation, CancellationToken cancel) =>
+        {
+            var me = Me(http);
+            long? target = request.AccountId;
+            if (target is null && !string.IsNullOrWhiteSpace(request.Name) && request.Name.Length <= 64)
+                target = (await store.FindByNameAsync(request.Name, cancel))?.AccountId;
+            if (target is not { } id)
+                return Error("no_such_player", 404);
+            return ServerApi.ReportAnswer(await moderation.ReportAsync(me.Id, id, null, request.Category,
+                                                                       request.Details, null, cancel));
         });
 
         social.MapDelete("/blocks/{id:long}", async (HttpContext http, long id, SocialStore store, SocialHub hub,

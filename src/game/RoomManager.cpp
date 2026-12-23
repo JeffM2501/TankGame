@@ -702,6 +702,9 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
             if (const auto list = net::decodeBlockList(bytes))
                 client.blocked = std::set<std::int64_t>(list->accounts.begin(), list->accounts.end());
             break;
+        case net::MessageType::ReportPlayer:
+            handleReport(clientId, client, bytes);
+            break;
         default:
             m_rooms[client.room]->room().onPacket(clientId, bytes);
             break;
@@ -730,6 +733,14 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
                     ? "the server is catching up with the account service's keys; try again in a moment"
                     : std::string("refused ") + net::TicketChecker::describe(result) + "; try joining again";
             m_outgoing.push_back({clientId, net::encode(net::Reject{why}), true, true});
+            return;
+        }
+        if (const Sanction* ban = sanction(checked.accountId, true)) {
+            TG_INFO("client {} rejected: account {} is banned", clientId, checked.accountId);
+            m_outgoing.push_back({clientId,
+                                  net::encode(net::Reject{"You are banned " + describeUntil(*ban, unixNow()) + ": " +
+                                                          ban->reason}),
+                                  true, true});
             return;
         }
         ticket = std::move(checked);
@@ -821,9 +832,101 @@ std::string RoomManager::chooseName(std::uint32_t clientId, const std::string& a
     return name;
 }
 
-void RoomManager::sendChat(std::uint32_t clientId, const net::ChatMessage& message)
+void RoomManager::sendChat(std::uint32_t clientId, const net::ChatMessage& message, std::string_view said)
 {
     m_outgoing.push_back({clientId, net::encode(message), true, false});
+    if (said.empty() || message.fromClient == clientId)
+        return;
+    const auto receiver = m_clients.find(clientId);
+    const auto sender = m_clients.find(message.fromClient);
+    if (receiver == m_clients.end() || sender == m_clients.end() || sender->second.accountId == 0)
+        return;
+    auto& seen = receiver->second.seen;
+    const std::int64_t now = unixNow();
+    seen.push_back({now, sender->second.accountId, message.from,
+                    message.channel == net::ChatChannel::Team     ? "team"
+                    : message.channel == net::ChatChannel::Direct ? "dm"
+                                                                  : "room",
+                    std::string(said)});
+    while (seen.size() > kMaxSeenLines || (!seen.empty() && seen.front().at < now - kSeenSeconds))
+        seen.pop_front();
+}
+
+std::int64_t RoomManager::unixNow() const
+{
+    if (m_now)
+        return m_now();
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+const Sanction* RoomManager::sanction(std::int64_t account, bool ban) const
+{
+    if (account == 0)
+        return nullptr;
+    const auto it = m_sanctions.find(account);
+    if (it == m_sanctions.end())
+        return nullptr;
+    const auto& s = ban ? it->second.ban : it->second.mute;
+    return s && s->live(unixNow()) ? &*s : nullptr;
+}
+
+void RoomManager::setSanctions(SanctionMap sanctions)
+{
+    for (const auto& [account, s] : sanctions) {
+        const auto before = m_sanctions.find(account);
+        const bool wasMuted = before != m_sanctions.end() && before->second.mute;
+        if (s.mute && s.mute->live(unixNow()) && !wasMuted)
+            TG_INFO("account {} is muted by the moderators", account);
+    }
+    m_sanctions = std::move(sanctions);
+    for (auto& [id, client] : m_clients) {
+        if (client.accountId == 0)
+            continue;
+        if (const Sanction* ban = sanction(client.accountId, true)) {
+            TG_INFO("client {} ({}) dropped: account {} is banned", id, client.hello.playerName, client.accountId);
+            m_outgoing.push_back({id,
+                                  net::encode(net::Reject{"You are banned " + describeUntil(*ban, unixNow()) + ": " +
+                                                          ban->reason}),
+                                  true, true});
+            client.accountId = 0; // once
+        }
+    }
+}
+
+void RoomManager::handleReport(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes)
+{
+    const auto request = net::decodeReportPlayer(bytes);
+    if (!request)
+        return;
+    if (client.accountId == 0)
+        return tellClient(clientId, "This server has no accounts, so reports can't reach the moderators: "
+                                    "tell its operator instead");
+    if (m_ticks < client.nextReport)
+        return tellClient(clientId, "You've just sent a report: wait a moment before the next");
+    const std::string name = cleanText(request->name, net::kMaxPlayerNameLength, net::kMaxPlayerNameLength);
+    const auto target = std::find_if(m_clients.begin(), m_clients.end(), [&](const auto& c) {
+        return c.second.room != kNoRoom && sameName(c.second.hello.playerName, name);
+    });
+    if (target == m_clients.end() || target->second.accountId == 0)
+        return tellClient(clientId, "No one named '" + name + "' is on this server");
+    if (target->first == clientId)
+        return tellClient(clientId, "That's you");
+    client.nextReport = m_ticks + 15 * static_cast<std::uint64_t>(sim::kTickRate);
+
+    PlayerReport report;
+    report.reporter = client.accountId;
+    report.reported = target->second.accountId;
+    report.category = request->category;
+    report.details = cleanText(request->details, net::kMaxReportDetails, net::kMaxReportDetails);
+    for (const SeenLine& line : client.seen)
+        if (line.fromAccount == report.reported && line.at >= unixNow() - kSeenSeconds)
+            report.chat.push_back(line);
+    TG_INFO("{} reported {} ({}, {} chat line{})", client.hello.playerName, target->second.hello.playerName,
+            net::reportCategoryId(report.category), report.chat.size(), report.chat.size() == 1 ? "" : "s");
+    m_reports.push_back(std::move(report));
+    tellClient(clientId, "Thanks: your report about " + target->second.hello.playerName +
+                             " went to the moderators, with their recent chat that you saw");
 }
 
 void RoomManager::tellClient(std::uint32_t clientId, const std::string& text)
@@ -851,6 +954,8 @@ void RoomManager::handleChat(std::uint32_t clientId, Client& client, std::span<c
     const std::string text = cleanText(request->text, net::kMaxChatLength, net::kMaxChatBytes);
     if (text.empty())
         return;
+    if (const Sanction* mute = sanction(client.accountId, false))
+        return tellClient(clientId, "You are muted " + describeUntil(*mute, unixNow()) + ": " + mute->reason);
     if (client.mutedUntil > m_ticks) {
         if (client.mutedUntil == std::numeric_limits<std::uint64_t>::max())
             return tellClient(clientId, "You are muted on this server");
@@ -886,7 +991,7 @@ void RoomManager::handleChat(std::uint32_t clientId, Client& client, std::span<c
     case net::ChatChannel::Room:
         for (const auto& m : members)
             if (!blocksSender(m.clientId))
-                sendChat(m.clientId, line);
+                sendChat(m.clientId, line, text);
         TG_INFO("[{}] {}: {}", hosted.name(), line.from, line.text);
         break;
     case net::ChatChannel::Team:
@@ -896,7 +1001,7 @@ void RoomManager::handleChat(std::uint32_t clientId, Client& client, std::span<c
             return tellClient(clientId, "You're not on a team yet");
         for (const auto& m : members)
             if (m.team == self->team && !blocksSender(m.clientId))
-                sendChat(m.clientId, line);
+                sendChat(m.clientId, line, text);
         TG_INFO("[{}] ({}) {}: {}", hosted.name(), sim::teamName(self->team), line.from, line.text);
         break;
     case net::ChatChannel::Direct: {
@@ -933,7 +1038,7 @@ void RoomManager::handleChat(std::uint32_t clientId, Client& client, std::span<c
         sendChat(clientId, line);
         if (blocksSender(targetId))
             break; // looks sent; a block isn't revealed
-        sendChat(targetId, line);
+        sendChat(targetId, line, text);
         if (client.accountId != 0 && target.accountId != 0 && m_contacts.record(client.accountId, target.accountId))
             m_contactsChanged = true;
         TG_INFO("[{}] {} -> {}: {}", hosted.name(), line.from, line.to, line.text);

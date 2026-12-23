@@ -211,6 +211,8 @@ void Game::onFriendsEvent(online::CentralEvent& e)
             why = "Not sent: you're sending messages too quickly";
         else if (e.text == "empty")
             why = "Nothing to send";
+        else if (e.text == "muted")
+            why = "Not sent: the moderators have muted your account";
         m_friendChats[e.chat.with].push_back({"", why, false, true});
         break;
     }

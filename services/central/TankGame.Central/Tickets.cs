@@ -109,16 +109,25 @@ public sealed class TicketKeys(Database db, CentralOptions options, ILogger<Tick
         [.. (await CurrentAsync(cancel)).Published];
 
     // A new key signs from now on; the old one is retired (still published
-    // for RetiredGrace). Returns the new key's id.
-    public static async Task<int> RotateAsync(NpgsqlDataSource source, CancellationToken cancel)
+    // for RetiredGrace, or, `immediately`, not at all: after a leak). Returns
+    // the new key's id.
+    public static async Task<int> RotateAsync(NpgsqlDataSource source, CancellationToken cancel,
+                                              bool immediately = false)
     {
         using var key = Key.Create(Ed25519,
                                    new KeyCreationParameters { ExportPolicy = KeyExportPolicies.AllowPlaintextExport });
         await using var connection = await source.OpenConnectionAsync(cancel);
         await using var tx = await connection.BeginTransactionAsync(cancel);
         await using (var retire = new NpgsqlCommand(
-                         "UPDATE ticket_keys SET retired_at = now() WHERE retired_at IS NULL", connection, tx))
+                         immediately
+                             ? "UPDATE ticket_keys SET retired_at = now() - $1 - interval '1 second' " +
+                               "WHERE retired_at IS NULL OR retired_at > now() - $1"
+                             : "UPDATE ticket_keys SET retired_at = now() WHERE retired_at IS NULL", connection, tx))
+        {
+            if (immediately)
+                retire.Parameters.AddWithValue(RetiredGrace);
             await retire.ExecuteNonQueryAsync(cancel);
+        }
         await using var insert = new NpgsqlCommand(
             "INSERT INTO ticket_keys (public_key, secret_key) VALUES ($1, $2) RETURNING id", connection, tx);
         insert.Parameters.AddWithValue(key.PublicKey.Export(KeyBlobFormat.RawPublicKey));

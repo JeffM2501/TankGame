@@ -1546,6 +1546,23 @@ void Game::submitChat(const std::string& typed)
         openFriends();
         return;
     }
+    if (verb == "report") {
+        const auto [name, rest] = splitName(args);
+        const auto space2 = rest.find(' ');
+        std::string category = rest.substr(0, space2);
+        std::transform(category.begin(), category.end(), category.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const auto parsed = net::parseReportCategory(category);
+        if (name.empty() || !parsed)
+            return chatNote("/report NAME cheating|chat|name|griefing|other [what happened] (names with spaces in "
+                            "quotes)");
+        net::ReportPlayer report;
+        report.name = name;
+        report.category = *parsed;
+        report.details = space2 == std::string::npos ? std::string() : rest.substr(space2 + 1);
+        m_transport->send(net::encode(report), true);
+        return;
+    }
     if (verb == "block" || verb == "unblock") {
         const std::string name = splitName(args).first;
         if (name.empty())
@@ -1595,6 +1612,7 @@ void Game::submitChat(const std::string& typed)
         chatNote("Enter: chat to the room. /t team, /msg NAME private message, /r reply,");
         chatNote("/block NAME, /unblock NAME, /blocks, /filter (hide or show filtered lines),");
         chatNote("/friend NAME asks someone to be friends; F9 or /friends opens your friends");
+        chatNote("/report NAME cheating|chat|name|griefing|other [what happened] tells the moderators");
         return;
     }
     chatNote("Unknown command /" + verb + " (/help lists them)");
