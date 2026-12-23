@@ -4,6 +4,7 @@
 
 #include "core/Paths.h"
 #include "game/ClientSession.h"
+#include "game/ClientSettings.h"
 #include "game/Content.h"
 #include "game/Protocol.h"
 #include "game/ServerRoom.h"
@@ -14,6 +15,8 @@
 #include <doctest/doctest.h>
 
 #include <deque>
+#include <filesystem>
+#include <format>
 #include <fstream>
 #include <memory>
 
@@ -509,4 +512,42 @@ TEST_CASE("Content messages round-trip")
     auto padded = net::encode(net::Ready{});
     padded.push_back(0);
     CHECK_FALSE(net::decodeReady(padded));
+}
+
+TEST_CASE("Client settings remember the name, servers and crosshair")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "tg_client_settings";
+    std::filesystem::remove_all(dir);
+    const auto file = dir / "nested" / "settings.json";
+
+    std::string error;
+    CHECK(tg::game::loadClientSettings(file, &error) == tg::game::ClientSettings{}); // missing: the defaults
+
+    tg::game::ClientSettings s;
+    s.playerName = "jeffm";
+    s.reticleOnHit = false;
+    s.reticleDistance = 80.0f;
+    s.offlineMap = "twin_bases";
+    s.offlineMode = "ctf";
+    tg::game::rememberServer(s, "example.org");
+    tg::game::rememberServer(s, "127.0.0.1:27650");
+    tg::game::rememberServer(s, "example.org"); // back to the top, once
+    CHECK(s.recentServers == std::vector<std::string>{"example.org", "127.0.0.1:27650"});
+    for (int i = 0; i < 20; ++i)
+        tg::game::rememberServer(s, std::format("host{}", i));
+    CHECK(s.recentServers.size() == tg::game::kMaxRecentServers);
+    CHECK(s.recentServers.front() == "host19");
+
+    REQUIRE(tg::game::saveClientSettings(file, s)); // makes the folders
+    CHECK(tg::game::loadClientSettings(file, &error) == s);
+
+    // A broken file gives the defaults and says why.
+    {
+        std::ofstream out(file, std::ios::trunc);
+        out << "{ not json";
+    }
+    error.clear();
+    CHECK(tg::game::loadClientSettings(file, &error) == tg::game::ClientSettings{});
+    CHECK_FALSE(error.empty());
+    std::filesystem::remove_all(dir);
 }

@@ -52,7 +52,7 @@ server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--script NAME|FILE]... [--content-rate KB/S] [--max-per-address N] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
-       [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
+       [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
        [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]
 
 # both accept a network-condition simulator (applied in each direction):
@@ -67,8 +67,13 @@ editor file.json ...               # placeholder: validates JSON files
 tests                              # doctest unit tests
 ```
 
-Without `--connect` the client plays offline against map targets (practice, no
-match rules), or alone under a mode's rules with `--mode`. To play over the network:
+Without arguments the client opens its main menu: connect to a server (recent ones
+are kept), or play offline on a map, against its targets (practice, no match rules)
+or alone under a mode's rules. Your name, recent servers, crosshair choice and last
+offline game are kept in `settings.json` in the user's app data folder (on Windows
+`%APPDATA%\TankGame\TankGame\`). `--connect` goes straight to a server, and
+`--offline`, `--map` or `--mode` straight into an offline game. To play over the
+network from the command line:
 ```
 server --bots 3
 client --connect 127.0.0.1 --preset sniper
@@ -84,11 +89,11 @@ match never ends. With `--config FILE` the rooms come from a JSON file (format i
 `src/game/RoomManager.h`; `data/server.json` is a sample) and newcomers land in the
 lobby; without it, the flags describe one room (named `Main`, or `--room-name`)
 beside the lobby, and newcomers land there. `client --room NAME` joins a room by
-name. Once connected, F8 lists the server's rooms in the message feed, F9 moves you
-to the next room and F10 back to the lobby (until the room browser arrives); your
-name and build go with you, and the new room's map is fetched if you lack it. F11
-opens a room of your own on the current map and mode (free-for-all from the
-lobby) with three easy bots; others can join it, and it closes once it has been
+name. Once connected, the room browser (F8, or Rooms in the Esc menu) lists the
+server's rooms and moves you to one with a click; your name and build go with you,
+and the new room's map is fetched if you lack it. F10 goes back to the lobby.
+Create room in the browser opens a room of your own, with the maps, modes, scripts
+and limits the server offers; others can join it, and it closes once it has been
 empty for a minute. The config's `playerRooms` says what players may open (see
 `src/game/RoomManager.h`), or `"playerRooms": false` turns it off. Rooms tick in
 parallel on worker threads, one per core less one by default (`--workers N`; 0
@@ -167,9 +172,8 @@ snapshot stats and the size of the last prediction correction.
 | R | Crosshair: on what the barrel hits, or fixed at a distance along it (`--reticle hit\|fixed\|fixed:METRES` picks the start; fixed is 50 m unless given) |
 | F1–F4 | Switch to the Scout, Support, Sniper or Tank preset |
 | F5–F7 | Switch to the Light, Medium or Heavy starter build |
-| F8 / F9 / F10 | Online: list the rooms / move to the next room / back to the lobby |
-| F11 | Online: open a room of your own and move there |
-| Esc | Release the mouse (click to recapture) |
+| F8 / F10 | Online: room browser / back to the lobby |
+| Esc | Menu: resume, rooms, loadout, leave room, disconnect, quit (Esc again resumes) |
 
 A loadout change applies at once inside your spawn zone, otherwise at your next
 respawn. The loadout screen only offers parts the chosen chassis can mount, and a

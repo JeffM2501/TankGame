@@ -1,0 +1,67 @@
+<rml>
+<head>
+    <title>Main menu</title>
+    <link type="text/rcss" href="base.rcss"/>
+    <style>
+        body { background-color: #0b1218; }
+        #window {
+            position: absolute; left: 50%; top: 50%; width: 760dp; height: 470dp;
+            margin-left: -380dp; margin-top: -235dp;
+        }
+        #title { font-size: 40dp; font-weight: bold; margin-bottom: 4dp; }
+        #columns { display: flex; margin-top: 10dp; }
+        .col { flex: 1; margin-right: 26dp; }
+        .col:last-child { margin-right: 0; }
+        .row { display: flex; align-items: center; }
+        .row input { flex: 1; }
+        input.full, select.full { width: 100%; }
+        .recent {
+            padding: 6dp 9dp; margin-bottom: 4dp; border-radius: 5dp; background-color: #1b2731; cursor: pointer;
+        }
+        .recent:hover { background-color: #243442; }
+        #status { position: absolute; left: 22dp; right: 22dp; bottom: 20dp; font-size: 14dp; }
+        #quit { position: absolute; right: 22dp; bottom: 14dp; }
+    </style>
+</head>
+<body data-model="menu">
+<div id="window" class="panel">
+    <div id="title">TankGame</div>
+    <div class="dim">A multiplayer tank game</div>
+    <div id="columns">
+        <div class="col">
+            <h2>Play online</h2>
+            <div class="field-label">Your name</div>
+            <input type="text" class="full" maxlength="32" data-value="name"/>
+            <div class="field-label">Server (host or host:port)</div>
+            <div class="row">
+                <input type="text" maxlength="128" data-value="address"/>
+                <div class="btn primary" data-class-disabled="busy || address == ''" data-event-click="connect()">Connect</div>
+            </div>
+            <div class="field-label" data-if="recent.size > 0">Recent servers</div>
+            <div data-for="r : recent" class="recent" data-event-click="pick_recent(r)">{{ r }}</div>
+        </div>
+        <div class="col">
+            <h2>Play offline</h2>
+            <div class="field-label">Map</div>
+            <select class="full" data-value="offline_map">
+                <option data-for="m : maps" data-attr-value="m">{{ m }}</option>
+            </select>
+            <div class="field-label">Mode</div>
+            <select class="full" data-value="offline_mode">
+                <option value="">Practice (targets, no rules)</option>
+                <option value="ffa">Free-for-all</option>
+                <option value="tdm">Team deathmatch</option>
+                <option value="ctf">Capture the flag</option>
+            </select>
+            <div style="margin-top: 14dp;">
+                <div class="btn wide" data-class-disabled="busy" data-event-click="play_offline()">Play offline</div>
+            </div>
+        </div>
+    </div>
+    <div id="status">
+        <span data-class-bad="status_bad" data-class-dim="!status_bad">{{ status }}</span>
+    </div>
+    <div id="quit" class="btn" data-event-click="quit()">Quit</div>
+</div>
+</body>
+</rml>

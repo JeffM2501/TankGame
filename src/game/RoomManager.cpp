@@ -327,6 +327,17 @@ const HostedRoom* RoomManager::roomOf(std::uint32_t clientId) const
 net::RoomList RoomManager::roomList(std::uint32_t clientId) const
 {
     net::RoomList list;
+    if (m_playerRules.enabled) {
+        net::PlayerRoomOffer& o = list.offer;
+        o.enabled = true;
+        o.maps = m_playerRules.maps;
+        for (const sim::GameMode mode : m_playerRules.modes)
+            o.modes.push_back(static_cast<std::uint8_t>(mode));
+        o.scripts = m_playerRules.scripts;
+        o.maxBots = static_cast<std::uint8_t>(std::clamp(m_playerRules.maxBots, 0, 255));
+        o.maxScoreLimit = static_cast<std::uint16_t>(std::clamp(m_playerRules.maxScoreLimit, 0, 65535));
+        o.maxTimeLimit = m_playerRules.maxTimeLimit;
+    }
     if (const HostedRoom* mine = roomOf(clientId))
         list.yourRoom = mine->id();
     for (const auto& r : m_rooms) {

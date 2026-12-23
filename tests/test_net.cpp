@@ -280,6 +280,20 @@ TEST_CASE("Room messages round-trip")
     CHECK(*back == list);
     CHECK_FALSE(decodeRoomList(std::span(bytes).first(bytes.size() - 1)));
 
+    // What players may open, for the create-room screen.
+    list.offer.enabled = true;
+    list.offer.maps = {"twin_bases", "gatehouse"};
+    list.offer.modes = {0, 2};
+    list.offer.scripts = {"examples/kill_points"};
+    list.offer.maxBots = 6;
+    list.offer.maxScoreLimit = 25;
+    list.offer.maxTimeLimit = 1200.0f;
+    const auto offered = encode(list);
+    const auto backOffer = decodeRoomList(offered);
+    REQUIRE(backOffer);
+    CHECK(*backOffer == list);
+    CHECK_FALSE(decodeRoomList(std::span(offered).first(offered.size() - 1)));
+
     CHECK(decodeRoomListRequest(encode(RoomListRequest{true}))->subscribe);
     CHECK(decodeJoinRoom(encode(JoinRoom{42}))->roomId == 42);
     CHECK(decodeLeaveRoom(encode(LeaveRoom{})));

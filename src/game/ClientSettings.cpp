@@ -1,0 +1,57 @@
+#include "game/ClientSettings.h"
+
+#include "core/Json.h"
+
+#include <algorithm>
+
+namespace tg::game {
+
+ClientSettings loadClientSettings(const std::filesystem::path& file, std::string* error)
+{
+    ClientSettings s;
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec))
+        return s;
+    const auto json = loadJsonFile(file, error);
+    if (!json || !json->is_object())
+        return s;
+    // A value of the wrong kind keeps the default.
+    const auto get = [&](const char* key, auto& value) { value = jsonGetOr(*json, key, value); };
+    get("playerName", s.playerName);
+    get("recentServers", s.recentServers);
+    get("reticleOnHit", s.reticleOnHit);
+    get("reticleDistance", s.reticleDistance);
+    get("offlineMap", s.offlineMap);
+    get("offlineMode", s.offlineMode);
+    s.reticleDistance = std::clamp(s.reticleDistance, 1.0f, 1000.0f);
+    std::erase_if(s.recentServers, [](const std::string& a) { return a.empty(); });
+    if (s.recentServers.size() > kMaxRecentServers)
+        s.recentServers.resize(kMaxRecentServers);
+    return s;
+}
+
+bool saveClientSettings(const std::filesystem::path& file, const ClientSettings& s)
+{
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    Json json;
+    json["playerName"] = s.playerName;
+    json["recentServers"] = s.recentServers;
+    json["reticleOnHit"] = s.reticleOnHit;
+    json["reticleDistance"] = s.reticleDistance;
+    json["offlineMap"] = s.offlineMap;
+    json["offlineMode"] = s.offlineMode;
+    return saveJsonFile(file, json);
+}
+
+void rememberServer(ClientSettings& settings, const std::string& address)
+{
+    if (address.empty())
+        return;
+    std::erase(settings.recentServers, address);
+    settings.recentServers.insert(settings.recentServers.begin(), address);
+    if (settings.recentServers.size() > kMaxRecentServers)
+        settings.recentServers.resize(kMaxRecentServers);
+}
+
+} // namespace tg::game

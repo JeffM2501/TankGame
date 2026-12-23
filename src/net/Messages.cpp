@@ -239,6 +239,23 @@ std::vector<std::uint8_t> encode(const RoomList& msg)
         for (std::size_t s = 0; s < scores; ++s)
             out.writeVarI64(r.scores[s]);
     }
+    const PlayerRoomOffer& o = msg.offer;
+    out.writeBool(o.enabled);
+    const auto writeNames = [&](const std::vector<std::string>& names) {
+        const std::size_t n = std::min(names.size(), kMaxOfferedItems);
+        out.writeU8(static_cast<std::uint8_t>(n));
+        for (std::size_t i = 0; i < n; ++i)
+            out.writeString(names[i].substr(0, kMaxScriptNameLength));
+    };
+    writeNames(o.maps);
+    const std::size_t modes = std::min(o.modes.size(), kMaxOfferedItems);
+    out.writeU8(static_cast<std::uint8_t>(modes));
+    for (std::size_t i = 0; i < modes; ++i)
+        out.writeU8(o.modes[i]);
+    writeNames(o.scripts);
+    out.writeU8(o.maxBots);
+    out.writeU16(o.maxScoreLimit);
+    out.writeF32(o.maxTimeLimit);
     return out.data();
 }
 
@@ -275,6 +292,28 @@ std::optional<RoomList> decodeRoomList(std::span<const std::uint8_t> packet)
             r.scores.push_back(static_cast<std::int32_t>(in.readVarI64()));
         msg.rooms.push_back(std::move(r));
     }
+    PlayerRoomOffer& o = msg.offer;
+    o.enabled = in.readBool();
+    const auto readNames = [&](std::vector<std::string>& names) {
+        const std::uint8_t n = in.readU8();
+        if (n > kMaxOfferedItems)
+            return false;
+        for (std::uint8_t i = 0; i < n && in.ok(); ++i)
+            names.push_back(in.readString(kMaxScriptNameLength));
+        return true;
+    };
+    if (!readNames(o.maps))
+        return std::nullopt;
+    const std::uint8_t modes = in.readU8();
+    if (modes > kMaxOfferedItems)
+        return std::nullopt;
+    for (std::uint8_t i = 0; i < modes; ++i)
+        o.modes.push_back(in.readU8());
+    if (!readNames(o.scripts))
+        return std::nullopt;
+    o.maxBots = in.readU8();
+    o.maxScoreLimit = in.readU16();
+    o.maxTimeLimit = in.readF32();
     return finish(in, std::move(msg));
 }
 

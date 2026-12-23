@@ -34,6 +34,7 @@ bool parseNumber(std::string_view text, T& out)
 
 bool parseOptions(int argc, char** argv, Options& opt)
 {
+    bool offline = false; // --offline, --map, --mode or --autopilot: straight into an offline game
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
         const bool hasValue = i + 1 < argc;
@@ -47,6 +48,7 @@ bool parseOptions(int argc, char** argv, Options& opt)
             opt.game.connectHost = std::string(target);
         } else if (arg == "--name" && hasValue) {
             opt.game.playerName = argv[++i];
+            opt.game.nameSet = true;
         } else if (arg == "--room" && hasValue) {
             opt.game.room = argv[++i];
         } else if (arg == "--sim-latency" && hasValue) {
@@ -77,17 +79,23 @@ bool parseOptions(int argc, char** argv, Options& opt)
                 opt.game.passives->push_back(argv[i]);
         } else if (arg == "--map" && hasValue) {
             opt.game.map = argv[++i];
+            offline = true;
+        } else if (arg == "--offline") {
+            offline = true;
         } else if (arg == "--cache" && hasValue) {
             opt.game.cacheDir = argv[++i];
         } else if (arg == "--mode" && hasValue) {
             opt.game.mode = argv[++i];
+            offline = true;
         } else if (arg == "--no-sound") {
             opt.game.sound = false;
         } else if (arg == "--autopilot") {
             opt.game.autopilot = true;
+            offline = true; // without --connect: plays offline, never waits at a menu
         } else if (arg == "--reticle" && hasValue) {
             // hit, fixed, or fixed:METRES
             const std::string_view v = argv[++i];
+            opt.game.reticleSet = true;
             if (v == "hit") {
                 opt.game.reticleOnHit = true;
             } else if (v == "fixed") {
@@ -110,6 +118,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
             return false;
         }
     }
+    // Otherwise, without --connect, the main menu.
+    opt.game.startInMenu = opt.game.connectHost.empty() && !offline;
     return true;
 }
 
@@ -121,7 +131,7 @@ int main(int argc, char** argv)
     if (!parseOptions(argc, argv, opt)) {
         std::fputs("usage: client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]\n"
                    "              [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...\n"
-                   "              [--map NAME|FILE] [--mode ffa|tdm|ctf|lobby] [--autopilot] [--loadout-screen] [--no-sound]\n"
+                   "              [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf|lobby] [--autopilot] [--loadout-screen] [--no-sound]\n"
                    "              [--reticle hit|fixed|fixed:METRES]\n"
                    "              [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",

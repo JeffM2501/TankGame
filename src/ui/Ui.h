@@ -1,14 +1,17 @@
 #pragma once
 
-// RmlUi layer of the client: the combat HUD panel, a message feed and the
-// loadout screen. Documents and styles live in data/ui/. Drawn on top of the
-// scene through Renderer::setUiLayer.
+// RmlUi layer of the client: the combat HUD panel, a message feed, the
+// loadout screen, the main menu, the in-game menu and the room browser.
+// Documents and styles live in data/ui/. Drawn on top of the scene through
+// Renderer::setUiLayer. What the player picks in the menus comes back to the
+// game as UiActions (takeActions()); the game decides what each one does.
 
 #include "game/LoadoutEditor.h"
 #include "sim/Defs.h"
 
 #include <glm/vec3.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -80,6 +83,75 @@ struct HudState {
 
 enum class MessageKind { Info, Good, Bad };
 
+// Main menu.
+struct MainMenuState {
+    std::string name;
+    std::string address;
+    std::vector<std::string> recent; // servers, most recent first
+    std::vector<std::string> maps;   // offline
+    std::string offlineMap;
+    std::string offlineMode;         // "", ffa, tdm or ctf
+    std::string status;
+    bool statusBad = false;
+    bool busy = false;               // connecting: the buttons wait
+};
+
+// Room browser.
+struct RoomRow {
+    std::uint32_t id = 0;
+    std::string name;
+    std::string detail;  // "Capture the flag on Twin Bases - Red 2, Blue 1 - 8:41 left"
+    std::string players; // "5 + 4 bots"
+    bool mine = false;
+    bool permanent = true;
+    bool full = false;
+};
+struct RoomModeChoice {
+    int id = 0; // sim::GameMode
+    std::string name;
+};
+struct RoomBrowserState {
+    std::string server;
+    bool inLobby = true;
+    std::vector<RoomRow> rooms;
+    bool canCreate = false;
+    std::vector<std::string> maps;
+    std::vector<RoomModeChoice> modes;
+    std::vector<std::string> scripts;
+    int maxBots = 0;
+    std::string suggestedName; // the create form's name to start with
+};
+// The create-room form as filled in (numbers as typed; the game checks them).
+struct CreateRoomForm {
+    std::string name;
+    std::string map;
+    int mode = 0;
+    bool friendlyFire = false;
+    std::string bots, scoreLimit, minutes;
+    int botSkill = 1;
+    std::vector<std::string> scripts;
+};
+
+struct UiAction {
+    enum class Kind {
+        Connect,     // name, address
+        PlayOffline, // name, map, mode
+        Quit,
+        Resume,      // the in-game menu closed
+        OpenRooms,
+        OpenLoadout,
+        LeaveRoom,   // back to the lobby
+        MainMenu,    // disconnect / leave the offline game
+        JoinRoom,    // roomId
+        CreateRoom,  // form
+        RoomsClosed,
+    };
+    Kind kind = Kind::Resume;
+    std::string name, address, map, mode;
+    std::uint32_t roomId = 0;
+    CreateRoomForm form;
+};
+
 class Ui {
 public:
     Ui();
@@ -105,6 +177,27 @@ public:
     [[nodiscard]] bool loadoutOpen() const;
     // A build the player confirmed with "Deploy", once.
     std::optional<sim::Loadout> takeLoadoutChoice();
+
+    // Main menu (full screen, before playing).
+    void showMainMenu(const MainMenuState& state);
+    void setMainMenuStatus(std::string status, bool bad, bool busy);
+    void hideMainMenu();
+    [[nodiscard]] bool mainMenuOpen() const;
+    // In-game menu (Esc).
+    void showGameMenu(std::string where, bool online, bool inLobby);
+    void hideGameMenu();
+    [[nodiscard]] bool gameMenuOpen() const;
+    // Room browser and its create-room form. setRooms refreshes the list
+    // (the form, if open, keeps what was typed).
+    void showRooms();
+    void hideRooms();
+    [[nodiscard]] bool roomsOpen() const;
+    void setRooms(const RoomBrowserState& state);
+    void setRoomProblem(std::string problem);
+
+    // Any screen that takes the mouse and keys (everything but the HUD).
+    [[nodiscard]] bool overlayOpen() const;
+    std::vector<UiAction> takeActions();
 
 private:
     struct Impl;

@@ -281,64 +281,152 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
         m_tankVisuals.emplace(id, std::move(visual));
     }
 
-    if (!options.connectHost.empty()) {
-        if (!connect(error))
-            return false;
-    } else {
-        std::optional<sim::CompiledMap> compiled;
-        if (!loadMap(options.map, compiled, error))
-            return false;
-        const sim::Map* map = &compiled->map;
-        sim::WorldRules rules; // practice: no match rules
-        if (!options.mode.empty()) {
-            const auto mode = sim::parseMode(options.mode);
-            if (!mode) {
-                *error = "unknown mode '" + options.mode + "' (ffa, tdm or ctf)";
-                return false;
-            }
-            rules.mode = *mode;
-            rules.teams = *mode == sim::GameMode::FreeForAll || *mode == sim::GameMode::Lobby ? 1 : 2;
-            rules.scoreLimit = m_defs.match.defaultsFor(*mode).scoreLimit;
-            rules.timeLimit = m_defs.match.defaultsFor(*mode).timeLimit;
-            if (std::string why = game::checkMapForMode(*map, *mode, rules.teams); !why.empty()) {
-                *error = why;
-                return false;
-            }
+    // Settings: the name, recent servers, crosshair and last offline game.
+    {
+        char* pref = SDL_GetPrefPath(kGameName, kGameName);
+        m_settingsFile = (pref ? std::filesystem::path(pref) : m_dataDir.parent_path()) / "settings.json";
+        SDL_free(pref);
+        std::string why;
+        m_settings = game::loadClientSettings(m_settingsFile, &why);
+        if (!why.empty())
+            TG_WARN("settings: {}", why);
+        if (!m_options.nameSet && !m_settings.playerName.empty())
+            m_options.playerName = m_settings.playerName;
+        if (!m_options.reticleSet) {
+            m_options.reticleOnHit = m_settings.reticleOnHit;
+            m_options.reticleDistance = m_settings.reticleDistance;
         }
-        m_world = std::make_unique<sim::World>(m_defs, *map, rules);
-        if (!practice()) {
-            // The map's script, as a server would run it (over the mode's rules, which every World runs).
-            const auto scripts = sim::loadRoomScripts(m_dataDir, *map, std::filesystem::path(options.map).stem().string(),
-                                                      {}, error);
-            if (!scripts)
-                return false;
-            for (const sim::RoomScript& s : *scripts)
-                TG_INFO("script '{}' ({}): {}", s.name, sim::layerName(s.layer), s.file.generic_string());
-            m_world->setScripts(sim::programsOf(*scripts));
-        }
-        m_offlineTankId = m_world->addTank(*loadout);
-        m_world->setTankName(m_offlineTankId, options.playerName);
-        m_prevTanks = m_world->tanks();
-        m_prevProjectiles = m_world->projectiles();
     }
 
+    if (!options.connectHost.empty())
+        return startOnline(error);
+    if (options.startInMenu) {
+        openMainMenu("", false);
+        return true;
+    }
+    return startOffline(error);
+}
+
+bool Game::startOffline(std::string* error)
+{
+    const auto loadout = buildLoadout(error);
+    if (!loadout)
+        return false;
+    std::optional<sim::CompiledMap> compiled;
+    if (!loadMap(m_options.map, compiled, error))
+        return false;
+    const sim::Map* map = &compiled->map;
+    sim::WorldRules rules; // practice: no match rules
+    if (!m_options.mode.empty()) {
+        const auto mode = sim::parseMode(m_options.mode);
+        if (!mode) {
+            *error = "unknown mode '" + m_options.mode + "' (ffa, tdm or ctf)";
+            return false;
+        }
+        rules.mode = *mode;
+        rules.teams = *mode == sim::GameMode::FreeForAll || *mode == sim::GameMode::Lobby ? 1 : 2;
+        rules.scoreLimit = m_defs.match.defaultsFor(*mode).scoreLimit;
+        rules.timeLimit = m_defs.match.defaultsFor(*mode).timeLimit;
+        if (std::string why = game::checkMapForMode(*map, *mode, rules.teams); !why.empty()) {
+            *error = why;
+            return false;
+        }
+    }
+    auto world = std::make_unique<sim::World>(m_defs, *map, rules);
+    if (!m_options.mode.empty()) {
+        // The map's script, as a server would run it (over the mode's rules, which every World runs).
+        const auto scripts = sim::loadRoomScripts(m_dataDir, *map, std::filesystem::path(m_options.map).stem().string(),
+                                                  {}, error);
+        if (!scripts)
+            return false;
+        for (const sim::RoomScript& s : *scripts)
+            TG_INFO("script '{}' ({}): {}", s.name, sim::layerName(s.layer), s.file.generic_string());
+        world->setScripts(sim::programsOf(*scripts));
+    }
+    m_world = std::move(world);
+    m_offlineTankId = m_world->addTank(*loadout);
+    m_world->setTankName(m_offlineTankId, m_options.playerName);
+    m_prevTanks = m_world->tanks();
+    m_prevProjectiles = m_world->projectiles();
+    enterPlay();
+    return true;
+}
+
+bool Game::startOnline(std::string* error)
+{
+    if (!connect(error))
+        return false;
+    enterPlay();
+    return true;
+}
+
+void Game::enterPlay()
+{
+    m_clock = FixedTimestep(60.0);
     resetRoomView();
     const sim::Map& map = world().map();
     TG_INFO("map '{}' by {}: {} solids, {} targets", map.name, map.author, world().solids().size(),
             world().targets().size());
     TG_INFO("controls: WASD drive, mouse aim, left/right click main/alternate weapon, space active accessory, "
             "Tab loadout screen, hold Q scoreboard, B score list, R crosshair mode, F1-F4 presets (scout, support, sniper, tank), "
-            "F5-F7 light/medium/heavy, Esc release mouse");
+            "F5-F7 light/medium/heavy, Esc menu");
     if (m_session)
-        TG_INFO("rooms: F8 list, F9 next room, F10 lobby, F11 open a room of your own");
+        TG_INFO("rooms: F8 room browser, F10 back to the lobby");
     if (!practice())
         TG_INFO("{} on '{}', {} team{}", sim::modeName(world().rules().mode), map.name, world().rules().teams,
                 world().rules().teams == 1 ? "" : "s");
-
     // Autopilot leaves the mouse alone so it can run while you use other windows.
-    if (!options.autopilot)
+    if (!m_options.autopilot)
         setMouseCaptured(true);
-    return true;
+}
+
+void Game::dropGame()
+{
+    if (m_transport)
+        m_transport->disconnect();
+    m_session.reset();
+    m_transport.reset();
+    m_content.reset();
+    m_world.reset();
+    m_offlineTankId = 0;
+    m_prevTanks.clear();
+    m_prevProjectiles.clear();
+    m_offlineVisibility.clear();
+    m_roomChangesSeen = 0;
+    m_roomListsSeen = 0;
+    m_hud = {};
+    m_ui.closeLoadout();
+    m_ui.hideGameMenu();
+    m_ui.hideRooms();
+}
+
+void Game::openMainMenu(const std::string& status, bool bad)
+{
+    dropGame();
+    setMouseCaptured(false);
+    ui::MainMenuState state;
+    state.name = m_options.playerName;
+    state.address = m_settings.recentServers.empty() ? std::string("127.0.0.1") : m_settings.recentServers.front();
+    state.recent = m_settings.recentServers;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(m_dataDir / "maps", ec))
+        if (entry.path().extension() == ".json")
+            state.maps.push_back(entry.path().stem().string());
+    std::sort(state.maps.begin(), state.maps.end());
+    state.offlineMap = m_settings.offlineMap;
+    state.offlineMode = m_settings.offlineMode;
+    state.status = status;
+    state.statusBad = bad;
+    m_ui.showMainMenu(state);
+}
+
+void Game::saveSettings()
+{
+    m_settings.playerName = m_options.playerName;
+    m_settings.reticleOnHit = m_options.reticleOnHit;
+    m_settings.reticleDistance = m_options.reticleDistance;
+    if (!game::saveClientSettings(m_settingsFile, m_settings))
+        TG_WARN("could not save {}", m_settingsFile.generic_string());
 }
 
 bool Game::connect(std::string* error)
@@ -355,6 +443,8 @@ bool Game::connect(std::string* error)
         return false;
     }
     TG_INFO("connecting to {}:{}", m_options.connectHost, port);
+    m_serverAddress = m_options.port ? std::format("{}:{}", m_options.connectHost, port) : m_options.connectHost;
+    drawLoading("Connecting to " + m_serverAddress + "...", -1.0f);
 
     net::Hello hello;
     hello.protocolVersion = net::kProtocolVersion;
@@ -635,25 +725,33 @@ void Game::setMouseCaptured(bool captured)
 
 void Game::handleEvent(const SDL_Event& event)
 {
+    if (event.type == SDL_EVENT_QUIT) {
+        m_quit = true;
+        return;
+    }
     SDL_Event copy = event;
-    const bool wasOpen = m_ui.loadoutOpen();
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_TAB && !event.key.repeat) {
+    const bool wasOpen = m_ui.overlayOpen();
+    const bool tab = event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_TAB && !event.key.repeat;
+    if (tab && inGame() && (m_ui.loadoutOpen() || !m_ui.overlayOpen())) {
         toggleLoadoutScreen();
     } else if (m_ui.handleEvent(copy)) {
         // Closed with Esc, Cancel or Deploy: back to driving.
-        if (wasOpen && !m_ui.loadoutOpen() && !m_options.autopilot)
+        if (wasOpen && !m_ui.overlayOpen() && inGame() && !m_options.autopilot)
             setMouseCaptured(true);
         return;
     }
-    if (m_ui.loadoutOpen())
+    if (m_ui.overlayOpen() || !inGame())
         return;
     switch (event.type) {
-    case SDL_EVENT_QUIT:
-        m_quit = true;
-        break;
     case SDL_EVENT_KEY_DOWN:
-        if (event.key.key == SDLK_ESCAPE) {
+        if (event.key.key == SDLK_ESCAPE && !event.key.repeat) {
             setMouseCaptured(false);
+            const std::string where = m_session ? std::format("{} on {}, {}", sim::modeName(world().rules().mode),
+                                                              world().map().name, m_serverAddress)
+                                                : std::format("Offline: {} on {}", practice() ? "practice"
+                                                                                              : sim::modeName(world().rules().mode),
+                                                              world().map().name);
+            m_ui.showGameMenu(where, m_session != nullptr, inLobby());
         } else if (!event.key.repeat && event.key.key == SDLK_B) {
             m_sideList = !m_sideList;
         } else if (!event.key.repeat && event.key.key == SDLK_R) {
@@ -661,6 +759,7 @@ void Game::handleEvent(const SDL_Event& event)
             notify(ui::MessageKind::Info, m_options.reticleOnHit
                                               ? "Crosshair: on what the barrel hits"
                                               : std::format("Crosshair: fixed at {:.0f} m", m_options.reticleDistance));
+            saveSettings();
         } else if (!event.key.repeat && event.key.key >= SDLK_F1 && event.key.key <= SDLK_F4) {
             const auto it = m_defs.presets.find(kPresetKeys[event.key.key - SDLK_F1]);
             if (it != m_defs.presets.end())
@@ -669,15 +768,9 @@ void Game::handleEvent(const SDL_Event& event)
             const char* chassis = kChassisKeys[event.key.key - SDLK_F5];
             requestLoadout(m_defs.defaultLoadout(chassis), std::string(chassis) + " starter");
         } else if (!event.key.repeat && m_session && event.key.key == SDLK_F8) {
-            m_printRoomList = true;
-            m_transport->send(m_session->roomListRequest(false), true);
-        } else if (!event.key.repeat && m_session && event.key.key == SDLK_F9) {
-            m_joinNextRoom = true; // once we have a fresh list
-            m_transport->send(m_session->roomListRequest(false), true);
+            openRooms();
         } else if (!event.key.repeat && m_session && event.key.key == SDLK_F10) {
             m_transport->send(m_session->leaveRoom(), true);
-        } else if (!event.key.repeat && m_session && event.key.key == SDLK_F11) {
-            createOwnRoom();
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -714,7 +807,7 @@ sim::TankInput Game::sampleInput()
         input.active = std::fmod(m_time, 5.0f) < 1.0f;
         return input;
     }
-    if (!m_mouseCaptured || m_ui.loadoutOpen() || !matchPlaying())
+    if (!m_mouseCaptured || m_ui.overlayOpen() || !matchPlaying())
         return input; // also frozen between matches (the server ignores input then)
 
     const bool* keys = SDL_GetKeyboardState(nullptr);
@@ -1079,56 +1172,186 @@ void Game::resetRoomView()
     m_reticleInvDistance = 0.0f;
 }
 
-void Game::showRoomList()
+bool Game::inLobby() const
 {
-    const net::RoomList& list = *m_session->roomList();
-    notify(ui::MessageKind::Info, std::format("{} room{} (F9 next room, F10 lobby):", list.rooms.size(),
-                                              list.rooms.size() == 1 ? "" : "s"));
-    for (const net::RoomInfo& r : list.rooms) {
-        const auto mode = static_cast<sim::GameMode>(std::min<int>(r.mode, sim::kGameModeCount - 1));
-        std::string line = std::format("{} {} - {} on {}, {} player{}", r.id == list.yourRoom ? ">" : " ", r.name,
-                                       sim::modeName(mode), r.mapName, r.players, r.players == 1 ? "" : "s");
-        if (r.bots > 0)
-            line += std::format(" + {} bot{}", r.bots, r.bots == 1 ? "" : "s");
-        if (r.timeLimit > 0.0f && !r.intermission) {
-            const int left = static_cast<int>(std::max(0.0f, r.timeLimit - r.elapsed));
-            line += std::format(", {}:{:02} left", left / 60, left % 60);
-        }
-        if (r.intermission)
-            line += ", between matches";
-        if (!r.permanent)
-            line += " (player room)";
-        notify(ui::MessageKind::Info, line);
-    }
+    return inGame() && world().rules().mode == sim::GameMode::Lobby;
 }
 
-void Game::joinNextRoom()
+void Game::openRooms()
 {
-    const net::RoomList& list = *m_session->roomList();
-    if (list.rooms.size() < 2) {
-        notify(ui::MessageKind::Info, "This server has no other rooms");
+    if (!m_session)
         return;
-    }
-    const auto mine = std::find_if(list.rooms.begin(), list.rooms.end(),
-                                   [&](const net::RoomInfo& r) { return r.id == list.yourRoom; });
-    const std::size_t at = mine == list.rooms.end() ? 0 : static_cast<std::size_t>(mine - list.rooms.begin());
-    const net::RoomInfo& next = list.rooms[(at + 1) % list.rooms.size()];
-    notify(ui::MessageKind::Info, "Moving to " + next.name + "...");
-    m_transport->send(m_session->joinRoom(next.id), true);
+    m_transport->send(m_session->roomListRequest(true), true); // and again whenever it changes, while open
+    refreshRoomBrowser();
+    m_ui.showRooms();
+    setMouseCaptured(false);
 }
 
-void Game::createOwnRoom()
+void Game::refreshRoomBrowser()
 {
-    // This map, in this mode (free-for-all from the lobby), with a few easy bots.
+    ui::RoomBrowserState state;
+    state.server = m_serverAddress;
+    state.inLobby = inLobby();
+    state.suggestedName = (m_options.playerName + "'s room").substr(0, net::kMaxRoomNameLength);
+    if (const auto& list = m_session ? m_session->roomList() : std::nullopt) {
+        for (const net::RoomInfo& r : list->rooms) {
+            const auto mode = static_cast<sim::GameMode>(std::min<int>(r.mode, sim::kGameModeCount - 1));
+            ui::RoomRow row;
+            row.id = r.id;
+            row.name = r.name;
+            row.mine = r.id == list->yourRoom;
+            row.permanent = r.permanent;
+            row.full = r.players + r.bots >= r.maxPlayers;
+            row.detail = std::format("{} on {}", sim::modeName(mode), r.mapName);
+            if (r.scores.size() > 1) {
+                std::string scores;
+                for (std::size_t t = 0; t < r.scores.size(); ++t)
+                    scores += std::format("{}{} {}", t ? ", " : "", sim::teamName(static_cast<int>(t)), r.scores[t]);
+                row.detail += " - " + scores;
+            } else if (r.scores.size() == 1 && r.scores[0] > 0) {
+                row.detail += std::format(" - leader on {}", r.scores[0]);
+            }
+            if (r.intermission) {
+                row.detail += " - between matches";
+            } else if (r.timeLimit > 0.0f) {
+                const int left = static_cast<int>(std::max(0.0f, r.timeLimit - r.elapsed));
+                row.detail += std::format(" - {}:{:02} left", left / 60, left % 60);
+            }
+            row.players = std::format("{} player{}", r.players, r.players == 1 ? "" : "s");
+            if (r.bots > 0)
+                row.players += std::format(" + {} bot{}", r.bots, r.bots == 1 ? "" : "s");
+            state.rooms.push_back(std::move(row));
+        }
+        const net::PlayerRoomOffer& offer = list->offer;
+        state.canCreate = offer.enabled && !offer.maps.empty() && !offer.modes.empty();
+        state.maps = offer.maps;
+        for (const std::uint8_t mode : offer.modes)
+            if (mode < sim::kGameModeCount)
+                state.modes.push_back({mode, sim::modeName(static_cast<sim::GameMode>(mode))});
+        state.scripts = offer.scripts;
+        state.maxBots = offer.maxBots;
+    }
+    m_ui.setRooms(state);
+}
+
+void Game::sendCreateRoom(const ui::CreateRoomForm& form)
+{
+    // Numbers as typed: blank means the usual. The server checks the rest.
+    const auto number = [](const std::string& text, int& out) {
+        std::string t = text;
+        std::erase_if(t, [](char c) { return c == ' '; });
+        if (t.empty())
+            return true;
+        const auto [ptr, ec] = std::from_chars(t.data(), t.data() + t.size(), out);
+        return ec == std::errc{} && ptr == t.data() + t.size() && out >= 0;
+    };
+    int bots = 0, score = -1, minutes = -1;
+    if (!number(form.bots, bots) || bots > 255)
+        return m_ui.setRoomProblem("Bots: a whole number");
+    if (!number(form.scoreLimit, score))
+        return m_ui.setRoomProblem("Score limit: a whole number, or blank");
+    if (!number(form.minutes, minutes))
+        return m_ui.setRoomProblem("Minutes: a whole number, or blank");
     net::CreateRoom room;
-    room.name = (m_options.playerName + "'s room").substr(0, net::kMaxRoomNameLength);
-    room.map = m_session->welcome().mapName;
-    const sim::GameMode mode = world().rules().mode;
-    room.mode = static_cast<std::uint8_t>(mode == sim::GameMode::Lobby ? sim::GameMode::FreeForAll : mode);
-    room.bots = 3;
-    room.botSkill = static_cast<std::uint8_t>(game::BotSkill::Easy);
-    notify(ui::MessageKind::Info, "Opening " + room.name + "...");
+    room.name = form.name;
+    room.map = form.map;
+    room.mode = static_cast<std::uint8_t>(form.mode);
+    room.friendlyFire = form.friendlyFire;
+    room.bots = static_cast<std::uint8_t>(bots);
+    room.botSkill = static_cast<std::uint8_t>(std::clamp(form.botSkill, 0, 2));
+    room.scoreLimit = score;
+    room.timeLimit = minutes >= 0 ? static_cast<float>(minutes) * 60.0f : -1.0f;
+    room.scripts = form.scripts;
+    m_ui.setRoomProblem("Opening " + room.name + "...");
     m_transport->send(m_session->createRoom(room), true);
+}
+
+void Game::handleUiActions()
+{
+    for (const ui::UiAction& a : m_ui.takeActions()) {
+        switch (a.kind) {
+        case ui::UiAction::Kind::Connect: {
+            std::string address = a.address;
+            std::erase_if(address, [](char c) { return c == ' '; });
+            std::string host = address;
+            std::uint16_t port = 0;
+            if (const auto colon = address.rfind(':'); colon != std::string::npos) {
+                host = address.substr(0, colon);
+                const auto [ptr, ec] = std::from_chars(address.data() + colon + 1, address.data() + address.size(), port);
+                if (ec != std::errc{} || ptr != address.data() + address.size() || host.empty()) {
+                    m_ui.setMainMenuStatus("A server is host or host:port", true, false);
+                    break;
+                }
+            }
+            if (!a.name.empty())
+                m_options.playerName = a.name.substr(0, net::kMaxPlayerNameLength);
+            m_options.connectHost = host;
+            m_options.port = port;
+            m_options.room.clear();
+            m_ui.hideMainMenu();
+            std::string error;
+            if (!startOnline(&error)) {
+                TG_WARN("{}", error);
+                openMainMenu(error, true);
+                break;
+            }
+            m_serverAddress = address;
+            game::rememberServer(m_settings, address);
+            saveSettings();
+            break;
+        }
+        case ui::UiAction::Kind::PlayOffline: {
+            if (!a.name.empty())
+                m_options.playerName = a.name.substr(0, net::kMaxPlayerNameLength);
+            m_options.map = a.map.empty() ? std::string("proving_ground") : a.map;
+            m_options.mode = a.mode;
+            m_ui.hideMainMenu();
+            std::string error;
+            if (!startOffline(&error)) {
+                TG_WARN("{}", error);
+                openMainMenu(error, true);
+                break;
+            }
+            m_settings.offlineMap = m_options.map;
+            m_settings.offlineMode = m_options.mode;
+            saveSettings();
+            break;
+        }
+        case ui::UiAction::Kind::Quit:
+            m_quit = true;
+            break;
+        case ui::UiAction::Kind::Resume:
+        case ui::UiAction::Kind::RoomsClosed:
+            if (a.kind == ui::UiAction::Kind::RoomsClosed && m_session)
+                m_transport->send(m_session->roomListRequest(false), true); // stop the updates
+            if (!m_ui.overlayOpen() && inGame() && !m_options.autopilot)
+                setMouseCaptured(true);
+            break;
+        case ui::UiAction::Kind::OpenRooms:
+            openRooms();
+            break;
+        case ui::UiAction::Kind::OpenLoadout:
+            toggleLoadoutScreen();
+            break;
+        case ui::UiAction::Kind::LeaveRoom:
+            if (m_session)
+                m_transport->send(m_session->leaveRoom(), true);
+            break;
+        case ui::UiAction::Kind::MainMenu:
+            openMainMenu("", false);
+            break;
+        case ui::UiAction::Kind::JoinRoom:
+            if (m_session) {
+                m_ui.setRoomProblem("");
+                m_transport->send(m_session->joinRoom(a.roomId), true);
+            }
+            break;
+        case ui::UiAction::Kind::CreateRoom:
+            if (m_session)
+                sendCreateRoom(a.form);
+            break;
+        }
+    }
 }
 
 bool Game::stepOnline(double elapsedSeconds)
@@ -1138,6 +1361,7 @@ bool Game::stepOnline(double elapsedSeconds)
     for (const auto& ev : m_netEvents) {
         if (ev.type == net::TransportEvent::Type::Disconnected) {
             TG_ERROR("lost connection to the server");
+            m_dropReason = "Lost the connection to " + m_serverAddress;
             return false;
         }
         if (ev.type == net::TransportEvent::Type::Packet)
@@ -1148,25 +1372,37 @@ bool Game::stepOnline(double elapsedSeconds)
     if (m_session->roomChanges() != m_roomChangesSeen) {
         // A new room's Welcome: load it as we loaded the first one.
         m_roomChangesSeen = m_session->roomChanges();
+        const bool browsing = m_ui.roomsOpen();
+        m_ui.hideRooms();
+        m_ui.hideGameMenu();
+        m_ui.closeLoadout();
         std::string error;
         if (!enterRoom(&error)) {
             TG_ERROR("{}", error);
+            m_dropReason = error;
             return false;
         }
         resetRoomView();
         TG_INFO("{} on '{}'", sim::modeName(world().rules().mode), world().map().name);
+        notify(ui::MessageKind::Good, std::format("{} on {}", sim::modeName(world().rules().mode), world().map().name));
+        if (browsing)
+            m_transport->send(m_session->roomListRequest(false), true);
+        if (!m_options.autopilot)
+            setMouseCaptured(true);
         return true;
     }
     if (const auto result = m_session->takeRoomResult()) {
-        if (result->status == net::RoomResult::Status::Refused)
-            notify(ui::MessageKind::Bad, "Can't change rooms: " + result->reason);
+        if (result->status == net::RoomResult::Status::Refused) {
+            if (m_ui.roomsOpen())
+                m_ui.setRoomProblem(result->reason);
+            else
+                notify(ui::MessageKind::Bad, "Can't change rooms: " + result->reason);
+        }
     }
     if (m_session->roomListsReceived() != m_roomListsSeen && m_session->roomList()) {
         m_roomListsSeen = m_session->roomListsReceived();
-        if (std::exchange(m_printRoomList, false))
-            showRoomList();
-        if (std::exchange(m_joinNextRoom, false))
-            joinNextRoom();
+        if (m_ui.roomsOpen())
+            refreshRoomBrowser();
     }
     if (const auto result = m_session->takeLoadoutResult()) {
         switch (result->status) {
@@ -1223,12 +1459,16 @@ bool Game::frame(double elapsedSeconds)
 {
     const float dt = static_cast<float>(elapsedSeconds);
     m_time += dt;
-    if (m_session) {
-        if (!stepOnline(elapsedSeconds))
-            return false;
-    } else {
-        stepOffline(elapsedSeconds);
+    handleUiActions();
+    if (m_session && !stepOnline(elapsedSeconds))
+        openMainMenu(m_dropReason, true); // the server went away: back to the menu, saying why
+    if (!inGame()) {
+        // The main menu: the UI over an empty scene.
+        m_ui.update(dt, {});
+        return m_renderer.render(glm::mat4(1.0f), glm::vec3(0.0f));
     }
+    if (!m_session)
+        stepOffline(elapsedSeconds);
 
     m_hitMarker = std::max(0.0f, m_hitMarker - dt);
     m_damageFlash = std::max(0.0f, m_damageFlash - dt);
@@ -1255,6 +1495,8 @@ bool Game::frame(double elapsedSeconds)
 
 std::string Game::statusText() const
 {
+    if (!inGame())
+        return "main menu";
     const sim::Tank* me = m_session ? m_session->predictedTank() : m_world->findTank(m_offlineTankId);
     std::string build = me && me->chassis ? describe(*me) : std::string("waiting");
     if (!m_session)
@@ -1615,7 +1857,7 @@ void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::v
         m_renderer.drawRect(lo, {size.x * 0.65f, lo.y + barH}, {0.0f, 0.0f, 0.0f, 0.6f});
         m_renderer.drawRect(lo, {lo.x + size.x * 0.3f * fraction, lo.y + barH}, {1.0f, 1.0f, 1.0f, 0.9f});
     }
-    if (!m_mouseCaptured && !m_options.autopilot && !m_ui.loadoutOpen())
+    if (!m_mouseCaptured && !m_options.autopilot && !m_ui.overlayOpen())
         m_renderer.drawRect({0, 0}, size, {0.0f, 0.0f, 0.0f, 0.35f}); // mouse released: click to resume
 }
 
@@ -1703,7 +1945,7 @@ void Game::fillMatchHud(const game::ClientView& view, const sim::Tank& player)
     // Scoreboard: held Q, or between matches.
     const bool* keys = SDL_GetKeyboardState(nullptr);
     const bool intermission = match.phase == sim::MatchPhase::Intermission;
-    h.scoreboard = intermission || (keys[SDL_SCANCODE_Q] && !m_ui.loadoutOpen());
+    h.scoreboard = intermission || (keys[SDL_SCANCODE_Q] && !m_ui.overlayOpen());
     h.showCaptures = ctf;
     h.sideList = m_sideList;
     {

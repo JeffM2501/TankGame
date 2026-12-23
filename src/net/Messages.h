@@ -149,9 +149,24 @@ struct RoomInfo {
 };
 inline constexpr std::size_t kMaxRooms = 256;
 
+// What players may open rooms with on this server (CreateRoom is checked against it).
+struct PlayerRoomOffer {
+    bool enabled = false;
+    std::vector<std::string> maps;
+    std::vector<std::uint8_t> modes; // sim::GameMode
+    std::vector<std::string> scripts;
+    std::uint8_t maxBots = 0;
+    std::uint16_t maxScoreLimit = 0;
+    float maxTimeLimit = 0.0f; // seconds
+
+    bool operator==(const PlayerRoomOffer&) const = default;
+};
+inline constexpr std::size_t kMaxOfferedItems = 64;
+
 struct RoomList {
     std::uint32_t yourRoom = 0;
     std::vector<RoomInfo> rooms;
+    PlayerRoomOffer offer;
 
     bool operator==(const RoomList&) const = default;
 };

@@ -454,6 +454,24 @@ TEST_CASE("Player rooms config")
     REQUIRE(off);
     CHECK_FALSE(off->playerRooms.enabled);
 
+    // The room list tells clients what they may open.
+    {
+        RoomManager offering(defs(), dataDir());
+        REQUIRE_MESSAGE(offering.configure(*config, &error), error);
+        const net::PlayerRoomOffer offer = offering.roomList(0).offer;
+        CHECK(offer.enabled);
+        CHECK(offer.maps == std::vector<std::string>{"twin_bases"});
+        CHECK(offer.modes == std::vector<std::uint8_t>{static_cast<std::uint8_t>(sim::GameMode::CaptureTheFlag),
+                                                       static_cast<std::uint8_t>(sim::GameMode::TeamDeathmatch)});
+        CHECK(offer.scripts == std::vector<std::string>{"examples/kill_points"});
+        CHECK(offer.maxBots == 4);
+        CHECK(offer.maxScoreLimit == 10);
+        CHECK(offer.maxTimeLimit == doctest::Approx(300.0f));
+        RoomManager closed(defs(), dataDir());
+        REQUIRE_MESSAGE(closed.configure(*off, &error), error);
+        CHECK(closed.roomList(0).offer == net::PlayerRoomOffer{});
+    }
+
     // Left out, the maps are every map that ships.
     RoomManager rooms(defs(), dataDir());
     REQUIRE_MESSAGE(rooms.configure(ServerConfig{}, &error), error);

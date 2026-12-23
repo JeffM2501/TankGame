@@ -1,0 +1,130 @@
+<rml>
+<head>
+    <title>Rooms</title>
+    <link type="text/rcss" href="base.rcss"/>
+    <style>
+        body { background-color: #05090cb0; }
+        #window {
+            position: absolute; left: 50%; top: 50%; width: 900dp; height: 560dp;
+            margin-left: -450dp; margin-top: -280dp;
+        }
+        #header { display: flex; align-items: center; margin-bottom: 10dp; }
+        #header h1 { flex: 1; }
+        #list { height: 420dp; overflow-y: auto; }
+        .room {
+            display: flex; align-items: center; padding: 8dp 10dp; margin-bottom: 4dp; border-radius: 5dp;
+            background-color: #1b2731;
+        }
+        .room.mine { background-color: #1f3b57; border: 1dp #4f9cff; }
+        .room .info { flex: 1; }
+        .room .name { font-size: 16dp; font-weight: bold; }
+        .room .detail { font-size: 13dp; color: #93a0aa; margin-top: 2dp; }
+        .room .players { width: 110dp; text-align: right; margin-right: 12dp; }
+        .tag { font-size: 11dp; color: #c9a54a; margin-left: 6dp; }
+        scrollbarvertical { width: 8dp; margin-left: 4dp; }
+        scrollbarvertical slidertrack { background-color: #0f161c; border-radius: 4dp; }
+        scrollbarvertical sliderbar { background-color: #3a4c5a; border-radius: 4dp; min-height: 24dp; }
+        scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0; height: 0; }
+        #footer { display: flex; align-items: center; margin-top: 12dp; }
+        #footer .spacer { flex: 1; font-size: 14dp; }
+        #form { display: flex; }
+        .col { flex: 1; margin-right: 24dp; }
+        .col:last-child { margin-right: 0; }
+        input.full, select.full { width: 100%; }
+        .pair { display: flex; }
+        .pair div { flex: 1; margin-right: 12dp; }
+        .pair div:last-child { margin-right: 0; }
+        .script {
+            display: inline-block; padding: 5dp 10dp; margin: 0 6dp 6dp 0; border-radius: 12dp;
+            background-color: #22313c; font-size: 13dp; cursor: pointer;
+        }
+        .script.selected { background-color: #3a7bd5; color: #ffffff; }
+    </style>
+</head>
+<body data-model="rooms">
+<div id="window" class="panel">
+    <div data-if="!creating">
+        <div id="header">
+            <h1>Rooms</h1>
+            <span class="dim">{{ server }}</span>
+        </div>
+        <div id="list">
+            <div data-for="r : rooms" class="room" data-class-mine="r.mine">
+                <div class="info">
+                    <div class="name">{{ r.name }}<span class="tag" data-if="!r.permanent">PLAYER ROOM</span></div>
+                    <div class="detail">{{ r.detail }}</div>
+                </div>
+                <div class="players">{{ r.players }}</div>
+                <div class="btn" data-if="!r.mine" data-class-disabled="r.full" data-event-click="join(r.id)">Join</div>
+                <div class="dim" data-if="r.mine" style="width: 64dp; text-align: center;">here</div>
+            </div>
+            <div class="dim" data-if="rooms.size == 0">Waiting for the server's room list...</div>
+        </div>
+        <div id="footer">
+            <div class="spacer"><span class="bad">{{ problem }}</span></div>
+            <div class="btn" data-if="!in_lobby" data-event-click="leave()">Back to the lobby</div>
+            <div class="btn" data-if="can_create" data-event-click="start_create()">Create room</div>
+            <div class="btn primary" data-event-click="close()">Close</div>
+        </div>
+    </div>
+    <div data-if="creating">
+        <div id="header"><h1>Create a room</h1><span class="dim">It closes once it has been empty for a while</span></div>
+        <div id="form">
+            <div class="col">
+                <div class="field-label">Name</div>
+                <input type="text" class="full" maxlength="32" data-value="f_name"/>
+                <div class="field-label">Map</div>
+                <select class="full" data-value="f_map">
+                    <option data-for="m : maps" data-attr-value="m">{{ m }}</option>
+                </select>
+                <div class="field-label">Mode</div>
+                <select class="full" data-value="f_mode">
+                    <option data-for="m : modes" data-attr-value="m.id">{{ m.name }}</option>
+                </select>
+                <div class="field-label">Friendly fire</div>
+                <select class="full" data-value="f_ff">
+                    <option value="no">Off</option>
+                    <option value="yes">On</option>
+                </select>
+            </div>
+            <div class="col">
+                <div class="pair">
+                    <div>
+                        <div class="field-label">Bots (up to {{ max_bots }})</div>
+                        <input type="text" class="full" maxlength="3" data-value="f_bots"/>
+                    </div>
+                    <div>
+                        <div class="field-label">Bot skill</div>
+                        <select class="full" data-value="f_skill">
+                            <option value="0">Easy</option>
+                            <option value="1">Normal</option>
+                            <option value="2">Hard</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="pair">
+                    <div>
+                        <div class="field-label">Score limit (blank: usual)</div>
+                        <input type="text" class="full" maxlength="5" data-value="f_score"/>
+                    </div>
+                    <div>
+                        <div class="field-label">Minutes (blank: usual)</div>
+                        <input type="text" class="full" maxlength="4" data-value="f_minutes"/>
+                    </div>
+                </div>
+                <div class="field-label" data-if="scripts.size > 0">Extra rules</div>
+                <div>
+                    <div data-for="s : scripts" class="script" data-class-selected="s.selected"
+                         data-event-click="toggle_script(s.id)">{{ s.name }}</div>
+                </div>
+            </div>
+        </div>
+        <div id="footer" style="margin-top: 24dp;">
+            <div class="spacer"><span class="bad">{{ problem }}</span></div>
+            <div class="btn" data-event-click="cancel_create()">Back</div>
+            <div class="btn primary" data-event-click="create()">Open room</div>
+        </div>
+    </div>
+</div>
+</body>
+</rml>

@@ -11,3 +11,30 @@ h2 { font-size: 13dp; font-weight: bold; color: #9fb4c4; letter-spacing: 1dp; te
 .dim { color: #93a0aa; }
 .good { color: #7be495; }
 .bad { color: #ff7a6b; }
+
+/* Panels, buttons and form fields shared by the menus. */
+.panel {
+    padding: 18dp 22dp; background-color: #141d24f2; border-radius: 8dp; border: 1dp #2c3d4a;
+}
+.btn {
+    display: inline-block; padding: 8dp 18dp; margin: 0 0 0 8dp; border-radius: 5dp;
+    font-size: 15dp; font-weight: bold; cursor: pointer; background-color: #2a3945; text-align: center;
+}
+.btn:hover { background-color: #34495a; }
+.btn.primary { background-color: #3a7bd5; color: #ffffff; }
+.btn.primary:hover { background-color: #4a8be5; }
+.btn.disabled, .btn.primary.disabled { background-color: #232e37; color: #6b757e; cursor: arrow; }
+.btn.wide { display: block; margin: 0 0 8dp 0; padding: 10dp 18dp; }
+.field-label { font-size: 13dp; color: #9fb4c4; margin: 10dp 0 4dp 0; }
+input, select {
+    display: inline-block; box-sizing: border-box; height: 30dp; padding: 5dp 8dp;
+    background-color: #0f161c; border: 1dp #2c3d4a; border-radius: 4dp; color: #e8ecef; font-size: 15dp;
+}
+input:focus, select:focus { border-color: #4f9cff; }
+select selectvalue { display: block; height: 20dp; }
+select selectarrow { width: 18dp; height: 20dp; }
+select selectbox {
+    background-color: #1b2731; border: 1dp #2c3d4a; border-radius: 4dp; padding: 2dp 0; margin-top: 2dp;
+}
+select selectbox option { display: block; padding: 5dp 8dp; }
+select selectbox option:hover, select selectbox option:checked { background-color: #2a4560; }

@@ -1,0 +1,26 @@
+<rml>
+<head>
+    <title>Menu</title>
+    <link type="text/rcss" href="base.rcss"/>
+    <style>
+        body { background-color: #05090ca0; }
+        #window {
+            position: absolute; left: 50%; top: 50%; width: 320dp; margin-left: -160dp; margin-top: -190dp;
+        }
+        h1 { margin-bottom: 4dp; }
+        #where { margin-bottom: 16dp; }
+    </style>
+</head>
+<body data-model="gamemenu">
+<div id="window" class="panel">
+    <h1>Menu</h1>
+    <div id="where" class="dim">{{ where }}</div>
+    <div class="btn wide primary" data-event-click="act('resume')">Resume</div>
+    <div class="btn wide" data-if="online" data-event-click="act('rooms')">Rooms</div>
+    <div class="btn wide" data-event-click="act('loadout')">Loadout</div>
+    <div class="btn wide" data-if="online && !in_lobby" data-event-click="act('leave')">Back to the lobby</div>
+    <div class="btn wide" data-event-click="act('main_menu')">{{ online ? 'Disconnect' : 'Main menu' }}</div>
+    <div class="btn wide" data-event-click="act('quit')">Quit</div>
+</div>
+</body>
+</rml>

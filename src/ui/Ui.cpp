@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <utility>
 
@@ -50,6 +51,18 @@ struct ScoreRow {
     bool me = false;
     bool carrier = false;
     bool alive = true;
+};
+struct RoomRowModel {
+    int id = 0;
+    Rml::String name, detail, players;
+    bool mine = false, permanent = true, full = false;
+};
+struct ModeRowModel {
+    Rml::String id, name;
+};
+struct ScriptRowModel {
+    Rml::String id, name;
+    bool selected = false;
 };
 struct MessageRow {
     Rml::String text;
@@ -118,6 +131,33 @@ struct Ui::Impl {
     Rml::Context* context = nullptr;
     Rml::ElementDocument* hudDoc = nullptr;
     Rml::ElementDocument* loadoutDoc = nullptr;
+    Rml::ElementDocument* menuDoc = nullptr;
+    Rml::ElementDocument* gameMenuDoc = nullptr;
+    Rml::ElementDocument* roomsDoc = nullptr;
+    std::vector<UiAction> actions;
+
+    // Main menu model.
+    Rml::DataModelHandle menuModel;
+    Rml::String menuName, menuAddress, offlineMap, offlineMode, menuStatus;
+    std::vector<Rml::String> recent, menuMaps;
+    bool menuStatusBad = false, menuBusy = false;
+
+    // In-game menu model.
+    Rml::DataModelHandle gameMenuModel;
+    Rml::String where;
+    bool online = false, inLobby = false;
+
+    // Room browser model.
+    Rml::DataModelHandle roomsModel;
+    Rml::String server, roomProblem;
+    bool roomsInLobby = true, canCreate = false, creating = false;
+    std::vector<RoomRowModel> rooms;
+    std::vector<Rml::String> roomMaps;
+    std::vector<ModeRowModel> roomModes;
+    std::vector<ScriptRowModel> roomScripts;
+    int maxBots = 0;
+    Rml::String suggestedName;
+    Rml::String fName, fMap, fMode, fFriendlyFire = "no", fBots = "4", fSkill = "1", fScore, fMinutes;
 
     // HUD model.
     Rml::DataModelHandle hudModel;
@@ -288,6 +328,207 @@ struct Ui::Impl {
         loadoutModel = c.GetModelHandle();
         return true;
     }
+
+    void act(UiAction::Kind kind)
+    {
+        UiAction a;
+        a.kind = kind;
+        actions.push_back(std::move(a));
+    }
+
+    void connectFromMenu()
+    {
+        if (menuBusy || menuAddress.empty())
+            return;
+        UiAction a;
+        a.kind = UiAction::Kind::Connect;
+        a.name = menuName;
+        a.address = menuAddress;
+        actions.push_back(std::move(a));
+    }
+
+    bool bindMenu()
+    {
+        Rml::DataModelConstructor c = context->CreateDataModel("menu");
+        if (!c)
+            return false;
+        c.RegisterArray<std::vector<Rml::String>>();
+        c.Bind("name", &menuName);
+        c.Bind("address", &menuAddress);
+        c.Bind("recent", &recent);
+        c.Bind("maps", &menuMaps);
+        c.Bind("offline_map", &offlineMap);
+        c.Bind("offline_mode", &offlineMode);
+        c.Bind("status", &menuStatus);
+        c.Bind("status_bad", &menuStatusBad);
+        c.Bind("busy", &menuBusy);
+        c.BindEventCallback("connect", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            connectFromMenu();
+        });
+        c.BindEventCallback("pick_recent", [this](Rml::DataModelHandle h, Rml::Event&, const Rml::VariantList& args) {
+            if (args.empty())
+                return;
+            menuAddress = args[0].Get<Rml::String>();
+            h.DirtyVariable("address");
+            connectFromMenu();
+        });
+        c.BindEventCallback("play_offline", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            if (menuBusy)
+                return;
+            UiAction a;
+            a.kind = UiAction::Kind::PlayOffline;
+            a.name = menuName;
+            a.map = offlineMap;
+            a.mode = offlineMode;
+            actions.push_back(std::move(a));
+        });
+        c.BindEventCallback("quit", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            act(UiAction::Kind::Quit);
+        });
+        menuModel = c.GetModelHandle();
+        return true;
+    }
+
+    bool bindGameMenu()
+    {
+        Rml::DataModelConstructor c = context->CreateDataModel("gamemenu");
+        if (!c)
+            return false;
+        c.Bind("where", &where);
+        c.Bind("online", &online);
+        c.Bind("in_lobby", &inLobby);
+        c.BindEventCallback("act", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
+            if (args.empty())
+                return;
+            const Rml::String what = args[0].Get<Rml::String>();
+            gameMenuDoc->Hide();
+            if (what == "resume")
+                act(UiAction::Kind::Resume);
+            else if (what == "rooms")
+                act(UiAction::Kind::OpenRooms);
+            else if (what == "loadout")
+                act(UiAction::Kind::OpenLoadout);
+            else if (what == "leave")
+                act(UiAction::Kind::LeaveRoom);
+            else if (what == "main_menu")
+                act(UiAction::Kind::MainMenu);
+            else if (what == "quit")
+                act(UiAction::Kind::Quit);
+        });
+        gameMenuModel = c.GetModelHandle();
+        return true;
+    }
+
+    void startCreate()
+    {
+        creating = true;
+        roomProblem.clear();
+        if (fName.empty())
+            fName = suggestedName;
+        if (std::find(roomMaps.begin(), roomMaps.end(), fMap) == roomMaps.end())
+            fMap = roomMaps.empty() ? Rml::String() : roomMaps.front();
+        if (std::none_of(roomModes.begin(), roomModes.end(), [&](const ModeRowModel& m) { return m.id == fMode; }))
+            fMode = roomModes.empty() ? Rml::String() : roomModes.front().id;
+        roomsModel.DirtyAllVariables();
+    }
+
+    bool bindRooms()
+    {
+        Rml::DataModelConstructor c = context->CreateDataModel("rooms");
+        if (!c)
+            return false;
+        // std::vector<Rml::String> is registered by bindMenu (types are shared by the context's models).
+        if (auto s = c.RegisterStruct<RoomRowModel>()) {
+            s.RegisterMember("id", &RoomRowModel::id);
+            s.RegisterMember("name", &RoomRowModel::name);
+            s.RegisterMember("detail", &RoomRowModel::detail);
+            s.RegisterMember("players", &RoomRowModel::players);
+            s.RegisterMember("mine", &RoomRowModel::mine);
+            s.RegisterMember("permanent", &RoomRowModel::permanent);
+            s.RegisterMember("full", &RoomRowModel::full);
+        }
+        c.RegisterArray<std::vector<RoomRowModel>>();
+        if (auto s = c.RegisterStruct<ModeRowModel>()) {
+            s.RegisterMember("id", &ModeRowModel::id);
+            s.RegisterMember("name", &ModeRowModel::name);
+        }
+        c.RegisterArray<std::vector<ModeRowModel>>();
+        if (auto s = c.RegisterStruct<ScriptRowModel>()) {
+            s.RegisterMember("id", &ScriptRowModel::id);
+            s.RegisterMember("name", &ScriptRowModel::name);
+            s.RegisterMember("selected", &ScriptRowModel::selected);
+        }
+        c.RegisterArray<std::vector<ScriptRowModel>>();
+        c.Bind("server", &server);
+        c.Bind("problem", &roomProblem);
+        c.Bind("in_lobby", &roomsInLobby);
+        c.Bind("can_create", &canCreate);
+        c.Bind("creating", &creating);
+        c.Bind("rooms", &rooms);
+        c.Bind("maps", &roomMaps);
+        c.Bind("modes", &roomModes);
+        c.Bind("scripts", &roomScripts);
+        c.Bind("max_bots", &maxBots);
+        c.Bind("f_name", &fName);
+        c.Bind("f_map", &fMap);
+        c.Bind("f_mode", &fMode);
+        c.Bind("f_ff", &fFriendlyFire);
+        c.Bind("f_bots", &fBots);
+        c.Bind("f_skill", &fSkill);
+        c.Bind("f_score", &fScore);
+        c.Bind("f_minutes", &fMinutes);
+        c.BindEventCallback("join", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
+            if (args.empty())
+                return;
+            UiAction a;
+            a.kind = UiAction::Kind::JoinRoom;
+            a.roomId = static_cast<std::uint32_t>(args[0].Get<int>());
+            actions.push_back(std::move(a));
+        });
+        c.BindEventCallback("leave", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            act(UiAction::Kind::LeaveRoom);
+        });
+        c.BindEventCallback("close", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            roomsDoc->Hide();
+            act(UiAction::Kind::RoomsClosed);
+        });
+        c.BindEventCallback("start_create", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            startCreate();
+        });
+        c.BindEventCallback("cancel_create", [this](Rml::DataModelHandle h, Rml::Event&, const Rml::VariantList&) {
+            creating = false;
+            roomProblem.clear();
+            h.DirtyAllVariables();
+        });
+        c.BindEventCallback("toggle_script", [this](Rml::DataModelHandle h, Rml::Event&, const Rml::VariantList& args) {
+            if (args.empty())
+                return;
+            const Rml::String id = args[0].Get<Rml::String>();
+            for (ScriptRowModel& s : roomScripts)
+                if (s.id == id)
+                    s.selected = !s.selected;
+            h.DirtyVariable("scripts");
+        });
+        c.BindEventCallback("create", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            UiAction a;
+            a.kind = UiAction::Kind::CreateRoom;
+            CreateRoomForm& f = a.form;
+            f.name = fName;
+            f.map = fMap;
+            f.mode = std::atoi(fMode.c_str());
+            f.friendlyFire = fFriendlyFire == "yes";
+            f.bots = fBots;
+            f.scoreLimit = fScore;
+            f.minutes = fMinutes;
+            f.botSkill = std::atoi(fSkill.c_str());
+            for (const ScriptRowModel& s : roomScripts)
+                if (s.selected)
+                    f.scripts.push_back(s.id);
+            actions.push_back(std::move(a));
+        });
+        roomsModel = c.GetModelHandle();
+        return true;
+    }
 };
 
 Ui::Ui() : m(std::make_unique<Impl>()) {}
@@ -320,15 +561,19 @@ bool Ui::init(render::Renderer& renderer, const std::filesystem::path& dataDir, 
         }
 
     m->context = Rml::CreateContext("main", {1280, 720});
-    if (!m->context || !m->bindHud() || !m->bindLoadout()) {
+    if (!m->context || !m->bindHud() || !m->bindLoadout() || !m->bindMenu() || !m->bindGameMenu() ||
+        !m->bindRooms()) {
         *error = "cannot create the UI context";
         return false;
     }
     m->resize();
     m->hudDoc = m->context->LoadDocument((uiDir / "hud.rml").generic_string());
     m->loadoutDoc = m->context->LoadDocument((uiDir / "loadout.rml").generic_string());
-    if (!m->hudDoc || !m->loadoutDoc) {
-        *error = "cannot load data/ui/hud.rml or loadout.rml";
+    m->menuDoc = m->context->LoadDocument((uiDir / "menu.rml").generic_string());
+    m->gameMenuDoc = m->context->LoadDocument((uiDir / "gamemenu.rml").generic_string());
+    m->roomsDoc = m->context->LoadDocument((uiDir / "rooms.rml").generic_string());
+    if (!m->hudDoc || !m->loadoutDoc || !m->menuDoc || !m->gameMenuDoc || !m->roomsDoc) {
+        *error = "cannot load the documents in data/ui/";
         return false;
     }
     m->hudDoc->Show();
@@ -362,11 +607,32 @@ bool Ui::handleEvent(SDL_Event& event)
     if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
         m->resize();
     // While the HUD is all that's shown, the game keeps the mouse and keys.
-    if (!loadoutOpen())
+    if (!overlayOpen())
         return false;
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
-        closeLoadout();
-        return true;
+    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+        // Esc closes the top screen: the loadout, the create form, the room
+        // browser, the in-game menu (the main menu stays).
+        if (event.key.key == SDLK_ESCAPE) {
+            if (loadoutOpen()) {
+                closeLoadout();
+            } else if (roomsOpen() && m->creating) {
+                m->creating = false;
+                m->roomProblem.clear();
+                m->roomsModel.DirtyAllVariables();
+            } else if (roomsOpen()) {
+                hideRooms();
+                m->act(UiAction::Kind::RoomsClosed);
+            } else if (gameMenuOpen()) {
+                hideGameMenu();
+                m->act(UiAction::Kind::Resume);
+            }
+            return true;
+        }
+        if ((event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) && mainMenuOpen() && !loadoutOpen()) {
+            RmlSDL::InputEventHandler(m->context, m->window, event); // the field's last edit first
+            m->connectFromMenu();
+            return true;
+        }
     }
     RmlSDL::InputEventHandler(m->context, m->window, event);
     switch (event.type) {
@@ -479,6 +745,121 @@ bool Ui::loadoutOpen() const
 std::optional<sim::Loadout> Ui::takeLoadoutChoice()
 {
     return std::exchange(m->choice, std::nullopt);
+}
+
+void Ui::showMainMenu(const MainMenuState& s)
+{
+    m->menuName = s.name;
+    m->menuAddress = s.address;
+    m->recent.assign(s.recent.begin(), s.recent.end());
+    m->menuMaps.assign(s.maps.begin(), s.maps.end());
+    m->offlineMap = s.offlineMap;
+    m->offlineMode = s.offlineMode;
+    m->menuStatus = s.status;
+    m->menuStatusBad = s.statusBad;
+    m->menuBusy = s.busy;
+    m->menuModel.DirtyAllVariables();
+    m->menuDoc->Show();
+}
+
+void Ui::setMainMenuStatus(std::string status, bool bad, bool busy)
+{
+    m->menuStatus = std::move(status);
+    m->menuStatusBad = bad;
+    m->menuBusy = busy;
+    m->menuModel.DirtyAllVariables();
+}
+
+void Ui::hideMainMenu()
+{
+    m->menuDoc->Hide();
+}
+
+bool Ui::mainMenuOpen() const
+{
+    return m->menuDoc && m->menuDoc->IsVisible();
+}
+
+void Ui::showGameMenu(std::string where, bool online, bool inLobby)
+{
+    m->where = std::move(where);
+    m->online = online;
+    m->inLobby = inLobby;
+    m->gameMenuModel.DirtyAllVariables();
+    m->gameMenuDoc->Show(Rml::ModalFlag::Modal);
+}
+
+void Ui::hideGameMenu()
+{
+    m->gameMenuDoc->Hide();
+}
+
+bool Ui::gameMenuOpen() const
+{
+    return m->gameMenuDoc && m->gameMenuDoc->IsVisible();
+}
+
+void Ui::showRooms()
+{
+    m->creating = false;
+    m->roomProblem.clear();
+    m->roomsModel.DirtyAllVariables();
+    m->roomsDoc->Show(Rml::ModalFlag::Modal);
+}
+
+void Ui::hideRooms()
+{
+    m->roomsDoc->Hide();
+}
+
+bool Ui::roomsOpen() const
+{
+    return m->roomsDoc && m->roomsDoc->IsVisible();
+}
+
+void Ui::setRooms(const RoomBrowserState& s)
+{
+    m->server = s.server;
+    m->roomsInLobby = s.inLobby;
+    m->rooms.clear();
+    for (const RoomRow& r : s.rooms)
+        m->rooms.push_back({static_cast<int>(r.id), r.name, r.detail, r.players, r.mine, r.permanent, r.full});
+    m->canCreate = s.canCreate;
+    m->roomMaps.assign(s.maps.begin(), s.maps.end());
+    m->roomModes.clear();
+    for (const RoomModeChoice& mode : s.modes)
+        m->roomModes.push_back({std::to_string(mode.id), mode.name});
+    // Keep the scripts already picked.
+    std::vector<ScriptRowModel> scripts;
+    for (const std::string& id : s.scripts) {
+        bool selected = false;
+        for (const ScriptRowModel& old : m->roomScripts)
+            selected = selected || (old.id == id && old.selected);
+        const auto slash = id.find_last_of('/');
+        scripts.push_back({id, slash == std::string::npos ? id : id.substr(slash + 1), selected});
+    }
+    m->roomScripts = std::move(scripts);
+    m->maxBots = s.maxBots;
+    m->suggestedName = s.suggestedName;
+    if (!s.canCreate)
+        m->creating = false;
+    m->roomsModel.DirtyAllVariables();
+}
+
+void Ui::setRoomProblem(std::string problem)
+{
+    m->roomProblem = std::move(problem);
+    m->roomsModel.DirtyVariable("problem");
+}
+
+bool Ui::overlayOpen() const
+{
+    return loadoutOpen() || mainMenuOpen() || gameMenuOpen() || roomsOpen();
+}
+
+std::vector<UiAction> Ui::takeActions()
+{
+    return std::exchange(m->actions, {});
 }
 
 } // namespace tg::ui

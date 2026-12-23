@@ -707,8 +707,9 @@ screen and a way back to the lobby.
    takes a second Welcome as a new room: it drops the old world,
    snapshots, radar, prediction and events, and the client fetches the new
    room's content and joins it as it joined the first; ground meshes are
-   kept per map size. Until the room browser: F8 lists the rooms in the
-   message feed, F9 moves to the next one and F10 back to the lobby. Tests
+   kept per map size. Until the room browser (milestone 5): F8 listed the
+   rooms in the message feed, F9 moved to the next one and F10 back to the
+   lobby. Tests
    move a player to a room and back with their build, play there, get each
    refusal, move while still loading, and check the subscription and the
    messages' encoding. The intermission case is left to the playtest
@@ -755,10 +756,29 @@ screen and a way back to the lobby.
    mean tick of 1.9 ms (p99 4.4); on 15 workers 0.7 ms (p99 1.7) on
    Windows, and 2.1 ms against 0.9 ms (p99 1.9) on Linux, against a 16.7 ms
    budget.
-5. **Client UI and a playtest**: the main menu (connect, play offline,
+5. ✅ **Client UI and a playtest**: the main menu (connect, play offline,
    recent servers kept in a settings file), the room browser overlay (in the
    lobby and from the in-game menu), the create-room screen, and leave room
    / disconnect / quit in the in-game menu. Then a playtest with a few rooms.
+   *Done:* the client starts at a main menu unless `--connect`, `--map`,
+   `--mode`, `--offline` or `--autopilot` names a game: your name and a
+   server (Enter or Connect; recent servers are one click), or an offline
+   map and mode. A failed connection, or one lost later, comes back to the
+   menu saying why. `settings.json` in the user's app data folder (beside
+   the download cache) keeps the name, the eight most recent servers, the
+   crosshair choice and the last offline game; `--name` and `--reticle`
+   still win for one run. Esc in a game opens the in-game menu: resume,
+   rooms, loadout, back to the lobby, disconnect (or main menu offline) and
+   quit. The room browser (F8, or Rooms in the menu) shows each room's mode,
+   map, scores, clock and players, marks yours, full ones and player rooms,
+   and follows the list while open; a refusal shows in it. Protocol 13 adds
+   to the room list what players may open (maps, modes, scripts, the most
+   bots and longest limits), which the create-room form offers; blank
+   limits mean the mode's usual ones and the server checks the rest.
+   F9 and F11 are gone; F10 still goes back to the lobby. Tests: the
+   settings file round-trips (and a broken one gives the defaults), the
+   recent list stays short and in order, and the offer round-trips and
+   matches the config.
 
 *Not in Phase 8:* chat (Phase 9, with identity), accounts and room
 ownership (Phase 9: until then a player room has no owner controls),

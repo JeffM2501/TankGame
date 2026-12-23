@@ -7,6 +7,7 @@
 #include "audio/Audio.h"
 #include "core/FixedTimestep.h"
 #include "game/ClientSession.h"
+#include "game/ClientSettings.h"
 #include "game/Content.h"
 #include "net/Transport.h"
 #include "render/Model.h"
@@ -45,6 +46,9 @@ struct GameOptions {
     bool sound = true;
     bool autopilot = false;             // drives and fires on its own (smoke tests, demos)
     bool openLoadoutScreen = false;     // show the loadout screen once spawned (UI work)
+    bool startInMenu = false;           // no --connect, --map or --mode: start at the main menu
+    bool nameSet = false;               // --name given (else the settings file's name)
+    bool reticleSet = false;            // --reticle given (else the settings file's choice)
     // The crosshair: on what the barrel's line hits (eased between near and
     // far hits), or at a fixed distance along it, so it only moves with the aim.
     bool reticleOnHit = true;
@@ -89,15 +93,24 @@ private:
     };
 
     bool connect(std::string* error);
+    bool startOnline(std::string* error);  // connect, then play
+    bool startOffline(std::string* error); // m_options.map and mode
+    void enterPlay();                      // the world is ready: set up the view, take the mouse
+    void dropGame();                       // forgets the session or offline world
+    void openMainMenu(const std::string& status, bool bad);
+    void saveSettings();
+    void handleUiActions();
+    [[nodiscard]] bool inGame() const { return m_session || m_world; }
+    [[nodiscard]] bool inLobby() const;
+    // The room browser: opens it (subscribing to the list), refreshes it.
+    void openRooms();
+    void refreshRoomBrowser();
+    void sendCreateRoom(const ui::CreateRoomForm& form);
     // After a Welcome (the first, or a new room's): fetch the room's content,
     // check it, send Ready and wait for our tank.
     bool enterRoom(std::string* error);
     // Forgets what was drawn of the last room and sets up for the current one.
     void resetRoomView();
-    // Rooms, online: the list in the message feed, the next room, the lobby.
-    void showRoomList();
-    void joinNextRoom();
-    void createOwnRoom(); // a quick room of our own, until the room browser
     // Polls the network: content chunks go to the download, the rest to the
     // session. Returns false (with *error) if the server went away.
     bool pumpNetwork(std::uint32_t waitMs, std::string* error);
@@ -173,8 +186,10 @@ private:
     std::vector<net::TransportEvent> m_netEvents;
     std::uint32_t m_roomChangesSeen = 0;
     std::uint64_t m_roomListsSeen = 0;
-    bool m_printRoomList = false; // when the next list arrives
-    bool m_joinNextRoom = false;  // when the next list arrives
+    std::string m_serverAddress; // as typed, for the menus and the recent list
+    std::string m_dropReason;    // why stepOnline() gave up
+    game::ClientSettings m_settings;
+    std::filesystem::path m_settingsFile;
     std::map<int, render::MeshId> m_groundMeshes; // by size, so revisiting a map reuses its ground
 
     // Match state as last drawn (online it comes from snapshots).
