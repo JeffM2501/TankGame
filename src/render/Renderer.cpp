@@ -588,6 +588,19 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         SDL_DrawGPUIndexedPrimitives(pass, mesh.indexCount, b.count, 0, 0, 0);
     };
 
+    // The world goes in the scene rectangle, if there is one.
+    const SDL_Rect full{0, 0, static_cast<int>(width), static_cast<int>(height)};
+    const bool inRect = m_sceneMax.x > m_sceneMin.x + 1.0f && m_sceneMax.y > m_sceneMin.y + 1.0f;
+    if (inRect) {
+        const float x0 = std::clamp(m_sceneMin.x, 0.0f, size.x), y0 = std::clamp(m_sceneMin.y, 0.0f, size.y);
+        const float x1 = std::clamp(m_sceneMax.x, x0 + 1.0f, size.x), y1 = std::clamp(m_sceneMax.y, y0 + 1.0f, size.y);
+        const SDL_GPUViewport viewport{x0, y0, x1 - x0, y1 - y0, 0.0f, 1.0f};
+        SDL_SetGPUViewport(pass, &viewport);
+        const SDL_Rect scissor{static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(x1 - x0),
+                               static_cast<int>(y1 - y0)};
+        SDL_SetGPUScissor(pass, &scissor);
+    }
+
     SDL_BindGPUGraphicsPipeline(pass, m_worldPipeline);
     for (const Batch& b : opaque)
         drawBatch(b);
@@ -598,11 +611,16 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
             drawBatch(b);
     }
 
+    if (inRect) {
+        const SDL_GPUViewport viewport{0.0f, 0.0f, size.x, size.y, 0.0f, 1.0f};
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_SetGPUScissor(pass, &full);
+    }
+
     if (!overlay.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, m_overlayPipeline);
         vs.viewProj = glm::mat4(1.0f); // rectangles are already in NDC
         SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
-        const SDL_Rect full{0, 0, static_cast<int>(width), static_cast<int>(height)};
         int clip = -1;
         for (std::size_t i = 0; i < overlay.size(); ++i) {
             const RectItem& r = m_rects[i];

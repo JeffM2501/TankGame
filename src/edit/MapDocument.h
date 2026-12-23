@@ -64,6 +64,12 @@ public:
     // is left or an edit does not fit the document (a missing parent, an
     // index out of range, removing what is not there).
     bool apply(const std::string& label, const std::vector<DocEdit>& edits);
+    // The same, but if the last step was made with the same non-zero token
+    // (and nothing was undone since), this replaces it: a drag stays one step
+    // however often it updates. The edits are made from the state before it.
+    bool apply(const std::string& label, const std::vector<DocEdit>& edits, std::uint64_t mergeToken);
+    // Undoes the last step if it was made with this token (a cancelled drag).
+    bool cancel(std::uint64_t mergeToken);
     // Shorthands for one change.
     bool set(const std::string& label, const DocPointer& path, DocJson value);
     bool insert(const std::string& label, const DocPointer& path, DocJson value);
@@ -93,6 +99,7 @@ private:
         std::string label;
         std::vector<DocChange> changes;
         std::uint64_t from = 0, to = 0; // m_position before and after
+        std::uint64_t mergeToken = 0;
     };
 
     // Makes one edit and returns what it did (with no `before` and no `after`

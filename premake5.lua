@@ -256,6 +256,15 @@ project "rmlui"
             "vendor/RmlUi/Source/Core/**.h", "vendor/RmlUi/Source/Core/**.cpp",
             "vendor/RmlUi/Backends/*.h", "vendor/RmlUi/Backends/*.cpp" }
 
+-- Dear ImGui (docking branch) with its SDL3 and SDL_GPU backends, and ImGuizmo: the editor's UI.
+project "imgui"
+    kind "StaticLib"
+    warnings "Off"
+    includedirs { "vendor/imgui", "vendor/imgui/backends", SDL_INSTALL .. "/include" }
+    files { "vendor/imgui/*.h", "vendor/imgui/*.cpp",
+            "vendor/imgui/backends/imgui_impl_sdl3.*", "vendor/imgui/backends/imgui_impl_sdlgpu3*",
+            "vendor/imguizmo/ImGuizmo.h", "vendor/imguizmo/ImGuizmo.cpp" }
+
 group ""
 
 -- ---------------------------------------------------------------------------
@@ -405,10 +414,9 @@ project "editor"
     warnings "Extra"
     debugdir "%{cfg.targetdir}"
     files { "src/editor/**.h", "src/editor/**.cpp" }
-    defines { "RMLUI_STATIC_LIB", "RMLUI_SDL_VERSION_MAJOR=3" }
-    includedirs { "vendor/RmlUi/Include", "vendor/RmlUi/Backends" }
+    includedirs { "vendor/imgui", "vendor/imgui/backends", "vendor/imguizmo" }
     -- Dependents before their dependencies (GNU ld resolves static libraries in order).
-    links { "edit", "render", "sim", "script", "rmlui", "freetype" }
+    links { "edit", "render", "sim", "script", "imgui" }
     filter "system:windows"
         prebuildcommands { 'python "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
     filter "system:linux"

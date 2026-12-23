@@ -1,17 +1,26 @@
 #pragma once
 
-// The editor application: a map document, the scene built from it, the
-// camera, selection, the panels and the 3D view.
+// The map editor on Dear ImGui: a docked layout (entities, add, viewport,
+// inspector, problems, log) around one map or prefab document. The viewport
+// draws the map the way the game loads it; ImGuizmo moves, turns and resizes
+// what is selected; anything in the Add panel can be dragged into the
+// viewport (or clicked, then placed with a click).
+//
+// Editor.cpp: start-up, the frame, files, commands and the selection.
+// EditorViewport.cpp: the viewport (camera, picking, handles, placing, drawing).
+// EditorPanels.cpp: the other panels and the inspector.
 
 #include "edit/Camera.h"
 #include "edit/MapDocument.h"
+#include "edit/MapEdits.h"
 #include "edit/Scene.h"
-#include "editor/EditorUi.h"
+#include "edit/Validate.h"
 #include "editor/LogSink.h"
 #include "render/MapDraw.h"
 #include "render/Model.h"
 #include "render/Renderer.h"
 
+#include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 
 #include <cstdint>
@@ -36,10 +45,12 @@ class Editor {
 public:
     Editor();
     ~Editor();
+    Editor(const Editor&) = delete;
+    Editor& operator=(const Editor&) = delete;
 
     bool init(SDL_Window* window, const EditorOptions& options, std::shared_ptr<LogSink> log, std::string* error);
     void handleEvent(SDL_Event& event);
-    // One frame: actions, the scene, the panels and drawing. False on a fatal GPU error.
+    // One frame: the panels, the scene and drawing. False on a fatal GPU error.
     bool frame(double dt);
     [[nodiscard]] bool wantsQuit() const { return m_quit; }
     [[nodiscard]] const char* backendName() const { return m_renderer.backendName(); }
@@ -57,6 +68,43 @@ private:
         std::filesystem::file_time_type time;
         std::vector<sim::PlacedShape> shapes;
     };
+    // A map put aside while one of its prefabs is edited.
+    struct Parked {
+        edit::MapDocument doc;
+        std::vector<std::string> selection;
+        edit::OrbitCamera camera;
+        std::string editingPrefab; // what was being edited then ("" for the map)
+    };
+    // What the Add panel hands the viewport: dragged, or clicked then placed.
+    struct Placeable {
+        std::string kind; // entity, prefab or model
+        std::string name;
+        bool operator==(const Placeable&) const = default;
+    };
+    // A preview of a placeable, built once at the origin and drawn where it would go.
+    struct Ghost {
+        Placeable what;
+        edit::Scene scene;
+    };
+    enum class Tool { Select, Move, Turn, Resize };
+    enum class CameraDrag { None, Orbit, Pan, Fly };
+    // A drag of the handles: the selection as it was when it started.
+    struct HandleDrag {
+        std::uint64_t token = 0;
+        glm::mat4 start{1.0f};  // the handles' matrix then
+        std::vector<edit::Placement> placements;
+        std::string component;  // resizing: "shape" or "trigger"
+        bool cylinder = false;
+        glm::vec3 startSize{1.0f}; // a cylinder: (radius, height, radius)
+    };
+
+    // Start-up and the frame (Editor.cpp).
+    void setupStyle(float scale);
+    void renderUi(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, std::uint32_t width, std::uint32_t height);
+    void drawDockSpace();
+    void drawMenuBar();
+    void handleShortcuts();
+    void takeDialogResults();
 
     // Files.
     void newMap();
@@ -67,70 +115,133 @@ private:
     void showSaveDialog();
     // If the document has unsaved changes, asks what to do. True: go on.
     bool confirmDiscard();
+    void requestQuit();
     void useFolders(); // where prefabs and models come from, for this document
     void scanAssets();
+    void reloadAssets();
+    [[nodiscard]] bool isPrefabDocument() const;
+    [[nodiscard]] std::string documentTitle() const;
 
-    // Editing.
-    void runActions();
-    void commitField(edit::Field field, const std::string& text);
+    // Commands.
+    bool applyEdits(const std::string& label, const edit::Edits& edits, const std::string& error,
+                    std::uint64_t token = 0);
     void undo();
     void redo();
-    void select(std::optional<std::size_t> index);
-    [[nodiscard]] std::optional<std::size_t> selectedIndex() const;
+    void deleteSelection();
+    void duplicateSelection();
+    void place(const Placeable& what, const glm::vec3& position);
+    void makePrefab(const std::string& name);
+    void editPrefab(const std::string& name);
+    void backToMap();
+    void setStatus(std::string text, bool bad = false);
+
+    // The selection.
+    void selectOnly(std::optional<std::size_t> index);
+    void toggleSelected(std::size_t index);
+    void selectRange(std::size_t index);
+    void clickSelect(std::optional<std::size_t> index, bool ctrl, bool shift);
+    [[nodiscard]] bool isSelected(const std::string& id) const;
+    [[nodiscard]] std::vector<std::size_t> selectedIndices() const;
+    [[nodiscard]] std::optional<std::size_t> primaryIndex() const;
     void frameSelection();
     void frameMap();
 
-    // Panels.
+    // The scene.
     void rebuildScene();
-    void refreshPanels();
-    void setStatus(std::string text, bool bad = false);
+    void checkProblems();
+    edit::Scene buildScene(const edit::DocJson& json, std::string* error);
 
-    // The view.
-    void handleViewEvent(const SDL_Event& event);
-    [[nodiscard]] glm::vec2 viewportPixels() const;
-    [[nodiscard]] glm::vec2 toPixels(float x, float y) const;
-    [[nodiscard]] std::optional<std::size_t> pickAt(glm::vec2 pixel) const;
+    // The viewport (EditorViewport.cpp).
+    void drawViewport();
+    void drawViewportToolbar();
+    void viewportInput(glm::vec2 mouse, bool hovered);
+    void drawHandles();
+    void startHandleDrag(const glm::mat4& matrix);
+    void applyHandleDrag(const glm::mat4& matrix);
+    [[nodiscard]] std::optional<glm::mat4> handleMatrix() const;
+    [[nodiscard]] std::optional<glm::vec3> groundPoint(glm::vec2 mouse) const;
+    [[nodiscard]] std::optional<std::size_t> pickAt(glm::vec2 mouse) const;
+    [[nodiscard]] bool snapping() const;
     void flyCamera(float dt);
-    void draw();
-    void drawEntity(std::size_t index);
+    void drawScene();
+    void drawMapEntity(const sim::MapEntity& e, const glm::vec3& offset, float alpha);
     void drawHighlight(std::size_t source, const glm::vec4& color);
+    void drawGhost(const Placeable& what, const glm::vec3& at);
     const render::Model& model(const std::string& name);
+    [[nodiscard]] glm::mat4 viewProjection() const;
+
+    // The panels (EditorPanels.cpp).
+    void drawOutliner();
+    void drawAddPanel();
+    void drawInspector();
+    void drawProblems();
+    void drawLog();
+    void drawMakePrefabPopup();
+    void inspectMap();
+    void inspectEntity(std::size_t index);
+    void inspectComponent(std::size_t index, const sim::ComponentSpec& spec);
+    // A text field that hands back its text when the user is done with it.
+    std::optional<std::string> textField(const char* label, const std::string& value, std::size_t maxLength);
+    // A token for the item just drawn: the same while it is being dragged, so
+    // its changes merge into one undo step.
+    std::uint64_t itemToken();
 
     SDL_Window* m_window = nullptr;
     render::Renderer m_renderer;
-    EditorUi m_ui;
     std::shared_ptr<LogSink> m_log;
-    std::uint64_t m_logSerial = ~0ull;
     std::filesystem::path m_dataDir;
     std::filesystem::path m_prefabDir;
     std::filesystem::path m_modelDir;
+    std::vector<std::string> m_prefabNames, m_modelNames;
+    std::string m_iniPath;
+    bool m_imguiReady = false;
+    bool m_resetLayout = false;
 
     edit::MapDocument m_doc;
     edit::Scene m_scene;
     std::uint64_t m_sceneRevision = ~0ull;
     std::string m_sceneError;
+    std::vector<edit::Problem> m_problems;
+    std::uint64_t m_checkedRevision = ~0ull;
     std::map<std::string, CachedPrefab> m_prefabCache;
     std::map<std::string, CachedColliders> m_colliderCache;
     std::map<std::string, render::Model> m_models;
+    std::vector<Parked> m_parked; // maps whose prefab is being edited, innermost last
+    std::string m_editingPrefab;  // its name, while one is
 
-    edit::OrbitCamera m_camera;
-    std::string m_selected; // the selected entity's id
+    std::vector<std::string> m_selection; // entity ids; the last is the one the inspector shows
     std::optional<std::size_t> m_hover;
-
-    // Panels: rebuilt when these change.
-    std::uint64_t m_panelRevision = ~0ull;
-    std::string m_panelSelected;
-    std::string m_panelFilter;
-    std::string m_title;
     std::string m_status;
     bool m_statusBad = false;
 
-    // Mouse in the view.
-    int m_dragButton = 0; // SDL button held since a press in the view, or 0
-    bool m_dragOrbit = false;
-    glm::vec2 m_dragStart{0.0f};
-    float m_dragMoved = 0.0f;
-    glm::vec2 m_mouse{0.0f}; // window coordinates
+    // The viewport.
+    edit::OrbitCamera m_camera;
+    glm::vec2 m_viewMin{0.0f}, m_viewMax{1.0f}; // the 3D area, in ImGui points
+    bool m_viewHovered = false;
+    CameraDrag m_cameraDrag = CameraDrag::None;
+    bool m_clickPending = false; // a left press in the view that may still become a click
+    glm::vec2 m_clickStart{0.0f};
+    Tool m_tool = Tool::Move;
+    bool m_snap = true;
+    float m_grid = 1.0f;
+    bool m_angleSnap = true;
+    float m_angleStep = 15.0f;
+    std::optional<HandleDrag> m_handleDrag;
+    glm::mat4 m_gizmoMatrix{1.0f}; // what ImGuizmo moves (kept through a drag)
+    bool m_handlesHot = false; // the mouse is over a handle (or one is held)
+    std::optional<Placeable> m_placing; // clicked in the Add panel: the next click places it
+    std::optional<Placeable> m_dragging; // being dragged from the Add panel, over the viewport
+    std::optional<glm::vec3> m_ghostAt;
+    std::optional<Ghost> m_ghost;
+    std::uint64_t m_nextToken = 1;
+    std::uint64_t m_itemToken = 0;
+    unsigned m_tokenItem = 0;
+
+    // Text fields (textField): the one being typed in keeps its own copy.
+    unsigned m_textItem = 0;
+    std::string m_textBuffer;
+    bool m_openMakePrefab = false;
+    char m_prefabName[128] = {};
 
     render::ShapeMeshes m_shapes;
     render::MeshId m_ground = render::kInvalidMesh;

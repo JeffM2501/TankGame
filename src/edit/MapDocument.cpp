@@ -220,7 +220,44 @@ void MapDocument::replay(DocJson& json, const DocChange& change, bool forward)
 
 bool MapDocument::apply(const std::string& label, const std::vector<DocEdit>& edits)
 {
+    return apply(label, edits, 0);
+}
+
+bool MapDocument::cancel(std::uint64_t mergeToken)
+{
+    if (mergeToken == 0 || m_undo.empty() || m_undo.back().mergeToken != mergeToken || !m_redo.empty())
+        return false;
+    Step step = std::move(m_undo.back());
+    m_undo.pop_back();
+    for (auto it = step.changes.rbegin(); it != step.changes.rend(); ++it)
+        replay(m_json, *it, false);
+    m_position = step.from;
+    ++m_revision;
+    return true;
+}
+
+bool MapDocument::apply(const std::string& label, const std::vector<DocEdit>& edits, std::uint64_t mergeToken)
+{
+    // Replacing the last step: take it back first, and put it back if the new edits fail.
+    std::optional<Step> replaced;
+    if (mergeToken != 0 && !m_undo.empty() && m_undo.back().mergeToken == mergeToken && m_redo.empty()) {
+        replaced = std::move(m_undo.back());
+        m_undo.pop_back();
+        for (auto it = replaced->changes.rbegin(); it != replaced->changes.rend(); ++it)
+            replay(m_json, *it, false);
+        m_position = replaced->from;
+    }
+    const auto restore = [&] {
+        if (!replaced)
+            return;
+        for (const DocChange& change : replaced->changes)
+            replay(m_json, change, true);
+        m_position = replaced->to;
+        m_undo.push_back(std::move(*replaced));
+    };
+
     Step step;
+    step.mergeToken = mergeToken;
     step.label = label;
     for (const DocEdit& edit : edits) {
         std::optional<DocChange> change;
@@ -232,13 +269,19 @@ bool MapDocument::apply(const std::string& label, const std::vector<DocEdit>& ed
         if (!change) {
             for (auto it = step.changes.rbegin(); it != step.changes.rend(); ++it)
                 replay(m_json, *it, false);
+            restore();
             return false;
         }
         if (change->before || change->after)
             step.changes.push_back(std::move(*change));
     }
-    if (step.changes.empty())
+    if (step.changes.empty()) {
+        if (replaced) { // dragged back to where it started: no step at all
+            ++m_revision;
+            return true;
+        }
         return false;
+    }
     step.from = m_position;
     m_position = m_nextPosition++;
     step.to = m_position;

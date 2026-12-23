@@ -3,30 +3,27 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Version.h"
+#include "edit/EntityFields.h"
 
 #include <SDL3/SDL.h>
-
-#include <glm/ext/matrix_transform.hpp>
-#include <glm/trigonometric.hpp>
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_sdlgpu3.h>
+#include <imgui_internal.h>
+#include <ImGuizmo.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <format>
+#include <fstream>
 #include <system_error>
 
 namespace tg::editor {
 
 namespace {
 
-constexpr float kClickSlop = 4.0f; // pixels the mouse may move and still be a click
-
 const SDL_DialogFileFilter kMapFilters[] = {{"Maps and prefabs", "json"}, {"All files", "*"}};
-
-std::string lower(std::string s)
-{
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return s;
-}
 
 // Every file with this extension under a folder, as names relative to it without the extension.
 std::vector<std::string> listNames(const std::filesystem::path& dir, const std::string& extension)
@@ -52,11 +49,15 @@ std::filesystem::file_time_type modified(const std::filesystem::path& file)
     return ec ? std::filesystem::file_time_type{} : t;
 }
 
-// A shape grown a little all round, to draw a highlight over it.
-sim::CollisionShape grown(sim::CollisionShape s, float by)
+ImVec4 rgb(int r, int g, int b, float a = 1.0f)
 {
-    s.half += glm::vec3(by);
-    s.base.y -= by;
+    return ImVec4(static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f, static_cast<float>(b) / 255.0f, a);
+}
+
+std::string capitalised(std::string s)
+{
+    if (!s.empty())
+        s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
     return s;
 }
 
@@ -66,7 +67,12 @@ Editor::Editor() = default;
 
 Editor::~Editor()
 {
-    m_ui.shutdown();
+    if (m_imguiReady) {
+        m_renderer.setUiLayer({});
+        ImGui_ImplSDLGPU3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+    }
 }
 
 bool Editor::init(SDL_Window* window, const EditorOptions& options, std::shared_ptr<LogSink> log, std::string* error)
@@ -82,14 +88,340 @@ bool Editor::init(SDL_Window* window, const EditorOptions& options, std::shared_
     const std::filesystem::path shaderDir = std::filesystem::path(SDL_GetBasePath()) / "shaders";
     if (!m_renderer.init(window, shaderDir, error))
         return false;
-    if (!m_ui.init(m_renderer, m_dataDir, error))
+    m_renderer.skyColor = {0.42f, 0.52f, 0.62f};
+
+    // Dear ImGui, docking on, its layout kept in the user's settings folder.
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigWindowsMoveFromTitleBarOnly = true; // a drag in the viewport is the view's
+    if (char* pref = SDL_GetPrefPath(kGameName, "editor")) {
+        m_iniPath = std::string(pref) + "imgui.ini";
+        SDL_free(pref);
+        io.IniFilename = m_iniPath.c_str();
+    }
+    float scale = SDL_GetWindowDisplayScale(window);
+    if (scale <= 0.0f)
+        scale = 1.0f;
+    setupStyle(scale);
+    const std::filesystem::path font = m_dataDir / "ui" / "fonts" / "LatoLatin-Regular.ttf";
+    if (!io.Fonts->AddFontFromFileTTF(font.string().c_str(), 16.0f))
+        io.Fonts->AddFontDefault();
+    ImGui_ImplSDL3_InitForSDLGPU(window);
+    ImGui_ImplSDLGPU3_InitInfo info{};
+    info.Device = m_renderer.device();
+    info.ColorTargetFormat = SDL_GetGPUSwapchainTextureFormat(m_renderer.device(), window);
+    info.MSAASamples = SDL_GPU_SAMPLECOUNT_1;
+    if (!ImGui_ImplSDLGPU3_Init(&info)) {
+        *error = "Dear ImGui's SDL_GPU backend failed to start";
         return false;
+    }
+    m_imguiReady = true;
+    m_renderer.setUiLayer([this](SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, std::uint32_t w, std::uint32_t h) {
+        renderUi(cmd, target, w, h);
+    });
+
     m_shapes.create(m_renderer);
     m_ground = m_renderer.createMesh(render::makeGroundPlane(0.5f));
-
     if (options.file.empty() || !openFile(options.file))
         newMap();
     return true;
+}
+
+void Editor::setupStyle(float scale)
+{
+    // Dark and compact, after the synapse editor's theme.
+    ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::StyleColorsDark();
+    style.WindowRounding = 0.0f;
+    style.ChildRounding = 2.0f;
+    style.FrameRounding = 2.0f;
+    style.PopupRounding = 3.0f;
+    style.ScrollbarRounding = 2.0f;
+    style.GrabRounding = 2.0f;
+    style.TabRounding = 3.0f;
+    style.WindowPadding = ImVec2(6.0f, 6.0f);
+    style.FramePadding = ImVec2(5.0f, 3.0f);
+    style.ItemSpacing = ImVec2(6.0f, 4.0f);
+    style.ItemInnerSpacing = ImVec2(4.0f, 3.0f);
+    style.ScrollbarSize = 12.0f;
+    style.WindowMenuButtonPosition = ImGuiDir_Right;
+    ImVec4* c = style.Colors;
+    c[ImGuiCol_Text] = ImVec4(0.88f, 0.89f, 0.91f, 1.0f);
+    c[ImGuiCol_TextDisabled] = ImVec4(0.44f, 0.46f, 0.50f, 1.0f);
+    c[ImGuiCol_WindowBg] = rgb(40, 40, 40);
+    c[ImGuiCol_ChildBg] = rgb(46, 46, 46);
+    c[ImGuiCol_PopupBg] = ImVec4(0.12f, 0.12f, 0.14f, 0.98f);
+    c[ImGuiCol_Border] = rgb(59, 59, 59);
+    c[ImGuiCol_FrameBg] = rgb(56, 56, 56);
+    c[ImGuiCol_FrameBgHovered] = rgb(66, 66, 66);
+    c[ImGuiCol_FrameBgActive] = rgb(72, 72, 72);
+    c[ImGuiCol_TitleBg] = rgb(36, 36, 36);
+    c[ImGuiCol_TitleBgActive] = rgb(30, 30, 34);
+    c[ImGuiCol_MenuBarBg] = rgb(32, 32, 32);
+    c[ImGuiCol_ScrollbarBg] = rgb(40, 40, 40);
+    c[ImGuiCol_ScrollbarGrab] = rgb(102, 102, 102);
+    c[ImGuiCol_ScrollbarGrabHovered] = rgb(122, 122, 122);
+    c[ImGuiCol_ScrollbarGrabActive] = rgb(152, 152, 152);
+    c[ImGuiCol_CheckMark] = rgb(240, 170, 60);
+    c[ImGuiCol_SliderGrab] = rgb(120, 120, 120);
+    c[ImGuiCol_SliderGrabActive] = rgb(240, 170, 60);
+    c[ImGuiCol_Button] = rgb(56, 56, 56);
+    c[ImGuiCol_ButtonHovered] = rgb(70, 70, 70);
+    c[ImGuiCol_ButtonActive] = rgb(90, 90, 90);
+    c[ImGuiCol_Header] = rgb(62, 82, 110);
+    c[ImGuiCol_HeaderHovered] = rgb(58, 66, 78);
+    c[ImGuiCol_HeaderActive] = rgb(72, 98, 132);
+    c[ImGuiCol_Separator] = rgb(61, 61, 61);
+    c[ImGuiCol_SeparatorHovered] = rgb(81, 81, 81);
+    c[ImGuiCol_SeparatorActive] = ImVec4(0.85f, 0.48f, 0.12f, 1.0f);
+    c[ImGuiCol_ResizeGripHovered] = rgb(62, 128, 211);
+    c[ImGuiCol_ResizeGripActive] = rgb(128, 171, 211);
+    c[ImGuiCol_Tab] = rgb(30, 30, 34);
+    c[ImGuiCol_TabHovered] = rgb(70, 74, 84);
+    c[ImGuiCol_TabSelected] = rgb(64, 64, 64);
+    c[ImGuiCol_TabDimmed] = rgb(36, 36, 38);
+    c[ImGuiCol_TabDimmedSelected] = rgb(52, 52, 52);
+    c[ImGuiCol_DockingPreview] = ImVec4(0.85f, 0.48f, 0.12f, 0.6f);
+    c[ImGuiCol_DockingEmptyBg] = rgb(24, 24, 26);
+    style.ScaleAllSizes(scale);
+    style.FontScaleDpi = scale;
+}
+
+void Editor::renderUi(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, std::uint32_t, std::uint32_t)
+{
+    ImDrawData* data = ImGui::GetDrawData();
+    if (!data || data->DisplaySize.x <= 0.0f || data->DisplaySize.y <= 0.0f)
+        return;
+    ImGui_ImplSDLGPU3_PrepareDrawData(data, cmd);
+    SDL_GPUColorTargetInfo color{};
+    color.texture = target;
+    color.load_op = SDL_GPU_LOADOP_LOAD;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, nullptr);
+    ImGui_ImplSDLGPU3_RenderDrawData(data, cmd, pass);
+    SDL_EndGPURenderPass(pass);
+}
+
+// ---------------------------------------------------------------------------
+// The frame
+// ---------------------------------------------------------------------------
+
+void Editor::handleEvent(SDL_Event& event)
+{
+    ImGui_ImplSDL3_ProcessEvent(&event);
+    if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+        requestQuit();
+}
+
+bool Editor::frame(double dt)
+{
+    takeDialogResults();
+
+    ImGui_ImplSDLGPU3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    ImGuizmo::BeginFrame();
+
+    drawMenuBar();
+    drawDockSpace();
+    drawOutliner();
+    drawAddPanel();
+    drawInspector();
+    drawProblems();
+    drawLog();
+    drawViewport();
+    drawMakePrefabPopup();
+    handleShortcuts();
+
+    rebuildScene();
+    checkProblems();
+    flyCamera(static_cast<float>(dt));
+    drawScene();
+
+    ImGui::Render();
+    const float density = SDL_GetWindowPixelDensity(m_window);
+    m_renderer.setSceneRect(m_viewMin * density, m_viewMax * density);
+    return m_renderer.render(viewProjection(), m_camera.position());
+}
+
+void Editor::drawDockSpace()
+{
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImGuiID dockspace = ImGui::GetID("EditorDockSpace");
+    // The default layout, the first time (or when asked for): the map's
+    // entities and the Add panel on the left, the inspector on the right,
+    // problems and the log under the viewport.
+    if (m_resetLayout || !ImGui::DockBuilderGetNode(dockspace)) {
+        ImGui::DockBuilderRemoveNode(dockspace);
+        ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(dockspace, viewport->WorkSize);
+        ImGuiID main = dockspace;
+        const ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.24f, nullptr, &main);
+        ImGuiID left = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.21f, nullptr, &main);
+        const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.45f, nullptr, &left);
+        const ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.22f, nullptr, &main);
+        ImGui::DockBuilderDockWindow("Entities", left);
+        ImGui::DockBuilderDockWindow("Add", leftBottom);
+        ImGui::DockBuilderDockWindow("Inspector", right);
+        ImGui::DockBuilderDockWindow("Problems", bottom);
+        ImGui::DockBuilderDockWindow("Log", bottom);
+        ImGui::DockBuilderDockWindow("Viewport", main);
+        ImGui::DockBuilderFinish(dockspace);
+        m_resetLayout = false;
+    }
+    // The map is drawn under ImGui, in the viewport window's rectangle. That window
+    // has no background, and neither may the dockspace behind it: with a window
+    // docked in the central node ImGui would fill the whole dockspace with WindowBg.
+    // The other docked windows draw their own backgrounds.
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+    ImGui::DockSpaceOverViewport(dockspace, viewport, ImGuiDockNodeFlags_PassthruCentralNode);
+    ImGui::PopStyleColor();
+}
+
+void Editor::drawMenuBar()
+{
+    if (!ImGui::BeginMainMenuBar())
+        return;
+    if (ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem("New map", "Ctrl+N") && confirmDiscard())
+            newMap();
+        if (ImGui::MenuItem("Open...", "Ctrl+O") && confirmDiscard())
+            showOpenDialog();
+        if (ImGui::MenuItem("Save", "Ctrl+S"))
+            save();
+        if (ImGui::MenuItem("Save as...", "Ctrl+Shift+S"))
+            showSaveDialog();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Back to the map", nullptr, false, !m_parked.empty()))
+            backToMap();
+        if (ImGui::MenuItem("Reload prefabs and models", "F5"))
+            reloadAssets();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Quit"))
+            requestQuit();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Edit")) {
+        const std::string undoText = "Undo " + m_doc.undoLabel(), redoText = "Redo " + m_doc.redoLabel();
+        if (ImGui::MenuItem(undoText.c_str(), "Ctrl+Z", false, m_doc.canUndo()))
+            undo();
+        if (ImGui::MenuItem(redoText.c_str(), "Ctrl+Y", false, m_doc.canRedo()))
+            redo();
+        ImGui::Separator();
+        const bool any = !selectedIndices().empty();
+        if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, any))
+            duplicateSelection();
+        if (ImGui::MenuItem("Delete", "Del", false, any))
+            deleteSelection();
+        if (ImGui::MenuItem("Select all", "Ctrl+A")) {
+            m_selection.clear();
+            for (const edit::DocJson& e : m_doc.entities())
+                m_selection.push_back(edit::describeEntity(e).id);
+        }
+        if (ImGui::MenuItem("Select none", "Esc"))
+            m_selection.clear();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Make prefab from selection...", nullptr, false, any && m_editingPrefab.empty()))
+            m_openMakePrefab = true;
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("View")) {
+        if (ImGui::MenuItem("Frame selection", "F", false, !selectedIndices().empty()))
+            frameSelection();
+        if (ImGui::MenuItem("Whole map", "H"))
+            frameMap();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Reset layout"))
+            m_resetLayout = true;
+        ImGui::EndMenu();
+    }
+    // The document and where it stands, on the right.
+    const std::string title = documentTitle();
+    const float width = ImGui::CalcTextSize(title.c_str()).x;
+    ImGui::SameLine(ImGui::GetWindowWidth() - width - ImGui::GetStyle().ItemSpacing.x * 3);
+    ImGui::TextDisabled("%s", title.c_str());
+    ImGui::EndMainMenuBar();
+}
+
+void Editor::handleShortcuts()
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput)
+        return;
+    const bool ctrl = io.KeyCtrl, shift = io.KeyShift;
+    const auto pressed = [](ImGuiKey key) { return ImGui::IsKeyPressed(key, false); };
+    if (ctrl) {
+        if (pressed(ImGuiKey_S)) {
+            if (shift)
+                showSaveDialog();
+            else
+                save();
+        } else if (pressed(ImGuiKey_Y) || (shift && pressed(ImGuiKey_Z))) {
+            redo();
+        } else if (pressed(ImGuiKey_Z)) {
+            undo();
+        } else if (pressed(ImGuiKey_O)) {
+            if (confirmDiscard())
+                showOpenDialog();
+        } else if (pressed(ImGuiKey_N)) {
+            if (confirmDiscard())
+                newMap();
+        } else if (pressed(ImGuiKey_D)) {
+            duplicateSelection();
+        } else if (pressed(ImGuiKey_A)) {
+            m_selection.clear();
+            for (const edit::DocJson& e : m_doc.entities())
+                m_selection.push_back(edit::describeEntity(e).id);
+        }
+        return;
+    }
+    if (m_cameraDrag == CameraDrag::Fly)
+        return; // WASD QE fly the camera
+    if (pressed(ImGuiKey_Q))
+        m_tool = Tool::Select;
+    else if (pressed(ImGuiKey_W))
+        m_tool = Tool::Move;
+    else if (pressed(ImGuiKey_E))
+        m_tool = Tool::Turn;
+    else if (pressed(ImGuiKey_R))
+        m_tool = Tool::Resize;
+    else if (pressed(ImGuiKey_G))
+        m_snap = !m_snap;
+    else if (pressed(ImGuiKey_F))
+        frameSelection();
+    else if (pressed(ImGuiKey_H))
+        frameMap();
+    else if (pressed(ImGuiKey_F5))
+        reloadAssets();
+    else if (pressed(ImGuiKey_Delete))
+        deleteSelection();
+    else if (pressed(ImGuiKey_Escape)) {
+        if (m_placing)
+            m_placing.reset();
+        else
+            m_selection.clear();
+    }
+}
+
+void Editor::takeDialogResults()
+{
+    std::vector<DialogResult> results;
+    {
+        std::lock_guard lock(m_dialogMutex);
+        results.swap(m_dialogResults);
+    }
+    for (const DialogResult& r : results) {
+        if (r.save) {
+            std::filesystem::path file = r.path;
+            if (file.extension() != ".json")
+                file += ".json";
+            saveFile(file);
+        } else {
+            openFile(r.path);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -98,9 +430,13 @@ bool Editor::init(SDL_Window* window, const EditorOptions& options, std::shared_
 
 void Editor::newMap()
 {
+    m_parked.clear();
+    m_editingPrefab.clear();
     m_doc = edit::MapDocument::blank();
-    m_selected.clear();
+    m_selection.clear();
+    m_placing.reset();
     useFolders();
+    m_sceneRevision = ~0ull;
     rebuildScene();
     frameMap();
     setStatus("New map");
@@ -115,9 +451,13 @@ bool Editor::openFile(const std::filesystem::path& file)
         setStatus("Could not open " + file.filename().string(), true);
         return false;
     }
+    m_parked.clear();
+    m_editingPrefab.clear();
     m_doc = std::move(*doc);
-    m_selected.clear();
+    m_selection.clear();
+    m_placing.reset();
     useFolders();
+    m_sceneRevision = ~0ull;
     rebuildScene();
     frameMap();
     TG_INFO("opened {}", file.string());
@@ -136,13 +476,13 @@ bool Editor::saveFile(const std::filesystem::path& file)
     useFolders();
     TG_INFO("saved {}", file.string());
     setStatus("Saved " + file.filename().string());
+    if (!m_editingPrefab.empty())
+        m_prefabCache.erase(m_editingPrefab);
     return true;
 }
 
 void Editor::save()
 {
-    m_ui.blur(); // a field being typed in goes in first
-    runActions();
     if (m_doc.path().empty())
         showSaveDialog();
     else
@@ -179,11 +519,11 @@ void Editor::showSaveDialog()
 
 bool Editor::confirmDiscard()
 {
-    m_ui.blur();
-    runActions();
     if (!m_doc.dirty())
         return true;
-    const std::string name = m_doc.path().empty() ? std::string("the new map") : m_doc.path().filename().string();
+    const std::string name = !m_editingPrefab.empty() ? "prefab " + m_editingPrefab
+                             : m_doc.path().empty()   ? std::string("the new map")
+                                                      : m_doc.path().filename().string();
     const std::string message = "Save the changes to " + name + "?";
     const SDL_MessageBoxButtonData buttons[] = {
         {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Save"},
@@ -206,8 +546,25 @@ bool Editor::confirmDiscard()
     return saveFile(m_doc.path());
 }
 
+void Editor::requestQuit()
+{
+    // Each prefab being edited, then the maps under it.
+    while (true) {
+        if (!confirmDiscard())
+            return;
+        if (m_parked.empty())
+            break;
+        m_doc = std::move(m_parked.back().doc);
+        m_editingPrefab = m_parked.back().editingPrefab;
+        m_parked.pop_back();
+    }
+    m_quit = true;
+}
+
 void Editor::useFolders()
 {
+    if (!m_parked.empty())
+        return; // a prefab being edited uses its map's folders
     // A map in a "maps" folder takes prefabs and models from beside it (as the
     // game does); anything else (a new map, a prefab) from the data folder.
     std::filesystem::path prefabs = m_dataDir / "prefabs";
@@ -223,83 +580,65 @@ void Editor::useFolders()
     if (prefabs != m_prefabDir || models != m_modelDir) {
         m_prefabDir = prefabs;
         m_modelDir = models;
-        m_prefabCache.clear();
-        m_colliderCache.clear();
-        m_models.clear();
-        m_sceneRevision = ~0ull;
-        scanAssets();
+        reloadAssets();
     }
 }
 
 void Editor::scanAssets()
 {
-    m_ui.setAssets(listNames(m_prefabDir, ".json"), listNames(m_modelDir, ".glb"));
+    m_prefabNames = listNames(m_prefabDir, ".json");
+    m_modelNames = listNames(m_modelDir, ".glb");
+}
+
+void Editor::reloadAssets()
+{
+    m_prefabCache.clear();
+    m_colliderCache.clear();
+    m_models.clear();
+    m_ghost.reset();
+    m_sceneRevision = ~0ull;
+    scanAssets();
+}
+
+bool Editor::isPrefabDocument() const
+{
+    const edit::DocJson& j = m_doc.json();
+    return !m_editingPrefab.empty() || (j.contains("name") && !j.contains("header") && !j.contains("size"));
+}
+
+std::string Editor::documentTitle() const
+{
+    std::string title = !m_editingPrefab.empty() ? "Prefab " + m_editingPrefab
+                        : m_doc.path().empty()   ? std::string("New map")
+                                                 : m_doc.path().filename().string();
+    if (m_doc.dirty())
+        title += " *";
+    return title;
 }
 
 // ---------------------------------------------------------------------------
-// Editing
+// Commands
 // ---------------------------------------------------------------------------
 
-void Editor::runActions()
+bool Editor::applyEdits(const std::string& label, const edit::Edits& edits, const std::string& error,
+                        std::uint64_t token)
 {
-    for (UiAction& a : m_ui.takeActions()) {
-        switch (a.kind) {
-        case UiAction::Kind::Menu:
-            if (a.text == "new") {
-                if (confirmDiscard())
-                    newMap();
-            } else if (a.text == "open") {
-                if (confirmDiscard())
-                    showOpenDialog();
-            } else if (a.text == "save") {
-                save();
-            } else if (a.text == "saveas") {
-                showSaveDialog();
-            } else if (a.text == "undo") {
-                undo();
-            } else if (a.text == "redo") {
-                redo();
-            } else if (a.text == "frame") {
-                frameSelection();
-            } else if (a.text == "home") {
-                frameMap();
-            }
-            break;
-        case UiAction::Kind::Select:
-            if (a.index >= 0)
-                select(static_cast<std::size_t>(a.index));
-            break;
-        case UiAction::Kind::Edit:
-            commitField(a.field, a.text);
-            break;
-        }
-    }
-}
-
-void Editor::commitField(edit::Field field, const std::string& text)
-{
-    const auto index = selectedIndex();
-    if (!index)
-        return;
-    std::string error;
-    const auto edits = edit::fieldEdits(m_doc, *index, field, text, &error);
     if (!edits) {
         setStatus(error, true);
-        m_panelRevision = ~0ull; // put the field back as it was
-        return;
+        return false;
     }
     if (edits->empty())
-        return;
-    const edit::EntityInfo info = edit::describeEntity(m_doc.entities()[*index]);
-    const std::string label = "change " + edit::fieldLabel(field) + (info.name.empty() ? "" : " of " + info.name);
-    if (m_doc.apply(label, *edits))
-        setStatus("Changed " + edit::fieldLabel(field));
+        return true;
+    // False here means the edits change nothing (they were checked already).
+    if (m_doc.apply(label, *edits, token) && token == 0)
+        setStatus(capitalised(label));
+    return true;
 }
 
 void Editor::undo()
 {
-    m_ui.blur();
-    runActions();
+    if (m_handleDrag)
+        return;
     const std::string label = m_doc.undoLabel();
     if (m_doc.undo())
         setStatus("Undid " + label);
@@ -307,46 +646,249 @@ void Editor::undo()
 
 void Editor::redo()
 {
-    m_ui.blur();
-    runActions();
+    if (m_handleDrag)
+        return;
     const std::string label = m_doc.redoLabel();
     if (m_doc.redo())
         setStatus("Redid " + label);
 }
 
-void Editor::select(std::optional<std::size_t> index)
+void Editor::deleteSelection()
 {
-    if (!index || *index >= m_doc.entityCount()) {
-        m_selected.clear();
+    const auto indices = selectedIndices();
+    if (indices.empty())
         return;
-    }
-    m_selected = edit::describeEntity(m_doc.entities()[*index]).id;
+    std::string error;
+    if (applyEdits(indices.size() == 1 ? "delete an entity" : std::format("delete {} entities", indices.size()),
+                   edit::deleteEntities(m_doc, indices, &error), error))
+        m_selection.clear();
 }
 
-std::optional<std::size_t> Editor::selectedIndex() const
+void Editor::duplicateSelection()
 {
-    if (m_selected.empty())
-        return std::nullopt;
-    return m_doc.findEntity(m_selected);
+    const auto indices = selectedIndices();
+    if (indices.empty())
+        return;
+    std::string error;
+    std::vector<std::string> ids;
+    const float step = std::max(m_grid, 1.0f);
+    if (applyEdits(indices.size() == 1 ? "duplicate an entity" : std::format("duplicate {} entities", indices.size()),
+                   edit::duplicateEntities(m_doc, indices, {step, 0.0f, step}, &ids, &error), error))
+        m_selection = ids;
+}
+
+void Editor::place(const Placeable& what, const glm::vec3& position)
+{
+    std::optional<edit::DocJson> entity;
+    if (what.kind == "entity")
+        entity = edit::newEntity(m_doc, what.name, position);
+    else if (what.kind == "prefab")
+        entity = edit::newPrefabEntity(m_doc, what.name, position);
+    else if (what.kind == "model")
+        entity = edit::newModelEntity(m_doc, what.name, position);
+    if (!entity)
+        return;
+    const std::string id = (*entity)["id"].get<std::string>();
+    if (applyEdits("place " + what.name, edit::addEntities({*entity}), ""))
+        m_selection = {id};
+}
+
+void Editor::makePrefab(const std::string& name)
+{
+    const auto indices = selectedIndices();
+    if (indices.empty())
+        return;
+    // The pivot: the middle of the selection, on the lowest base, on the grid.
+    glm::vec3 pivot{0.0f};
+    float lowest = 1e30f;
+    for (const std::size_t i : indices) {
+        const edit::Placement p = edit::placementOf(m_doc, i);
+        pivot += p.position;
+        lowest = std::min(lowest, p.position.y);
+    }
+    pivot /= static_cast<float>(indices.size());
+    pivot = {std::round(pivot.x / m_grid) * m_grid, lowest, std::round(pivot.z / m_grid) * m_grid};
+
+    std::string error;
+    auto made = edit::makePrefab(m_doc, indices, name, pivot, &error);
+    if (!made) {
+        setStatus(error, true);
+        return;
+    }
+    const std::filesystem::path file = sim::prefabFile(m_prefabDir, name);
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec)) {
+        setStatus("There is already a prefab called " + name, true);
+        return;
+    }
+    std::filesystem::create_directories(file.parent_path(), ec);
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << made->prefab.dump(2) << "\n";
+        if (!out) {
+            setStatus("Could not write " + file.string(), true);
+            return;
+        }
+    }
+    TG_INFO("wrote prefab {}", file.string());
+    m_prefabCache.erase(name);
+    scanAssets();
+    if (applyEdits("make prefab " + name, made->edits, ""))
+        m_selection = {made->instanceId};
+    setStatus("Made prefab " + name + " (undo puts the entities back; the file stays)");
+}
+
+void Editor::editPrefab(const std::string& name)
+{
+    if (!sim::isValidPrefabName(name)) {
+        setStatus("'" + name + "' is not a prefab", true);
+        return;
+    }
+    std::string error;
+    auto doc = edit::MapDocument::load(sim::prefabFile(m_prefabDir, name), &error);
+    if (!doc) {
+        setStatus("Could not open the prefab: " + error, true);
+        return;
+    }
+    m_handleDrag.reset();
+    m_placing.reset();
+    m_parked.push_back({std::move(m_doc), m_selection, m_camera, m_editingPrefab});
+    m_doc = std::move(*doc);
+    m_editingPrefab = name;
+    m_selection.clear();
+    m_sceneRevision = ~0ull;
+    rebuildScene();
+    glm::vec3 lo{1e30f}, hi{-1e30f};
+    for (std::size_t i = 0; i < m_doc.entityCount(); ++i)
+        if (const auto b = m_scene.bounds(i)) {
+            lo = glm::min(lo, b->min);
+            hi = glm::max(hi, b->max);
+        }
+    if (lo.x <= hi.x)
+        m_camera.frame(lo, hi);
+    setStatus("Editing prefab " + name + ". Save it, then go back: every instance shows the change.");
+}
+
+void Editor::backToMap()
+{
+    if (m_parked.empty() || !confirmDiscard())
+        return;
+    m_prefabCache.erase(m_editingPrefab);
+    Parked parked = std::move(m_parked.back());
+    m_parked.pop_back();
+    m_doc = std::move(parked.doc);
+    m_selection = std::move(parked.selection);
+    m_camera = parked.camera;
+    m_editingPrefab = parked.editingPrefab;
+    m_sceneRevision = ~0ull;
+    m_checkedRevision = ~0ull;
+    setStatus("Back to " + documentTitle());
+}
+
+void Editor::setStatus(std::string text, bool bad)
+{
+    if (bad && !text.empty())
+        TG_WARN("{}", text);
+    m_status = std::move(text);
+    m_statusBad = bad;
+}
+
+// ---------------------------------------------------------------------------
+// The selection
+// ---------------------------------------------------------------------------
+
+void Editor::selectOnly(std::optional<std::size_t> index)
+{
+    m_selection.clear();
+    if (index && *index < m_doc.entityCount())
+        m_selection.push_back(edit::describeEntity(m_doc.entities()[*index]).id);
+}
+
+void Editor::toggleSelected(std::size_t index)
+{
+    if (index >= m_doc.entityCount())
+        return;
+    const std::string id = edit::describeEntity(m_doc.entities()[index]).id;
+    const auto it = std::find(m_selection.begin(), m_selection.end(), id);
+    if (it != m_selection.end())
+        m_selection.erase(it);
+    else
+        m_selection.push_back(id);
+}
+
+void Editor::selectRange(std::size_t index)
+{
+    const auto from = primaryIndex();
+    if (!from || index >= m_doc.entityCount()) {
+        selectOnly(index);
+        return;
+    }
+    const std::size_t lo = std::min(*from, index), hi = std::max(*from, index);
+    for (std::size_t i = lo; i <= hi; ++i) {
+        const std::string id = edit::describeEntity(m_doc.entities()[i]).id;
+        if (!isSelected(id))
+            m_selection.push_back(id);
+    }
+    // The one clicked becomes the one the inspector shows.
+    const std::string clicked = edit::describeEntity(m_doc.entities()[index]).id;
+    std::erase(m_selection, clicked);
+    m_selection.push_back(clicked);
+}
+
+void Editor::clickSelect(std::optional<std::size_t> index, bool ctrl, bool shift)
+{
+    if (index && shift)
+        selectRange(*index);
+    else if (index && ctrl)
+        toggleSelected(*index);
+    else if (!ctrl && !shift)
+        selectOnly(index);
+}
+
+bool Editor::isSelected(const std::string& id) const
+{
+    return !id.empty() && std::find(m_selection.begin(), m_selection.end(), id) != m_selection.end();
+}
+
+std::vector<std::size_t> Editor::selectedIndices() const
+{
+    std::vector<std::size_t> out;
+    for (const std::string& id : m_selection)
+        if (const auto i = m_doc.findEntity(id))
+            out.push_back(*i);
+    return out;
+}
+
+std::optional<std::size_t> Editor::primaryIndex() const
+{
+    for (auto it = m_selection.rbegin(); it != m_selection.rend(); ++it)
+        if (const auto i = m_doc.findEntity(*it))
+            return i;
+    return std::nullopt;
 }
 
 void Editor::frameSelection()
 {
-    const auto index = selectedIndex();
-    if (!index)
+    const auto indices = selectedIndices();
+    if (indices.empty())
         return;
-    if (const auto b = m_scene.bounds(*index)) {
-        m_camera.frame(b->min, b->max);
-    } else {
-        const edit::EntityInfo info = edit::describeEntity(m_doc.entities()[*index]);
-        const glm::vec3 p(static_cast<float>(info.x), static_cast<float>(info.y), static_cast<float>(info.z));
-        m_camera.frame(p - glm::vec3(2.0f), p + glm::vec3(2.0f));
+    glm::vec3 lo{1e30f}, hi{-1e30f};
+    for (const std::size_t i : indices) {
+        if (const auto b = m_scene.bounds(i)) {
+            lo = glm::min(lo, b->min);
+            hi = glm::max(hi, b->max);
+        } else {
+            const glm::vec3 p = edit::placementOf(m_doc, i).position;
+            lo = glm::min(lo, p - glm::vec3(2.0f));
+            hi = glm::max(hi, p + glm::vec3(2.0f));
+        }
     }
+    m_camera.frame(lo, hi);
 }
 
 void Editor::frameMap()
 {
-    const glm::vec2 size = m_scene.valid() ? m_scene.map().size : glm::vec2(200.0f);
+    const glm::vec2 size = m_scene.valid() && !isPrefabDocument() ? m_scene.map().size : glm::vec2(60.0f);
     m_camera.yaw = 0.6f;
     m_camera.pitch = 0.75f;
     m_camera.frame({-size.x * 0.5f, 0.0f, -size.y * 0.5f}, {size.x * 0.5f, 8.0f, size.y * 0.5f});
@@ -354,425 +896,71 @@ void Editor::frameMap()
 }
 
 // ---------------------------------------------------------------------------
-// Panels
+// The scene
 // ---------------------------------------------------------------------------
+
+edit::Scene Editor::buildScene(const edit::DocJson& json, std::string* error)
+{
+    const sim::PrefabSource folder = sim::prefabFolder(m_prefabDir);
+    const sim::PrefabSource prefabs = [&](const std::string& name, std::string* why) -> std::optional<Json> {
+        // Files are read again only when they change on disk.
+        const auto time = sim::isValidPrefabName(name) ? modified(sim::prefabFile(m_prefabDir, name))
+                                                       : std::filesystem::file_time_type{};
+        if (const auto it = m_prefabCache.find(name); it != m_prefabCache.end() && it->second.time == time)
+            return it->second.json;
+        auto loaded = folder(name, why);
+        if (loaded)
+            m_prefabCache[name] = {time, *loaded};
+        return loaded;
+    };
+    const sim::ModelSource modelFolder = sim::modelFolder(m_modelDir);
+    const sim::ModelSource models = [&](const std::string& name, std::string* why)
+        -> std::optional<std::vector<sim::PlacedShape>> {
+        const auto time = sim::isValidPrefabName(name) ? modified(sim::modelFile(m_modelDir, name))
+                                                       : std::filesystem::file_time_type{};
+        if (const auto it = m_colliderCache.find(name); it != m_colliderCache.end() && it->second.time == time)
+            return it->second.shapes;
+        auto shapes = modelFolder(name, why);
+        if (shapes)
+            m_colliderCache[name] = {time, *shapes};
+        return shapes;
+    };
+    edit::Scene scene;
+    scene.build(json, prefabs, models, error);
+    return scene;
+}
 
 void Editor::rebuildScene()
 {
     if (m_sceneRevision == m_doc.revision())
         return;
     m_sceneRevision = m_doc.revision();
-
-    const sim::PrefabSource folder = sim::prefabFolder(m_prefabDir);
-    const sim::PrefabSource prefabs = [&](const std::string& name, std::string* error) -> std::optional<Json> {
-        // Files are read again only when they change on disk.
-        const auto time = sim::isValidPrefabName(name) ? modified(sim::prefabFile(m_prefabDir, name))
-                                                       : std::filesystem::file_time_type{};
-        if (const auto it = m_prefabCache.find(name); it != m_prefabCache.end() && it->second.time == time)
-            return it->second.json;
-        auto json = folder(name, error);
-        if (json)
-            m_prefabCache[name] = {time, *json};
-        return json;
-    };
-    const sim::ModelSource modelFolder = sim::modelFolder(m_modelDir);
-    const sim::ModelSource models = [&](const std::string& name, std::string* error)
-        -> std::optional<std::vector<sim::PlacedShape>> {
-        const auto time = sim::isValidPrefabName(name) ? modified(sim::modelFile(m_modelDir, name))
-                                                       : std::filesystem::file_time_type{};
-        if (const auto it = m_colliderCache.find(name); it != m_colliderCache.end() && it->second.time == time)
-            return it->second.shapes;
-        auto shapes = modelFolder(name, error);
-        if (shapes)
-            m_colliderCache[name] = {time, *shapes};
-        return shapes;
-    };
-
-    edit::Scene scene;
     std::string error;
-    if (scene.build(m_doc.json(), prefabs, models, &error)) {
+    edit::Scene scene = buildScene(m_doc.json(), &error);
+    if (scene.valid()) {
         m_scene = std::move(scene);
         if (!m_sceneError.empty())
             TG_INFO("the map loads again");
         m_sceneError.clear();
-    } else if (error != m_sceneError) {
-        // Keep showing the last version that loaded.
-        TG_WARN("the map does not load: {}", error);
+        m_checkedRevision = ~0ull; // checked once the handles are let go
+    } else {
+        // Keep showing the last version that loaded, and say why this one doesn't.
+        if (error != m_sceneError)
+            TG_WARN("the map does not load: {}", error);
         m_sceneError = error;
+        m_problems = edit::checkDocument(m_doc, scene, error, m_modelDir, isPrefabDocument());
+        m_checkedRevision = m_doc.revision();
     }
     m_hover.reset();
 }
 
-void Editor::setStatus(std::string text, bool bad)
+void Editor::checkProblems()
 {
-    m_status = std::move(text);
-    m_statusBad = bad;
-}
-
-void Editor::refreshPanels()
-{
-    std::string title = m_doc.path().empty() ? std::string("New map") : m_doc.path().filename().string();
-    if (m_doc.dirty())
-        title += " *";
-    m_ui.setTitle(title);
-    const std::string windowTitle = std::string(kGameName) + " Editor - " + title;
-    if (windowTitle != m_title) {
-        m_title = windowTitle;
-        SDL_SetWindowTitle(m_window, m_title.c_str());
-    }
-    m_ui.setUndo(m_doc.canUndo(), m_doc.undoLabel(), m_doc.canRedo(), m_doc.redoLabel());
-    if (!m_sceneError.empty())
-        m_ui.setStatus("Not loading: " + m_sceneError, true);
-    else
-        m_ui.setStatus(m_status, m_statusBad);
-
-    if (m_log) {
-        std::uint64_t serial = 0;
-        if (m_log->serial() != m_logSerial) {
-            const auto lines = m_log->lines(&serial);
-            m_ui.setLog(lines);
-            m_logSerial = serial;
-        }
-    }
-
-    if (m_selected.size() > 0 && !selectedIndex())
-        m_selected.clear(); // undone away
-    const std::string& filter = m_ui.filter();
-    if (m_panelRevision == m_doc.revision() && m_panelSelected == m_selected && m_panelFilter == filter)
+    if (m_checkedRevision == m_doc.revision() || m_handleDrag || ImGui::IsAnyItemActive() || !m_sceneError.empty() ||
+        !m_scene.valid())
         return;
-    m_panelRevision = m_doc.revision();
-    m_panelSelected = m_selected;
-    m_panelFilter = filter;
-
-    constexpr std::size_t kMaxRows = 2000;
-    const std::string needle = lower(filter);
-    std::vector<OutlinerRow> rows;
-    const edit::DocJson& entities = m_doc.entities();
-    for (std::size_t i = 0; i < entities.size() && rows.size() < kMaxRows; ++i) {
-        edit::EntityInfo info = edit::describeEntity(entities[i]);
-        const std::string name = info.name.empty() ? "(unnamed)" : info.name;
-        if (!needle.empty() && lower(name + " " + info.summary).find(needle) == std::string::npos)
-            continue;
-        rows.push_back({static_cast<int>(i), name, info.summary, !m_selected.empty() && info.id == m_selected});
-    }
-    m_ui.setRows(std::move(rows), entities.size());
-
-    InspectorState inspector;
-    if (const auto index = selectedIndex()) {
-        const edit::EntityInfo info = edit::describeEntity(entities[*index]);
-        inspector.visible = true;
-        inspector.id = info.id;
-        inspector.summary = info.summary;
-        inspector.name = info.name;
-        inspector.x = edit::fieldText(info, edit::Field::X);
-        inspector.y = edit::fieldText(info, edit::Field::Y);
-        inspector.z = edit::fieldText(info, edit::Field::Z);
-        inspector.yaw = edit::fieldText(info, edit::Field::Yaw);
-        inspector.components = info.components;
-    }
-    m_ui.setInspector(inspector);
-}
-
-// ---------------------------------------------------------------------------
-// Events and the view
-// ---------------------------------------------------------------------------
-
-void Editor::handleEvent(SDL_Event& event)
-{
-    if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-        if (confirmDiscard())
-            m_quit = true;
-        return;
-    }
-    if (event.type == SDL_EVENT_MOUSE_MOTION) {
-        m_mouse = {event.motion.x, event.motion.y};
-    }
-
-    // Shortcuts that work while typing too.
-    if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_CTRL) && event.key.key == SDLK_S) {
-        if (event.key.mod & SDL_KMOD_SHIFT)
-            showSaveDialog();
-        else
-            save();
-        return;
-    }
-
-    // A drag that started in the view keeps going over the panels.
-    const bool dragging = m_dragButton != 0 &&
-                          (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_UP);
-    if (dragging) {
-        m_ui.handleEvent(event);
-        handleViewEvent(event);
-        return;
-    }
-    if (m_ui.handleEvent(event)) {
-        if (event.type == SDL_EVENT_MOUSE_MOTION)
-            m_hover.reset();
-        return;
-    }
-    handleViewEvent(event);
-}
-
-glm::vec2 Editor::viewportPixels() const
-{
-    const glm::ivec2 px = m_renderer.pixelSize();
-    return {static_cast<float>(px.x), static_cast<float>(px.y)};
-}
-
-glm::vec2 Editor::toPixels(float x, float y) const
-{
-    return glm::vec2(x, y) * SDL_GetWindowPixelDensity(m_window);
-}
-
-std::optional<std::size_t> Editor::pickAt(glm::vec2 pixel) const
-{
-    const edit::Ray ray = m_camera.ray(pixel, viewportPixels());
-    if (const auto hit = m_scene.pick(ray.origin, ray.dir))
-        return hit->source;
-    return std::nullopt;
-}
-
-void Editor::handleViewEvent(const SDL_Event& event)
-{
-    switch (event.type) {
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (m_dragButton == 0) {
-            m_dragButton = event.button.button;
-            m_dragStart = {event.button.x, event.button.y};
-            m_dragMoved = 0.0f;
-            m_dragOrbit = event.button.button == SDL_BUTTON_RIGHT ||
-                          (event.button.button == SDL_BUTTON_LEFT && (SDL_GetModState() & SDL_KMOD_ALT));
-            m_ui.blur();
-        }
-        break;
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (event.button.button == m_dragButton) {
-            if (m_dragButton == SDL_BUTTON_LEFT && !m_dragOrbit && m_dragMoved < kClickSlop)
-                select(pickAt(toPixels(event.button.x, event.button.y)));
-            m_dragButton = 0;
-        }
-        break;
-    case SDL_EVENT_MOUSE_MOTION:
-        if (m_dragButton != 0) {
-            const glm::vec2 delta{event.motion.xrel, event.motion.yrel};
-            m_dragMoved += std::abs(delta.x) + std::abs(delta.y);
-            if (m_dragOrbit) {
-                m_camera.orbit(delta);
-            } else if (m_dragButton == SDL_BUTTON_MIDDLE) {
-                int w = 0, h = 0;
-                SDL_GetWindowSize(m_window, &w, &h);
-                m_camera.pan(delta, static_cast<float>(h));
-            }
-        } else {
-            m_hover = pickAt(toPixels(event.motion.x, event.motion.y));
-        }
-        break;
-    case SDL_EVENT_MOUSE_WHEEL:
-        m_camera.zoom(event.wheel.y);
-        break;
-    case SDL_EVENT_KEY_DOWN: {
-        const bool ctrl = (event.key.mod & SDL_KMOD_CTRL) != 0;
-        const bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
-        if (ctrl && (event.key.key == SDLK_Y || (event.key.key == SDLK_Z && shift)))
-            redo();
-        else if (ctrl && event.key.key == SDLK_Z)
-            undo();
-        else if (ctrl && event.key.key == SDLK_O) {
-            if (confirmDiscard())
-                showOpenDialog();
-        } else if (ctrl && event.key.key == SDLK_N) {
-            if (confirmDiscard())
-                newMap();
-        } else if (!ctrl && m_dragButton != SDL_BUTTON_RIGHT) {
-            if (event.key.key == SDLK_F)
-                frameSelection();
-            else if (event.key.key == SDLK_H)
-                frameMap();
-            else if (event.key.key == SDLK_ESCAPE)
-                m_selected.clear();
-            else if (event.key.key == SDLK_F5) {
-                m_prefabCache.clear();
-                m_colliderCache.clear();
-                m_models.clear();
-                m_sceneRevision = ~0ull;
-                scanAssets();
-                setStatus("Reloaded prefabs and models");
-            }
-        }
-        break;
-    }
-    default:
-        break;
-    }
-}
-
-void Editor::flyCamera(float dt)
-{
-    if (m_dragButton != SDL_BUTTON_RIGHT || m_ui.typing())
-        return;
-    const bool* keys = SDL_GetKeyboardState(nullptr);
-    glm::vec3 move{0.0f};
-    if (keys[SDL_SCANCODE_W])
-        move.z += 1.0f;
-    if (keys[SDL_SCANCODE_S])
-        move.z -= 1.0f;
-    if (keys[SDL_SCANCODE_D])
-        move.x += 1.0f;
-    if (keys[SDL_SCANCODE_A])
-        move.x -= 1.0f;
-    if (keys[SDL_SCANCODE_E])
-        move.y += 1.0f;
-    if (keys[SDL_SCANCODE_Q])
-        move.y -= 1.0f;
-    if (move == glm::vec3(0.0f))
-        return;
-    float speed = std::max(10.0f, m_camera.distance * 0.8f);
-    if (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT])
-        speed *= 3.0f;
-    m_camera.fly(move * speed * dt);
-}
-
-bool Editor::frame(double dt)
-{
-    {
-        std::vector<DialogResult> results;
-        {
-            std::lock_guard lock(m_dialogMutex);
-            results.swap(m_dialogResults);
-        }
-        for (const DialogResult& r : results) {
-            if (r.save) {
-                std::filesystem::path file = r.path;
-                if (file.extension() != ".json")
-                    file += ".json";
-                saveFile(file);
-            } else {
-                openFile(r.path);
-            }
-        }
-    }
-    runActions();
-    rebuildScene();
-    refreshPanels();
-    flyCamera(static_cast<float>(dt));
-    draw();
-    m_ui.update();
-    const glm::vec2 viewport = viewportPixels();
-    return m_renderer.render(m_camera.viewProjection(viewport), m_camera.position());
-}
-
-// ---------------------------------------------------------------------------
-// Drawing
-// ---------------------------------------------------------------------------
-
-const render::Model& Editor::model(const std::string& name)
-{
-    if (const auto it = m_models.find(name); it != m_models.end())
-        return it->second;
-    std::string error;
-    auto loaded = render::loadModel(m_renderer, sim::modelFile(m_modelDir, name), &error);
-    if (!loaded)
-        TG_WARN("model '{}': {}", name, error);
-    return m_models.emplace(name, loaded ? std::move(*loaded) : render::Model{}).first->second;
-}
-
-void Editor::draw()
-{
-    const glm::vec2 size = m_scene.valid() ? m_scene.map().size : glm::vec2(200.0f);
-    // The ground: the playable area, and a darker margin round it.
-    m_renderer.drawMesh(m_ground,
-                        glm::scale(glm::translate(glm::mat4(1.0f), {0, -0.05f, 0}), {size.x * 4.0f, 1, size.y * 4.0f}),
-                        {0.30f, 0.32f, 0.28f, 1.0f}, render::Material::Grid, 4.0f);
-    m_renderer.drawMesh(m_ground, glm::scale(glm::mat4(1.0f), {size.x, 1, size.y}), {0.47f, 0.50f, 0.42f, 1.0f},
-                        render::Material::Grid, 4.0f);
-    const glm::vec4 edge{0.95f, 0.95f, 0.95f, 0.45f};
-    for (const auto& [base, extent] :
-         {std::pair{glm::vec3(0, 0, size.y * 0.5f), glm::vec3(size.x, 0.2f, 0.3f)},
-          std::pair{glm::vec3(0, 0, -size.y * 0.5f), glm::vec3(size.x, 0.2f, 0.3f)},
-          std::pair{glm::vec3(size.x * 0.5f, 0, 0), glm::vec3(0.3f, 0.2f, size.y)},
-          std::pair{glm::vec3(-size.x * 0.5f, 0, 0), glm::vec3(0.3f, 0.2f, size.y)}})
-        render::drawShape(m_renderer, m_shapes, sim::CollisionShape::make(sim::ShapeKind::Box, base, extent, 0.0f), edge,
-                          "", false);
-
-    if (!m_scene.valid())
-        return;
-    for (std::size_t i = 0; i < m_scene.map().entities.size(); ++i)
-        drawEntity(i);
-
-    const auto selected = selectedIndex();
-    if (m_hover && m_hover != selected)
-        drawHighlight(*m_hover, {1.0f, 1.0f, 1.0f, 0.16f});
-    if (selected)
-        drawHighlight(*selected, {1.0f, 0.72f, 0.2f, 0.38f});
-}
-
-void Editor::drawEntity(std::size_t index)
-{
-    const sim::MapEntity& e = m_scene.map().entities[index];
-    const float yaw = glm::radians(e.transform.yawDegrees);
-    const glm::vec3 p = e.transform.position;
-    bool drawn = false;
-    if (e.shape) {
-        const auto shape = sim::CollisionShape::make(edit::shapeKind(e.shape->type), p, e.shape->size, yaw);
-        const glm::vec4 color = e.target ? render::materialColor("target") : render::materialColor(e.shape->material);
-        render::drawShape(m_renderer, m_shapes, shape, color, e.shape->material);
-        drawn = true;
-    }
-    if (e.model) {
-        const glm::mat4 root = glm::rotate(glm::translate(glm::mat4(1.0f), p), yaw, glm::vec3(0, 1, 0));
-        render::drawModel(m_renderer, model(e.model->name), root, {}, glm::vec4(e.model->tint, 1.0f));
-        drawn = true;
-    }
-    if (e.spawn) {
-        const glm::vec3 team = render::teamColor(e.spawn->team);
-        const float r = e.spawn->radius;
-        m_renderer.drawMesh(m_shapes.cylinder,
-                            glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0, 0.03f, 0)), {2 * r, 0.04f, 2 * r}),
-                            glm::vec4(team, 0.16f), render::Material::Unlit);
-        m_renderer.drawMesh(m_shapes.cylinder,
-                            glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0, 0.75f, 0)), {1.2f, 1.5f, 1.2f}),
-                            glm::vec4(team, 1.0f));
-        drawn = true;
-    }
-    if (e.pickup) {
-        const glm::vec4 color = e.pickup->type == sim::PickupType::Armor ? glm::vec4(0.35f, 0.75f, 1.0f, 1.0f)
-                                                                         : glm::vec4(0.95f, 0.80f, 0.30f, 1.0f);
-        m_renderer.drawMesh(m_shapes.cube,
-                            glm::rotate(glm::translate(glm::mat4(1.0f), p + glm::vec3(0, 0.6f, 0)), yaw + 0.785f,
-                                        glm::vec3(0, 1, 0)) *
-                                glm::scale(glm::mat4(1.0f), glm::vec3(0.8f)),
-                            color);
-        drawn = true;
-    }
-    if (e.flag) {
-        const glm::vec3 team = render::teamColor(e.flag->team);
-        m_renderer.drawMesh(m_shapes.cylinder,
-                            glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0, 0.04f, 0)), {5.0f, 0.06f, 5.0f}),
-                            glm::vec4(team, 0.35f), render::Material::Unlit);
-        m_renderer.drawMesh(m_shapes.cube, glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0, 1.5f, 0)),
-                                                      {0.12f, 3.0f, 0.12f}),
-                            {0.75f, 0.75f, 0.78f, 1.0f});
-        m_renderer.drawMesh(m_shapes.cube, glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0.8f, 2.5f, 0)),
-                                                      {1.5f, 0.9f, 0.06f}),
-                            glm::vec4(team, 1.0f));
-        drawn = true;
-    }
-    if (e.trigger) {
-        render::drawShape(m_renderer, m_shapes, sim::CollisionShape::make(sim::ShapeKind::Box, p, e.trigger->size, yaw),
-                          {1.0f, 0.55f, 0.15f, 0.16f}, "", false);
-        drawn = true;
-    }
-    if (!drawn) // nothing to show: a marker to click
-        render::drawShape(m_renderer, m_shapes,
-                          sim::CollisionShape::make(sim::ShapeKind::Box, p, glm::vec3(edit::Scene::kMarkerSize), yaw),
-                          {0.8f, 0.8f, 0.85f, 0.4f}, "", false);
-}
-
-void Editor::drawHighlight(std::size_t source, const glm::vec4& color)
-{
-    for (const edit::PickVolume& v : m_scene.volumes())
-        if (m_scene.sources()[v.entity] == source)
-            render::drawShape(m_renderer, m_shapes, grown(v.shape, 0.06f), color, "", false);
+    m_checkedRevision = m_doc.revision();
+    m_problems = edit::checkDocument(m_doc, m_scene, "", m_modelDir, isPrefabDocument());
 }
 
 } // namespace tg::editor

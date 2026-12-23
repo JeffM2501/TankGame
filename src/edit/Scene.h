@@ -48,6 +48,9 @@ public:
     [[nodiscard]] const sim::Map& map() const { return m_map; }
     // Per loaded entity: its index in the file's "entities".
     [[nodiscard]] const std::vector<std::size_t>& sources() const { return m_sources; }
+    // After a failed build: the sources of what had loaded when it failed (to
+    // find the entity an error is about).
+    [[nodiscard]] const std::vector<std::size_t>& failedSources() const { return m_failedSources; }
     [[nodiscard]] const std::vector<PickVolume>& volumes() const { return m_volumes; }
 
     // The nearest volume the ray hits within maxDistance (dir need not be unit length).
@@ -59,6 +62,7 @@ public:
 private:
     sim::Map m_map;
     std::vector<std::size_t> m_sources;
+    std::vector<std::size_t> m_failedSources;
     std::vector<PickVolume> m_volumes;
     bool m_valid = false;
 };

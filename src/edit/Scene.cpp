@@ -31,6 +31,7 @@ bool Scene::build(const DocJson& json, const sim::PrefabSource& prefabs, const s
     m_valid = false;
     m_map = {};
     m_sources.clear();
+    m_failedSources.clear();
     m_volumes.clear();
 
     Json plain;
@@ -43,8 +44,10 @@ bool Scene::build(const DocJson& json, const sim::PrefabSource& prefabs, const s
     }
     std::vector<std::size_t> sources;
     auto map = sim::parseMap(plain, prefabs, models, &sources, error);
-    if (!map)
+    if (!map) {
+        m_failedSources = std::move(sources);
         return false;
+    }
     m_map = std::move(*map);
     m_sources = std::move(sources);
 

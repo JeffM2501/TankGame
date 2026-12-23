@@ -289,10 +289,11 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `src/online` | The client's side of the central service: signing in (loopback browser flow with PKCE), the OS credential store |
 | `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots, loadout editor rules |
 | `src/server`, `src/client`, `src/editor` | Applications |
-| `src/edit` | The editor's documents (key order and unknown fields kept), undo and redo, scene and picking, camera |
+| `src/edit` | The editor's documents (key order and unknown fields kept), undo and redo, the edits it makes, mapc's checks, scene and picking, camera |
+| `src/editor` | The map editor's Dear ImGui panels (entities, Add, inspector, problems, log) and its viewport (camera, ImGuizmo handles, placing) |
 | `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tools/scriptc` | Script checker (`scriptc`): checks, lists and draws node-graph scripts |
 | `tests/` | Unit tests |
 | `fuzz/` | libFuzzer targets for every parser of untrusted bytes, with ASan and UBSan (`tools/fuzz.sh`, Linux) |
 | `services/central` | The central service (C# / ASP.NET Core, PostgreSQL): accounts, signing in, servers, friends, seasons and moderation (with its passkey admin page), with its own tests and deployment files |
-| `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15, RmlUi 6.3, FreeType 2.15.0, libsodium 1.0.23, Mbed TLS 4.3.0, IXWebSocket 13.0.0 (see each `TANKGAME.md` for trims and patches) |
+| `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15, RmlUi 6.3, Dear ImGui 1.93.1 (docking), ImGuizmo, FreeType 2.15.0, libsodium 1.0.23, Mbed TLS 4.3.0, IXWebSocket 13.0.0 (see each `TANKGAME.md` for trims and patches) |

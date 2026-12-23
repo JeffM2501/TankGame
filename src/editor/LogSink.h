@@ -3,16 +3,20 @@
 // Keeps the latest log lines for the editor's log panel (logging can happen
 // on any thread).
 
-#include "editor/EditorUi.h"
-
 #include <spdlog/sinks/base_sink.h>
 
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace tg::editor {
+
+struct LogLine {
+    std::string text;
+    std::string level; // info, warn, error
+};
 
 class LogSink final : public spdlog::sinks::base_sink<std::mutex> {
 public:

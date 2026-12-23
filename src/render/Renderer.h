@@ -89,6 +89,11 @@ public:
 
     // Renders queued draws and presents. Returns false on a fatal GPU error.
     bool render(const glm::mat4& viewProj, const glm::vec3& cameraPos);
+    // Where the world is drawn, in pixels (origin top-left): the projection
+    // maps to this rectangle. Empty (the default) is the whole window. HUD
+    // rectangles and the UI layer always use the whole window.
+    void setSceneRect(glm::vec2 minPx, glm::vec2 maxPx) { m_sceneMin = minPx; m_sceneMax = maxPx; }
+    void clearSceneRect() { m_sceneMin = m_sceneMax = glm::vec2(0.0f); }
 
     // Called each frame after the scene and HUD pass has ended, before submit,
     // to draw a UI layer on top (it records its own passes, loading the target).
@@ -161,6 +166,7 @@ private:
     std::vector<RectItem> m_rects;
     std::vector<ClipRect> m_clips;
     int m_currentClip = -1;
+    glm::vec2 m_sceneMin{0.0f}, m_sceneMax{0.0f};
 };
 
 } // namespace tg::render

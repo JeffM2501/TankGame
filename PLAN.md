@@ -1217,8 +1217,12 @@ accounts, and the web client (it waits for SDL's WebGPU backend).
 - Visual node-graph editor with validation and debugging against a local server.
 
 *Decisions (Phase 10 planning):* the editor is its own program
-(`src/editor`), built on the client's renderer, RmlUi panels and the sim
-code, so the game client stays small. Play-testing compiles the map, starts
+(`src/editor`), built on the client's renderer, Dear ImGui panels (docking,
+with ImGuizmo for the handles) and the sim code, so the game client stays
+small. (Milestone 1 used RmlUi panels; milestone 2 moved the editor to
+Dear ImGui: a stylesheet UI was the wrong tool for an editor's dense,
+dockable panels, and the full-window document swallowed the view's mouse
+input.) Play-testing compiles the map, starts
 a local no-auth server with it and opens the game client joined to it.
 A model's collision volumes and attachment points are kept in a sidecar file
 beside it (`tank_medium.model.json`); the .glb is never rewritten, and
@@ -1254,6 +1258,28 @@ pause one room's scripts for stepping, on local no-auth servers only.
    (errors listed and selectable). Prefabs: edit one in place, make one from
    a selection, and see instances update. Tests: the schema matches the
    loader; edits produce maps that load and compile.
+   *Done:* the editor's UI is now Dear ImGui with docking, laid out after
+   the synapse editor: entities and Add on the left, the inspector on the
+   right, problems and the log under the viewport (View > Reset layout puts
+   it back). The map is drawn under ImGui into the viewport's rectangle.
+   Camera: right drag orbits (WASD QE fly while held, Shift faster), middle
+   drag pans, Alt+left drag orbits, the wheel zooms, F frames, H shows the
+   whole map. Add: drag an entity kind, prefab or model into the view (a
+   preview shows where it lands, on the grid), or click it and then click
+   in the view (Shift keeps placing, Esc stops). ImGuizmo handles move
+   (W), turn about the vertical (E) and resize shapes and triggers (R),
+   snapped to the grid and angle step (G or the toolbar; Ctrl turns
+   snapping over); one drag is one undo step. Ctrl and Shift clicks
+   multi-select; Ctrl+D duplicates, Delete deletes (triggers lose the
+   deleted movers). The inspector is built from one component schema
+   (`sim/MapSchema`; tests hold its limits to the loader's): the map
+   header and size, per-team spawn and flag counts, and every component's
+   fields, mover keys and a trigger's movers. Problems run mapc's checks
+   (parse, manifest, compile) plus warnings (outside the area, no spawns,
+   two flags for a team, flags without spawns); clicking one selects its
+   entity. Prefabs: Make prefab writes the selection to `data/prefabs` and
+   leaves one instance; Edit prefab opens it in place, and going back shows
+   every instance changed.
 3. **Play-test**: one key saves, compiles, starts a local no-auth server with
    the map (mode, teams and bots chosen in the editor) and opens the client
    joined to it; saving again reloads the room. Server log in the editor's
