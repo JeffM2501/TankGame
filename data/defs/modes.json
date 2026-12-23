@@ -6,7 +6,8 @@
   "limits": {
     "ffa": { "score": 20, "minutes": 10 },  // personal kills
     "tdm": { "score": 50, "minutes": 10 },  // team kills
-    "ctf": { "score": 3,  "minutes": 15 }   // team captures
+    "ctf": { "score": 3,  "minutes": 15 },  // team captures
+    "lobby": { "score": 0, "minutes": 0 }   // a server's lobby: no scoring, no match end
   },
 
   // The rules themselves (scoring, flags, match end) are scripts:

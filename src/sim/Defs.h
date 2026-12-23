@@ -134,8 +134,9 @@ struct MovementDef {
 
 // Game modes. Free-for-all has one "team" (everyone is an enemy); the others
 // have 2 to kMaxTeams teams.
-enum class GameMode : std::uint8_t { FreeForAll = 0, TeamDeathmatch = 1, CaptureTheFlag = 2 };
-inline constexpr int kGameModeCount = 3;
+// Lobby: a server's meeting room; no scoring, no harm, no match end.
+enum class GameMode : std::uint8_t { FreeForAll = 0, TeamDeathmatch = 1, CaptureTheFlag = 2, Lobby = 3 };
+inline constexpr int kGameModeCount = 4;
 inline constexpr int kMaxTeams = 4;
 
 // "ffa", "tdm", "ctf" and back.
@@ -153,7 +154,7 @@ struct ModeLimits {
 struct MatchRules {
     float intermission = 10.0f;   // seconds between matches
     float flagRadius = 3.0f;      // how close a tank must get to touch a flag or a flag base
-    ModeLimits limits[kGameModeCount] = {{20, 600.0f}, {50, 600.0f}, {3, 900.0f}};
+    ModeLimits limits[kGameModeCount] = {{20, 600.0f}, {50, 600.0f}, {3, 900.0f}, {0, 0.0f}};
 
     [[nodiscard]] const ModeLimits& defaultsFor(GameMode mode) const { return limits[static_cast<int>(mode)]; }
 };

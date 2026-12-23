@@ -276,6 +276,8 @@ const char* modeId(GameMode mode)
         return "tdm";
     case GameMode::CaptureTheFlag:
         return "ctf";
+    case GameMode::Lobby:
+        return "lobby";
     }
     return "?";
 }
@@ -289,6 +291,8 @@ const char* modeName(GameMode mode)
         return "Team deathmatch";
     case GameMode::CaptureTheFlag:
         return "Capture the flag";
+    case GameMode::Lobby:
+        return "Lobby";
     }
     return "?";
 }

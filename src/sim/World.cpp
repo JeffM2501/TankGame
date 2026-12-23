@@ -138,7 +138,9 @@ bool applyLoadout(const Defs& defs, const Loadout& loadout, Tank& tank)
 World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs), m_map(map), m_rules(rules)
 {
     m_rules.teams = std::clamp(m_rules.teams, 1, kMaxTeams);
-    if (m_rules.mode == GameMode::FreeForAll || m_rules.teams == 1) {
+    if (m_rules.mode == GameMode::Lobby) {
+        m_rules.teams = 1; // everyone together
+    } else if (m_rules.mode == GameMode::FreeForAll || m_rules.teams == 1) {
         m_rules.mode = GameMode::FreeForAll;
         m_rules.teams = 1;
     }

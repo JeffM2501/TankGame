@@ -47,6 +47,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
             opt.game.connectHost = std::string(target);
         } else if (arg == "--name" && hasValue) {
             opt.game.playerName = argv[++i];
+        } else if (arg == "--room" && hasValue) {
+            opt.game.room = argv[++i];
         } else if (arg == "--sim-latency" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.game.link.latencyMs))
                 return false;
@@ -103,8 +105,8 @@ int main(int argc, char** argv)
     if (!parseOptions(argc, argv, opt)) {
         std::fputs("usage: client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]\n"
                    "              [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...\n"
-                   "              [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound]\n"
-                   "              [--connect host[:port]] [--name NAME] [--cache DIR] [--frames N] [-v]\n"
+                   "              [--map NAME|FILE] [--mode ffa|tdm|ctf|lobby] [--autopilot] [--loadout-screen] [--no-sound]\n"
+                   "              [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",
                    stderr);
         return 2;

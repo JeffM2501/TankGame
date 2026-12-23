@@ -49,6 +49,7 @@ struct GameOptions {
     std::string connectHost; // empty = offline
     std::uint16_t port = 0;
     std::string playerName = "player";
+    std::string room;                // online: the room to join by name; empty = where the server puts newcomers
     std::filesystem::path cacheDir; // downloaded maps and models; empty = the user's app data folder
     net::LinkSimulation link;
 };

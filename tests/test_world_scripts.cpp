@@ -840,6 +840,31 @@ TEST_CASE("Shipped scripts: Gatehouse's hill, kill points, sudden death")
     }
 }
 
+TEST_CASE("The lobby harms nobody and never ends")
+{
+    World w(defs(), arena(), rules(GameMode::Lobby, 1.0f));
+    CHECK(w.rules().mode == GameMode::Lobby);
+    CHECK(w.rules().teams == 1);
+    const std::uint32_t red = tank(w, 0);
+    const std::uint32_t blue = tank(w, 0);
+    bool hit = false;
+    for (int i = 0; i < 600; ++i) {
+        w.setTankState(red, {0, 0, 0}, 0.0f);
+        w.setTankState(blue, {0, 0, 12}, 0.0f);
+        TankInput fire;
+        fire.fire = true;
+        w.setInput(red, fire);
+        w.step(kDt);
+        for (const SimEvent& e : w.events())
+            hit = hit || (e.type == SimEvent::Type::ProjectileHit || e.type == SimEvent::Type::TankDamaged);
+    }
+    CHECK(w.findTank(blue)->hitPoints == doctest::Approx(w.findTank(blue)->stats.maxHitPoints));
+    CHECK(hit); // shots landed
+    CHECK(w.findTank(blue)->deaths == 0);
+    CHECK(w.findTank(red)->score == 0);
+    CHECK(w.playing()); // ten seconds past its "time limit": the lobby's script never ends a match
+}
+
 TEST_CASE("Room scripts load in layers")
 {
     const auto dir = findDataDir();

@@ -618,9 +618,99 @@ editor, graphs are hand-written JSON checked by a command-line tool.
 scripted weapon behaviour and new visual effects, and scripts that persist
 anything between matches.
 
-**Phase 8 — Multi-room server**
+**Phase 8 — Multi-room server** (planned in detail below)
 - Room manager: lobby room, rooms created dynamically from a map plus a rules config, each room ticking independently.
 - Room browser in the UI, and moving players between rooms.
+
+*Decisions:* the lobby is a playable room: a real map you drive around in,
+with no scoring and no harm, and the room browser as an overlay. Rooms come
+from a server config file (permanent rooms) and from players, who can open
+temporary rooms from what the server allows; a temporary room closes once
+it has been empty for a while. The client gets a main menu (connect to an
+address, play offline, recent servers), the room browser, a create-room
+screen and a way back to the lobby.
+
+*Rules:*
+- **One process, one port, many rooms.** A `RoomManager` owns the rooms and
+  the ENet host; each connection belongs to one room at a time and the
+  manager routes its packets there. `ServerRoom` stays as it is: one World,
+  its clients and bots, its content package, its scripts. The game data
+  (`Defs`, compiled mode scripts) is shared and read-only.
+- **Rooms tick independently.** Each room keeps its own clock, match and
+  tick counter; nothing in one room can touch another. Rooms tick in
+  parallel on a small worker pool (one network thread routes packets and
+  sends what rooms queue), so a busy room can't slow the others beyond its
+  own share of a core.
+- **The lobby** is room 0, always open, on a map the config names (default
+  `proving_ground`), in a new `lobby` mode: its script scores nothing, never
+  ends a match, and cancels damage, so players can drive, try loadouts and
+  meet. Joining the server puts you in the lobby unless you asked for a room
+  (`client --room NAME`, used by `playtest.bat`).
+- **Moving between rooms** reuses the join flow over the same connection:
+  the server sends the new room's `Welcome`, the client drops its World,
+  fetches any content it lacks (by hash, so maps already cached cost
+  nothing), sends `Ready`, and gets `Joined`. Your name and loadout go with
+  you; scores don't.
+- **Server config** (`server --config FILE`, JSON): the lobby's map; the
+  permanent rooms (name, map, mode, teams, limits, friendly fire, bots and
+  their skill, override scripts); what players may use for their own rooms
+  (maps, modes, scripts, bot counts, limits); caps (rooms in all, player
+  rooms, players per room and in all, rooms per connection); and how long an
+  empty player room stays open (default 60 s). Without `--config`, today's
+  flags still work: they describe one permanent room beside the lobby.
+- **Protocol 10**: `RoomList` (server to client: each room's id, name, map,
+  mode, players and bots, limits, score and clock, whether it's permanent;
+  sent on request and when it changes, at most once a second), `JoinRoom`,
+  `LeaveRoom` (back to the lobby), `CreateRoom` (name, map, mode, teams,
+  limits, bots, scripts from the allowed lists) and `RoomResult` (accepted,
+  or refused with a reason: full, unknown map, not allowed, too many rooms).
+- **Names and logs**: room names are 1 to 32 printable characters, unique
+  on the server; server log lines carry the room's name.
+
+*Milestones:*
+1. ✅ **Room manager**: `RoomManager` hosting the lobby and the config's rooms
+   on one ENet host, routing connections, ticking rooms one after another;
+   the config file and its checks; the `lobby` mode and script; `client
+   --room NAME` and `playtest.bat` going straight to the playtest room; logs
+   per room. Tests drive several rooms through a fake transport.
+   *Done:* `game/RoomManager` owns the rooms (`HostedRoom`: a room with its
+   compiled map, built from a `RoomSpec` of map, mode, teams, limits, bots
+   and scripts, with what used to be the server's start-up checks) and
+   routes each connection to the room its `Hello` names (protocol 10: the
+   Hello carries a room name; older clients still hear that the protocol
+   is wrong). An unknown room is refused by name. The server config
+   (`server --config FILE`; `data/server.json` is a sample) names the
+   lobby's map, the rooms, the landing room and the download rate; mistakes
+   are reported with the room. Without a config the flags describe one room
+   (`Main`, or `--room-name`) beside the lobby, and newcomers land in it, so
+   `playtest.bat` works unchanged. The `lobby` mode is a fourth mode:
+   one team, no limits, and `data/scripts/modes/lobby.json` cancels all
+   damage. Room log lines start with `[room name]`. Tests in
+   `tests/test_rooms.cpp`: config files and their mistakes, building and
+   refusing rooms, routing by name (and the landing room), rejections, and
+   disconnects; and a harmless, endless lobby in
+   `tests/test_world_scripts.cpp`.
+2. **Moving between rooms**: protocol 10 (`RoomList`, `JoinRoom`,
+   `LeaveRoom`, `RoomResult`); the client switching rooms over one
+   connection, content fetched per room; command-line or key shortcuts to
+   join a room by name until the UI lands. Tests move players back and
+   forth, including mid-download and during intermission.
+3. **Player-created rooms**: `CreateRoom` within what the config allows,
+   caps and refusals, temporary rooms closing when empty (bots don't count).
+   Tests for every refusal and for closing.
+4. **Rooms in parallel**: the worker pool, the network thread handing work
+   to rooms and collecting what they send. A load test with 4 rooms of 16
+   players each (half bots) stays within budget on every room, and a room
+   plays the same with or without busy neighbours.
+5. **Client UI and a playtest**: the main menu (connect, play offline,
+   recent servers kept in a settings file), the room browser overlay (in the
+   lobby and from the in-game menu), the create-room screen, and leave room
+   / disconnect / quit in the in-game menu. Then a playtest with a few rooms.
+
+*Not in Phase 8:* chat (Phase 9, with identity), accounts and room
+ownership (Phase 9: until then a player room has no owner controls),
+spectating, passwords on rooms, and server lists across servers (the
+central service, Phase 9).
 
 **Phase 9 — Identity, chat and social**
 - OAuth (Google/GitHub). Desktop uses a loopback-redirect browser flow; web uses the standard redirect.
@@ -674,6 +764,9 @@ Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accesso
 | Script scope (Phase 7) | All game rules in script, CTF flags included; the engine keeps the mechanics and raises events |
 | Script sources (Phase 7) | Shipped mode scripts, map scripts, and room override scripts |
 | Script authoring (Phase 7) | Hand-written JSON plus a checker tool until the Phase 10 editor |
+| Lobby (Phase 8) | A playable room on a real map (no scoring, no damage), with the room browser as an overlay |
+| Room creation (Phase 8) | Permanent rooms from the server config, plus temporary player rooms within what the config allows |
+| Client UI (Phase 8) | A main menu (connect, play offline, recent servers), room browser, create-room screen and leave room |
 | Hosting | Self-hosted Linux VPS for official game servers and the central service, deployed as Docker images |
 | Central service stack | To be decided at Phase 9 |
 | Pickups | Defeated tanks drop armor/ammo (drop rates drafted with the other stats). Maps can also place pickup spawners with per-spawner respawn timers |

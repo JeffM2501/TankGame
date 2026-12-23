@@ -44,6 +44,7 @@ struct Hello {
     std::uint32_t protocolVersion = 0;
     std::string playerName;
     WireLoadout loadout;
+    std::string room = {}; // the room to join by name; empty: wherever the server puts newcomers
 };
 
 struct LoadoutRequest {
@@ -162,6 +163,7 @@ struct InputMessage {
 };
 
 inline constexpr std::size_t kMaxPlayerNameLength = 32;
+inline constexpr std::size_t kMaxRoomNameLength = 32; // bytes
 inline constexpr std::size_t kMaxInputFramesPerMessage = 8;
 inline constexpr std::size_t kMaxPassives = 8;
 

@@ -1,11 +1,13 @@
-// Dedicated server: hosts one ServerRoom (an authoritative World) over ENet.
-// Phase 8 turns this into a multi-room host with a lobby.
+// Dedicated server: hosts a lobby and game rooms (each an authoritative World)
+// over one ENet port. Rooms come from --config FILE, or from the flags (one room
+// beside the lobby, where newcomers land).
 
 #include "core/FixedTimestep.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Version.h"
 #include "game/Protocol.h"
+#include "game/RoomManager.h"
 #include "game/ServerRoom.h"
 #include "net/Net.h"
 #include "net/Transport.h"
@@ -13,6 +15,7 @@
 #include "sim/RoomScripts.h"
 #include "sim/SimConfig.h"
 
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <format>
@@ -46,6 +49,9 @@ struct Options {
     double timeLimitMinutes = -1.0;
     std::vector<std::string> scripts; // room overrides, layered over the mode's and the map's scripts
     std::uint32_t contentKBps = 256; // per client
+    std::string config;              // server config file; empty = one room from the flags
+    std::string roomName = "Main";   // the flags' room
+    std::string lobbyMap = "proving_ground";
     tg::net::LinkSimulation link;
     bool verbose = false;
 };
@@ -94,6 +100,12 @@ bool parseOptions(int argc, char** argv, Options& opt)
         } else if (arg == "--time-limit" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.timeLimitMinutes) || opt.timeLimitMinutes < 0.0)
                 return false;
+        } else if (arg == "--config" && hasValue) {
+            opt.config = argv[++i];
+        } else if (arg == "--room-name" && hasValue) {
+            opt.roomName = argv[++i];
+        } else if (arg == "--lobby-map" && hasValue) {
+            opt.lobbyMap = argv[++i];
         } else if (arg == "--script" && hasValue) {
             opt.scripts.push_back(argv[++i]);
         } else if (arg == "--friendly-fire") {
@@ -122,7 +134,8 @@ int main(int argc, char** argv)
 {
     Options opt;
     if (!parseOptions(argc, argv, opt)) {
-        std::fputs("usage: server [--port N] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]\n"
+        std::fputs("usage: server [--port N] [--config FILE]   (rooms from a config file; see game/RoomManager.h)\n"
+                   "       server [--port N] [--room-name NAME] [--lobby-map NAME|FILE] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]\n"
                    "              [--score-limit N] [--time-limit MINUTES]   (0 = no limit)\n"
                    "              [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]\n"
                    "              [--script NAME|FILE]...   (room rules layered over the mode's and map's scripts)\n"
@@ -142,102 +155,65 @@ int main(int argc, char** argv)
     }
     std::string error;
     const auto defs = tg::sim::loadDefs(*dataDir, &error);
-    // A JSON map is compiled here; a .tgmap file is already compiled.
-    const std::filesystem::path mapPath = tg::sim::resolveMapPath(*dataDir, opt.map);
-    const auto compiled = defs ? tg::sim::loadMap(mapPath, &error) : std::nullopt;
-    const auto contentHash = compiled ? tg::game::hashGameContent(*dataDir, *compiled) : std::nullopt;
-    if (!compiled || !contentHash) {
-        TG_ERROR("{}", error.empty() ? "cannot hash game content" : error);
-        return 1;
-    }
-    const tg::sim::Map* map = &compiled->map;
-    // What clients may download: the compiled map and the models it places.
-    const auto modelDir = mapPath.extension() == tg::sim::kCompiledMapExtension ? *dataDir / "models"
-                                                                                : tg::sim::modelDirForMap(mapPath);
-    auto content = tg::game::buildContentPackage(*compiled, mapPath.stem().string(), modelDir, &error);
-    if (!content) {
+    if (!defs) {
         TG_ERROR("{}", error);
         return 1;
     }
-    TG_INFO("content: map {} bytes + {} model{}, {} KB in all, hash {}", compiled->bytes.size(), map->assets.size(),
-            map->assets.size() == 1 ? "" : "s", (content->totalBytes() + 1023) / 1024,
-            compiled->hash.toHex().substr(0, 16));
 
-    // Mode and teams: free-for-all has one team, the team modes 2-4.
-    tg::sim::GameMode mode = opt.teams == 1 ? tg::sim::GameMode::FreeForAll : tg::sim::GameMode::TeamDeathmatch;
-    if (!opt.mode.empty()) {
-        const auto parsed = tg::sim::parseMode(opt.mode);
-        if (!parsed) {
-            TG_ERROR("unknown mode '{}' (ffa, tdm or ctf)", opt.mode);
-            return 2;
+    // The rooms: from the config file, or the lobby plus one room from the flags.
+    tg::game::ServerConfig config;
+    if (!opt.config.empty()) {
+        auto loaded = tg::game::loadServerConfig(opt.config, &error);
+        if (!loaded) {
+            TG_ERROR("{}", error);
+            return 1;
         }
-        mode = *parsed;
+        config = std::move(*loaded);
+        TG_INFO("config: {}", opt.config);
+    } else {
+        config.lobby.map = opt.lobbyMap;
+        config.contentBytesPerSecond = opt.contentKBps * 1024;
+        tg::game::RoomSpec room;
+        room.name = opt.roomName;
+        room.map = opt.map;
+        if (!opt.mode.empty()) {
+            const auto mode = tg::sim::parseMode(opt.mode);
+            if (!mode) {
+                TG_ERROR("unknown mode '{}' (ffa, tdm, ctf or lobby)", opt.mode);
+                return 2;
+            }
+            room.mode = *mode;
+        }
+        room.teams = opt.teams;
+        room.friendlyFire = opt.friendlyFire;
+        if (opt.scoreLimit >= 0)
+            room.scoreLimit = opt.scoreLimit;
+        if (opt.timeLimitMinutes >= 0.0)
+            room.timeLimit = static_cast<float>(opt.timeLimitMinutes * 60.0);
+        room.bots = opt.bots;
+        room.botLoadout = opt.botLoadout;
+        room.botSkill = opt.botSkill;
+        room.scripts = opt.scripts;
+        config.rooms.push_back(std::move(room));
+        config.landing = opt.roomName;
     }
-    int teams = mode == tg::sim::GameMode::FreeForAll ? 1 : (opt.teams == 0 ? 2 : opt.teams);
-    if (mode != tg::sim::GameMode::FreeForAll && teams < 2) {
-        TG_ERROR("{} needs 2-4 teams", tg::sim::modeName(mode));
-        return 2;
-    }
-    if (const std::string why = tg::game::checkMapForMode(*map, mode, teams); !why.empty()) {
-        TG_ERROR("{}", why);
-        return 1;
-    }
-    const tg::sim::ModeLimits& limits = defs->match.defaultsFor(mode);
-
-    tg::game::RoomConfig config;
-    config.mapName = mapPath.stem().string();
-    config.contentHash = *contentHash;
-    config.content = std::make_shared<const tg::game::ContentPackage>(std::move(*content));
-    config.contentBytesPerSecond = opt.contentKBps * 1024;
-    config.teams = teams;
-    config.friendlyFire = opt.friendlyFire;
-    config.mode = mode;
-    config.botSkill = opt.botSkill;
-    config.scoreLimit = opt.scoreLimit >= 0 ? opt.scoreLimit : limits.scoreLimit;
-    config.timeLimit = opt.timeLimitMinutes >= 0.0 ? static_cast<float>(opt.timeLimitMinutes * 60.0) : limits.timeLimit;
-    const auto scripts = tg::sim::loadRoomScripts(*dataDir, *map, mapPath.stem().string(), opt.scripts, &error);
-    if (!scripts) {
+    tg::game::RoomManager rooms(*defs, *dataDir);
+    if (!rooms.configure(config, &error)) {
         TG_ERROR("{}", error);
         return 1;
     }
-    TG_INFO("rules: '{}' script (mode)", defs->modeScripts[static_cast<std::size_t>(mode)]->name);
-    for (const tg::sim::RoomScript& s : *scripts) {
-        TG_INFO("script '{}' ({}): {}", s.name, tg::sim::layerName(s.layer), s.file.generic_string());
-        for (const std::string& w : s.warnings)
-            TG_WARN("  {}", w);
+    for (std::size_t i = 0; i < rooms.roomCount(); ++i) {
+        const tg::game::HostedRoom& r = rooms.room(i);
+        TG_INFO("room '{}':", r.name());
+        for (const std::string& line : r.description())
+            TG_INFO("  {}", line);
     }
-    config.scripts = tg::sim::programsOf(*scripts);
-    tg::game::ServerRoom room(*defs, *map, config);
-
-    // Bots cycle through the role presets and starter builds unless told otherwise.
-    std::vector<std::string> botBuilds;
-    if (!opt.botLoadout.empty())
-        botBuilds.push_back(opt.botLoadout);
-    else {
-        for (const auto& [id, preset] : defs->presets)
-            botBuilds.push_back(id);
-        for (const auto& [id, chassis] : defs->chassis)
-            botBuilds.push_back(id);
-    }
-    for (int i = 0; i < opt.bots; ++i) {
-        const std::string& build = botBuilds[static_cast<std::size_t>(i) % botBuilds.size()];
-        if (room.addBot(build) == 0)
-            TG_WARN("could not add bot with loadout '{}'", build);
-    }
-    TG_INFO("map '{}' by {} ({}): {} solids, {} targets, {} pickups, {} flags, {} bots", map->name, map->author,
-            map->license, room.world().solids().size(), room.world().targets().size(), room.world().pickups().size(),
-            room.world().flags().size(), opt.bots);
-    if (opt.bots > 0)
-        TG_INFO("bot skill: {}", tg::game::botSkillName(opt.botSkill));
-    TG_INFO("{}, {} team{}{}; score limit {}, time limit {}", tg::sim::modeName(mode), teams, teams == 1 ? "" : "s",
-            opt.friendlyFire ? ", friendly fire" : "", config.scoreLimit == 0 ? std::string("none") : std::to_string(config.scoreLimit),
-            config.timeLimit == 0.0f ? std::string("none")
-                                     : std::format("{}:{:02}", static_cast<int>(config.timeLimit) / 60,
-                                                   static_cast<int>(config.timeLimit) % 60));
+    TG_INFO("newcomers go to '{}'", config.landing.empty() ? tg::game::kLobbyName : config.landing);
 
     tg::net::EnetLibrary enet;
     tg::net::EnetServerTransport transport;
-    if (!enet.ok() || !transport.listen(opt.port, tg::sim::kMaxPlayersPerRoom)) {
+    const auto peers = std::min<std::size_t>(4095, rooms.roomCount() * tg::sim::kMaxPlayersPerRoom);
+    if (!enet.ok() || !transport.listen(opt.port, peers)) {
         TG_ERROR("failed to listen on UDP port {}", opt.port);
         return 1;
     }
@@ -263,13 +239,13 @@ int main(int argc, char** argv)
         for (auto& ev : events) {
             switch (ev.type) {
             case tg::net::TransportEvent::Type::Connected:
-                room.onConnect(ev.peerId);
+                rooms.onConnect(ev.peerId);
                 break;
             case tg::net::TransportEvent::Type::Disconnected:
-                room.onDisconnect(ev.peerId);
+                rooms.onDisconnect(ev.peerId);
                 break;
             case tg::net::TransportEvent::Type::Packet:
-                room.onPacket(ev.peerId, ev.bytes);
+                rooms.onPacket(ev.peerId, ev.bytes);
                 break;
             }
         }
@@ -278,9 +254,9 @@ int main(int argc, char** argv)
         const int ticks = clock.advance(now - last);
         last = now;
         for (int i = 0; i < ticks; ++i)
-            room.tick();
+            rooms.tick();
 
-        for (const auto& packet : room.takeOutgoing()) {
+        for (const auto& packet : rooms.takeOutgoing()) {
             transport.send(packet.clientId, packet.bytes, packet.reliable);
             if (packet.disconnectAfter)
                 transport.disconnectLater(packet.clientId);
@@ -288,8 +264,11 @@ int main(int argc, char** argv)
         transport.flush();
 
         if (ticks > 0 && clock.tickCount() % (60 * 60) == 0)
-            TG_INFO("tick {}: {} players, {} tanks", clock.tickCount(), room.playerCount(),
-                    room.world().tanks().size());
+            for (std::size_t i = 0; i < rooms.roomCount(); ++i) {
+                const tg::game::ServerRoom& r = rooms.room(i).room();
+                TG_INFO("[{}] tick {}: {} players, {} tanks", rooms.room(i).name(), clock.tickCount(),
+                        r.playerCount(), r.world().tanks().size());
+            }
         if (opt.maxTicks != 0 && clock.tickCount() >= opt.maxTicks)
             break;
     }

@@ -120,6 +120,8 @@ std::string checkMapForMode(const sim::Map& map, sim::GameMode mode, int teams)
 ServerRoom::ServerRoom(const sim::Defs& defs, const sim::Map& map, RoomConfig config)
     : m_defs(defs), m_config(std::move(config)), m_world(defs, map, rulesFor(m_config))
 {
+    if (!m_config.name.empty())
+        m_tag = "[" + m_config.name + "] ";
     // The world settles the rules (free-for-all has exactly one team).
     m_config.teams = m_world.rules().teams;
     m_config.mode = m_world.rules().mode;
@@ -167,7 +169,7 @@ void ServerRoom::onDisconnect(std::uint32_t clientId)
     if (it == m_clients.end())
         return;
     if (it->second.joined) {
-        TG_INFO("'{}' left (client {})", it->second.name, clientId);
+        TG_INFO("{}'{}' left (client {})", m_tag, it->second.name, clientId);
         m_world.removeTank(it->second.tankId);
     }
     m_clients.erase(it);
@@ -200,7 +202,7 @@ void ServerRoom::onPacket(std::uint32_t clientId, std::span<const std::uint8_t> 
             handleReady(client, bytes);
         break;
     default:
-        TG_DEBUG("client {}: ignoring unexpected packet ({} bytes)", clientId, bytes.size());
+        TG_DEBUG("{}client {}: ignoring unexpected packet ({} bytes)", m_tag, clientId, bytes.size());
         break;
     }
 }
@@ -216,7 +218,7 @@ int ServerRoom::pickTeam() const
 
 void ServerRoom::reject(Client& client, const std::string& reason)
 {
-    TG_WARN("client {} rejected: {}", client.id, reason);
+    TG_WARN("{}client {} rejected: {}", m_tag, client.id, reason);
     send(client.id, net::encode(net::Reject{reason}), true, true);
     client.welcomed = false;
     client.downloads.clear();
@@ -259,7 +261,7 @@ void ServerRoom::handleHello(Client& client, std::span<const std::uint8_t> bytes
     welcome.scoreLimit = static_cast<std::uint16_t>(std::clamp(m_config.scoreLimit, 0, 65535));
     welcome.timeLimit = m_config.timeLimit;
     send(client.id, net::encode(welcome), true);
-    TG_INFO("'{}' connected (client {}), loading", client.name, client.id);
+    TG_INFO("{}'{}' connected (client {}), loading", m_tag, client.name, client.id);
 }
 
 void ServerRoom::handleContentRequest(Client& client, std::span<const std::uint8_t> bytes)
@@ -280,7 +282,7 @@ void ServerRoom::handleContentRequest(Client& client, std::span<const std::uint8
         queued += m_config.content->manifest[e].size;
     if (client.bytesServed + queued > 2 * m_config.content->totalBytes() + net::kContentChunkBytes)
         return reject(client, "too many content requests");
-    TG_INFO("client {} downloading {} file{} ({} bytes)", client.id, request->entries.size(),
+    TG_INFO("{}client {} downloading {} file{} ({} bytes)", m_tag, client.id, request->entries.size(),
             request->entries.size() == 1 ? "" : "s", queued);
 }
 
@@ -295,7 +297,7 @@ void ServerRoom::handleReady(Client& client, std::span<const std::uint8_t> bytes
     m_world.setTankName(client.tankId, client.name);
     client.viewTick = static_cast<std::uint32_t>(m_world.tickCount());
     send(client.id, net::encode(net::Joined{client.tankId, static_cast<std::uint32_t>(m_world.tickCount())}), true);
-    TG_INFO("'{}' joined as tank {} ({}: {} / {}), client {}", client.name, client.tankId, client.loadout.chassis,
+    TG_INFO("{}'{}' joined as tank {} ({}: {} / {}), client {}", m_tag, client.name, client.tankId, client.loadout.chassis,
             client.loadout.main, client.loadout.alt.empty() ? "-" : client.loadout.alt, client.id);
 }
 
@@ -727,11 +729,11 @@ void ServerRoom::logMatchEvents(const std::vector<sim::SimEvent>& events)
     for (const sim::SimEvent& e : events) {
         switch (e.type) {
         case Type::FlagCaptured:
-            TG_INFO("{} captured the {} flag for {}", tankName(e.a), sim::teamName(static_cast<int>(e.index)),
+            TG_INFO("{}{} captured the {} flag for {}", m_tag, tankName(e.a), sim::teamName(static_cast<int>(e.index)),
                     sim::teamName(static_cast<int>(e.b)));
             break;
         case Type::MatchStarted:
-            TG_INFO("match {} started ({})", e.index, sim::modeName(m_world.rules().mode));
+            TG_INFO("{}match {} started ({})", m_tag, e.index, sim::modeName(m_world.rules().mode));
             break;
         case Type::MatchEnded: {
             const sim::MatchState& m = m_world.match();
@@ -743,13 +745,13 @@ void ServerRoom::logMatchEvents(const std::vector<sim::SimEvent>& events)
             } else {
                 result = e.a == 0 ? "draw" : tankName(e.a) + " wins";
             }
-            TG_INFO("match {} over after {:.0f} s: {}", m.number, m.elapsed, result);
+            TG_INFO("{}match {} over after {:.0f} s: {}", m_tag, m.number, m.elapsed, result);
             std::vector<const sim::Tank*> board;
             for (const sim::Tank& t : m_world.tanks())
                 board.push_back(&t);
             std::sort(board.begin(), board.end(), [](const auto* a, const auto* b) { return a->score > b->score; });
             for (const sim::Tank* t : board)
-                TG_INFO("  {:<24} {:<6} score {:>3}  kills {:>3}  deaths {:>3}  captures {}", tankName(t->id),
+                TG_INFO("{}  {:<24} {:<6} score {:>3}  kills {:>3}  deaths {:>3}  captures {}", m_tag, tankName(t->id),
                         m_world.rules().teams > 1 ? sim::teamName(t->team) : "", t->score, t->kills, t->deaths,
                         t->captures);
             break;

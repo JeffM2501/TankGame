@@ -1,0 +1,13 @@
+// A sample server config: server --config data/server.json
+// The format is described in src/game/RoomManager.h.
+{
+  "contentRate": 256,                 // map downloads, KB/s per client
+  "lobby": { "map": "proving_ground" },
+  "rooms": [
+    { "name": "Twin Bases CTF", "map": "twin_bases", "mode": "ctf", "bots": 5, "botSkill": "normal" },
+    { "name": "Gatehouse TDM", "map": "gatehouse", "mode": "tdm", "bots": 5, "timeLimit": 10,
+      "scripts": ["examples/sudden_death"] },
+    { "name": "Proving Ground FFA", "map": "proving_ground", "mode": "ffa", "bots": 3, "botSkill": "easy",
+      "scripts": ["examples/kill_streak"] }
+  ]
+}

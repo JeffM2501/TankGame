@@ -71,6 +71,7 @@ std::vector<std::uint8_t> encode(const Hello& msg)
     out.writeU32(msg.protocolVersion);
     out.writeString(msg.playerName);
     writeLoadout(out, msg.loadout);
+    out.writeString(msg.room.substr(0, kMaxRoomNameLength));
     return out.data();
 }
 
@@ -310,6 +311,9 @@ std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet)
     msg.playerName = in.readString(kMaxPlayerNameLength);
     if (!readLoadout(in, msg.loadout))
         return std::nullopt;
+    // Older clients send no room; they still learn the protocol doesn't match.
+    if (!in.atEnd())
+        msg.room = in.readString(kMaxRoomNameLength);
     return finish(in, std::move(msg));
 }
 

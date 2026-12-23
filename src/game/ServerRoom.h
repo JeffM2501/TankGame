@@ -55,6 +55,7 @@ struct RoomConfig {
     float loadTimeout = 120.0f;                       // seconds from Welcome to Ready before a client is dropped
     // The room's rules as scripts, in layers (see sim/RoomScripts.h). Empty: the built-in rules only.
     std::vector<std::shared_ptr<const script::Program>> scripts = {};
+    std::string name = {}; // the room's name on its server (log lines start with it)
 };
 
 // Why a map can't host this mode (capture the flag needs a flag base for
@@ -81,6 +82,7 @@ public:
     std::vector<OutgoingPacket> takeOutgoing();
 
     [[nodiscard]] const sim::World& world() const { return m_world; }
+    [[nodiscard]] const RoomConfig& config() const { return m_config; }
     // Who sees whom and radar contacts, refreshed at the snapshot rate.
     [[nodiscard]] const sim::Visibility& visibility() const { return m_visibility; }
     [[nodiscard]] std::size_t playerCount() const;
@@ -152,6 +154,7 @@ private:
 
     const sim::Defs& m_defs;
     RoomConfig m_config;
+    std::string m_tag; // "[name] " for log lines, or empty
     sim::World m_world;
     sim::Visibility m_visibility;
     std::map<std::uint32_t, Client> m_clients;

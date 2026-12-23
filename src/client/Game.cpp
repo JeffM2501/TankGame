@@ -297,7 +297,7 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
                 return false;
             }
             rules.mode = *mode;
-            rules.teams = *mode == sim::GameMode::FreeForAll ? 1 : 2;
+            rules.teams = *mode == sim::GameMode::FreeForAll || *mode == sim::GameMode::Lobby ? 1 : 2;
             rules.scoreLimit = m_defs.match.defaultsFor(*mode).scoreLimit;
             rules.timeLimit = m_defs.match.defaultsFor(*mode).timeLimit;
             if (std::string why = game::checkMapForMode(*map, *mode, rules.teams); !why.empty()) {
@@ -358,6 +358,7 @@ bool Game::connect(std::string* error)
     net::Hello hello;
     hello.protocolVersion = net::kProtocolVersion;
     hello.playerName = m_options.playerName;
+    hello.room = m_options.room;
     hello.loadout = game::toWire(*buildLoadout(error));
     m_session = std::make_unique<game::ClientSession>(m_defs, hello);
 

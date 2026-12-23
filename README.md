@@ -44,14 +44,16 @@ Extra options go through environment variables, e.g. `set SERVER_ARGS=--time-lim
 
 ## Run
 ```
-server [--port 27650] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]
+server [--port 27650] --config FILE              # the lobby and rooms from a config file
+server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
+       [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]
        [--score-limit N] [--time-limit MINUTES]
        [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]
        [--script NAME|FILE]... [--content-rate KB/S] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
        [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound]
-       [--connect host[:port]] [--name NAME] [--cache DIR] [--frames N] [-v]
+       [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]
 
 # both accept a network-condition simulator (applied in each direction):
        [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]
@@ -72,7 +74,17 @@ server --bots 3
 client --connect 127.0.0.1 --preset sniper
 
 server --map twin_bases --mode ctf --bots 7     # capture the flag
+server --config data/server.json                # a lobby and three rooms
+client --connect 127.0.0.1 --room "Gatehouse TDM"
 ```
+A server hosts several rooms on one port, each with its own map, rules, scripts,
+bots and match clock, and always a **lobby**: a room on `proving_ground` (or
+`--lobby-map`) in the `lobby` mode, where nobody is harmed, nothing scores and the
+match never ends. With `--config FILE` the rooms come from a JSON file (format in
+`src/game/RoomManager.h`; `data/server.json` is a sample) and newcomers land in the
+lobby; without it, the flags describe one room (named `Main`, or `--room-name`)
+beside the lobby, and newcomers land there. `client --room NAME` joins a room by
+name. Log lines from a room start with its name.
 `--map` takes a name in `data/maps/`, a `.json` map (compiled at start-up) or a
 `.tgmap` compiled by `mapc`. Clients don't need the server's map or props: on
 joining they get a manifest (the compiled map and its models, by hash), use
@@ -91,6 +103,7 @@ through the presets and starter builds.
 | `ffa` Free-for-all | 1 (everyone is an enemy) | +1 per kill | 20 points or 10 min |
 | `tdm` Team deathmatch (default) | 2–4 | team +1 per kill, −1 per team kill | 50 kills or 10 min |
 | `ctf` Capture the flag | 2–4 | team +1 per capture | 3 captures or 15 min |
+| `lobby` Lobby | 1 | nothing (no damage) | none: never ends |
 
 Limits live in `data/defs/modes.json`; the rules themselves are node-graph scripts
 in `data/scripts/modes/` (capture-the-flag tuning is the `ctf` script's variables); `--score-limit`

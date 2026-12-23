@@ -1,0 +1,140 @@
+#pragma once
+
+// A server's rooms: the lobby and the rooms its config names, all on one
+// connection host. Transport-agnostic like ServerRoom: the owner feeds in
+// connection events and packets, calls tick() at the simulation rate and
+// sends what takeOutgoing() returns. Each connection belongs to one room; its
+// Hello says which (an empty room name means the landing room).
+//
+// Server config (server --config FILE; JSON, comments allowed):
+//
+// {
+//   "contentRate": 256,                       // map downloads, KB/s per client
+//   "lobby": { "map": "proving_ground", "bots": 0 },
+//   "landing": "Lobby",                       // where newcomers go (default: the lobby)
+//   "rooms": [
+//     { "name": "Twin Bases CTF", "map": "twin_bases", "mode": "ctf",   // ffa, tdm, ctf
+//       "teams": 2, "friendlyFire": false,
+//       "scoreLimit": 3, "timeLimit": 15,     // minutes; leave out for the mode's defaults, 0 = none
+//       "bots": 6, "botSkill": "normal",      // easy, normal, hard
+//       "botLoadout": "",                     // a preset or chassis id; empty = a mix
+//       "scripts": ["examples/sudden_death"] } // override scripts (see sim/RoomScripts.h)
+//   ]
+// }
+
+#include "game/ServerRoom.h"
+#include "sim/Defs.h"
+#include "sim/MapBinary.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace tg::game {
+
+inline constexpr const char* kLobbyName = "Lobby";
+
+// What a room is made of.
+struct RoomSpec {
+    std::string name;
+    std::string map = "proving_ground"; // a name under data/maps/ or a file
+    std::optional<sim::GameMode> mode;  // unset: tdm (ffa with teams 1)
+    int teams = 0;                      // 0: the mode's usual (1 for ffa and the lobby, else 2)
+    bool friendlyFire = false;
+    std::optional<int> scoreLimit;      // unset: the mode's default; 0 = none
+    std::optional<float> timeLimit;     // seconds; unset: the mode's default; 0 = none
+    int bots = 0;
+    std::string botLoadout;             // preset or chassis id; empty = cycle through all
+    BotSkill botSkill = BotSkill::Normal;
+    std::vector<std::string> scripts;   // override scripts
+};
+
+struct ServerConfig {
+    RoomSpec lobby;                     // name and mode are set for you
+    std::vector<RoomSpec> rooms;
+    std::string landing;                // empty: the lobby
+    std::uint32_t contentBytesPerSecond = 256 * 1024;
+};
+
+// 1 to 32 printable characters, not starting or ending with a space.
+[[nodiscard]] bool isValidRoomName(std::string_view name);
+
+// Reads a server config file; nullopt (and *error) if it doesn't parse or
+// names something unknown (a mode, a bot skill). Maps and scripts are
+// checked when the rooms are built.
+[[nodiscard]] std::optional<ServerConfig> loadServerConfig(const std::filesystem::path& file, std::string* error);
+
+// A room and what it needs to live: its compiled map and content.
+class HostedRoom {
+public:
+    // Loads the map, its content and scripts, adds the bots. Nullptr (and
+    // *error) if the map or a script won't load or the map can't host the mode.
+    static std::unique_ptr<HostedRoom> build(const sim::Defs& defs, const std::filesystem::path& dataDir,
+                                             const RoomSpec& spec, std::uint32_t contentBytesPerSecond,
+                                             std::string* error);
+
+    [[nodiscard]] const std::string& name() const { return m_name; }
+    [[nodiscard]] ServerRoom& room() { return *m_room; }
+    [[nodiscard]] const ServerRoom& room() const { return *m_room; }
+    [[nodiscard]] const RoomConfig& config() const { return m_room->config(); }
+    [[nodiscard]] const sim::Map& map() const { return m_compiled.map; }
+    // One line per fact about the room, for the server log.
+    [[nodiscard]] const std::vector<std::string>& description() const { return m_description; }
+
+private:
+    HostedRoom() = default;
+
+    std::string m_name;
+    sim::CompiledMap m_compiled;
+    std::unique_ptr<ServerRoom> m_room;
+    std::vector<std::string> m_description;
+};
+
+class RoomManager {
+public:
+    RoomManager(const sim::Defs& defs, std::filesystem::path dataDir);
+
+    // Builds the lobby and the config's rooms; false (and *error) if any fails.
+    bool configure(const ServerConfig& config, std::string* error);
+    // Adds a room (the first one added is the lobby). False (and *error) if it
+    // won't build or its name is invalid or taken.
+    bool addRoom(const RoomSpec& spec, std::string* error);
+    // Where clients whose Hello names no room go (by name; must exist).
+    bool setLanding(const std::string& name);
+
+    void onConnect(std::uint32_t clientId);
+    void onDisconnect(std::uint32_t clientId);
+    void onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes);
+
+    // Advances every room one tick.
+    void tick();
+    std::vector<OutgoingPacket> takeOutgoing();
+
+    [[nodiscard]] std::size_t roomCount() const { return m_rooms.size(); }
+    [[nodiscard]] HostedRoom& room(std::size_t index) { return *m_rooms[index]; }
+    [[nodiscard]] const HostedRoom& room(std::size_t index) const { return *m_rooms[index]; }
+    [[nodiscard]] HostedRoom* findRoom(std::string_view name);
+    // The room a client is in, or nullptr (not yet said Hello, or gone).
+    [[nodiscard]] const HostedRoom* roomOf(std::uint32_t clientId) const;
+    [[nodiscard]] std::size_t playerCount() const;
+    [[nodiscard]] std::uint64_t tickCount() const { return m_ticks; }
+
+private:
+    static constexpr std::size_t kNoRoom = static_cast<std::size_t>(-1);
+
+    const sim::Defs& m_defs;
+    std::filesystem::path m_dataDir;
+    std::uint32_t m_contentBytesPerSecond = 256 * 1024;
+    std::vector<std::unique_ptr<HostedRoom>> m_rooms;
+    std::size_t m_landing = 0;
+    std::map<std::uint32_t, std::size_t> m_clients; // client -> room index (kNoRoom until its Hello)
+    std::vector<OutgoingPacket> m_outgoing;          // the manager's own (rejections)
+    std::uint64_t m_ticks = 0;
+};
+
+} // namespace tg::game

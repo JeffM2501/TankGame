@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "Lobby",
+  "description": "A server's lobby: tanks drive, shoot and try their builds, but nothing is harmed, nothing scores and the match never ends.",
+  "variables": [],
+  "nodes": [
+    { "id": "hit", "type": "hook.damage" },
+    { "id": "harmless", "type": "hook.return", "inputs": { "value": 0 } }
+  ],
+  "links": [
+    { "from": "hit.then", "to": "harmless.exec" }
+  ]
+}

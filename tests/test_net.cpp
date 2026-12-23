@@ -99,11 +99,18 @@ TEST_CASE("Radar updates round-trip")
 
 TEST_CASE("Malformed messages are rejected")
 {
-    auto bytes = encode(Hello{kProtocolVersion, "x", {"medium", "blaster", "", {}, ""}});
+    auto bytes = encode(Hello{kProtocolVersion, "x", {"medium", "blaster", "", {}, ""}, "Main"});
     SUBCASE("truncated")
     {
         bytes.pop_back();
         CHECK_FALSE(decodeHello(bytes));
+    }
+    SUBCASE("without a room (older clients): still read, so they hear the protocol is wrong")
+    {
+        bytes.resize(bytes.size() - 5); // the room's length and its 4 bytes
+        const auto hello = decodeHello(bytes);
+        REQUIRE(hello);
+        CHECK(hello->room.empty());
     }
     SUBCASE("trailing bytes")
     {
