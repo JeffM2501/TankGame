@@ -19,6 +19,8 @@
 #include "sim/World.h"
 #include "ui/Ui.h"
 
+#include <mutex>
+
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -29,6 +31,10 @@
 
 union SDL_Event;
 struct SDL_Window;
+
+namespace tg::online {
+class CentralClient;
+}
 
 namespace tg::client {
 
@@ -58,6 +64,7 @@ struct GameOptions {
     std::uint16_t port = 0;
     std::string playerName = "player";
     std::string room;                // online: the room to join by name; empty = where the server puts newcomers
+    std::string centralUrl;          // --central: the account service (kept in the settings); empty = the settings'
     std::filesystem::path cacheDir; // downloaded maps and models; empty = the user's app data folder
     net::LinkSimulation link;
 };
@@ -100,6 +107,9 @@ private:
     void openMainMenu(const std::string& status, bool bad);
     void saveSettings();
     void handleUiActions();
+    // Signing in (Phase 9): the central client, its events, the account strip.
+    void startCentral();
+    void pollCentral();
     [[nodiscard]] bool inGame() const { return m_session || m_world; }
     [[nodiscard]] bool inLobby() const;
     // The room browser: opens it (subscribing to the list), refreshes it.
@@ -199,6 +209,11 @@ private:
     std::string m_dropReason;    // why stepOnline() gave up
     std::string m_lastDirect;    // who /r replies to
     game::ClientSettings m_settings;
+    std::unique_ptr<online::CentralClient> m_central;
+    ui::AccountState m_account;
+    std::map<std::string, std::string> m_providerIds; // button label -> provider
+    std::mutex m_openUrlMutex;
+    std::vector<std::string> m_openUrls; // from the central client's thread: opened on this one
     std::filesystem::path m_settingsFile;
     std::map<int, render::MeshId> m_groundMeshes; // by size, so revisiting a map reuses its ground
 

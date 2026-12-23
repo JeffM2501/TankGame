@@ -3,7 +3,9 @@
 How accounts, the server list, friends and seasons work, and how a player
 signs in and joins a game server.
 
-**Status: design only.** This is Phase 9 work and none of it is built yet.
+**Status:** Phase 9 work, partly built. Encrypted game traffic (milestone 2)
+and accounts with signing in (milestone 3, `services/central`) are done; the
+server list, join tickets, friends and seasons are still design.
 `PLAN.md` holds the decisions and the full security requirements; if the two
 disagree, the plan wins. Steps marked *(proposed)* fill in details the plan
 leaves open.

@@ -154,6 +154,10 @@ struct Ui::Impl {
     Rml::String menuName, menuAddress, offlineMap, offlineMode, menuStatus;
     std::vector<Rml::String> recent, menuMaps;
     bool menuStatusBad = false, menuBusy = false;
+    // The account strip.
+    bool accountEnabled = false, accountNoteBad = false, accountWaiting = false;
+    Rml::String accountName, accountNote;
+    std::vector<Rml::String> accountProviders;
 
     // In-game menu model.
     Rml::DataModelHandle gameMenuModel;
@@ -385,6 +389,26 @@ struct Ui::Impl {
         c.Bind("status", &menuStatus);
         c.Bind("status_bad", &menuStatusBad);
         c.Bind("busy", &menuBusy);
+        c.Bind("account_enabled", &accountEnabled);
+        c.Bind("account_name", &accountName);
+        c.Bind("account_note", &accountNote);
+        c.Bind("account_note_bad", &accountNoteBad);
+        c.Bind("account_waiting", &accountWaiting);
+        c.Bind("providers", &accountProviders);
+        c.BindEventCallback("sign_in", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
+            if (args.empty())
+                return;
+            UiAction a;
+            a.kind = UiAction::Kind::SignIn;
+            a.provider = args[0].Get<Rml::String>();
+            actions.push_back(std::move(a));
+        });
+        c.BindEventCallback("sign_out", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            act(UiAction::Kind::SignOut);
+        });
+        c.BindEventCallback("cancel_sign_in", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            act(UiAction::Kind::CancelSignIn);
+        });
         c.BindEventCallback("connect", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
             connectFromMenu();
         });
@@ -856,6 +880,17 @@ void Ui::setMainMenuStatus(std::string status, bool bad, bool busy)
     m->menuStatus = std::move(status);
     m->menuStatusBad = bad;
     m->menuBusy = busy;
+    m->menuModel.DirtyAllVariables();
+}
+
+void Ui::setAccount(const AccountState& a)
+{
+    m->accountEnabled = a.enabled;
+    m->accountName = a.name;
+    m->accountProviders.assign(a.providers.begin(), a.providers.end());
+    m->accountNote = a.note;
+    m->accountNoteBad = a.noteBad;
+    m->accountWaiting = a.waiting;
     m->menuModel.DirtyAllVariables();
 }
 

@@ -60,6 +60,17 @@ local function useEnet()
     filter {}
 end
 
+-- Signing in and the central service: IXWebSocket over mbedTLS (and libsodium).
+-- Before useEnet(), so the static libraries link in order on Linux.
+local function useOnline()
+    links { "online", "ixwebsocket", "mbedtls" }
+    filter "system:windows"
+        links { "crypt32", "bcrypt", "advapi32", "ws2_32" }
+    filter "system:linux"
+        links { "dl", "pthread" }
+    filter {}
+end
+
 local function useSDL3()
     includedirs { SDL_INSTALL .. "/include" }
     libdirs { SDL_INSTALL .. "/lib" }
@@ -128,6 +139,56 @@ project "sodium"
                   "HAVE_PMMINTRIN_H=1", "HAVE_TMMINTRIN_H=1", "HAVE_SMMINTRIN_H=1", "HAVE_AVXINTRIN_H=1",
                   "HAVE_AVX2INTRIN_H=1", "HAVE_AVX512FINTRIN_H=1", "HAVE_WMMINTRIN_H=1", "HAVE_SHAINTRIN_H=1",
                   "HAVE_RDRAND=1" }
+        pic "On"
+    filter {}
+
+-- mbedTLS 4 (vendor/mbedtls/TANKGAME.md): TLS for IXWebSocket. Its own
+-- crypto library (TF-PSA-Crypto) and drivers are built into the same library,
+-- from the source lists of its CMake files.
+local MBEDTLS = "vendor/mbedtls/"
+local TFPSA = MBEDTLS .. "tf-psa-crypto/"
+local mbedtlsPublicIncludes = {
+    MBEDTLS .. "include", TFPSA .. "include", TFPSA .. "drivers/builtin/include",
+    TFPSA .. "drivers/everest/include", TFPSA .. "drivers/p256-m", TFPSA .. "drivers/pqcp/include",
+}
+
+project "mbedtls"
+    kind "StaticLib"
+    language "C"
+    warnings "Off"
+    includedirs(mbedtlsPublicIncludes)
+    includedirs {
+        MBEDTLS .. "library", TFPSA .. "core", TFPSA .. "dispatch", TFPSA .. "extras", TFPSA .. "platform",
+        TFPSA .. "utilities", TFPSA .. "drivers/builtin/src",
+        TFPSA .. "drivers/everest/include/tf-psa-crypto/private/everest",
+        TFPSA .. "drivers/everest/include/tf-psa-crypto/private/everest/kremlib",
+        TFPSA .. "drivers/pqcp/src", TFPSA .. "drivers/pqcp/mldsa-native/mldsa",
+    }
+    files {
+        MBEDTLS .. "library/*.c", TFPSA .. "core/*.c", TFPSA .. "extras/*.c", TFPSA .. "platform/*.c",
+        TFPSA .. "utilities/*.c", TFPSA .. "drivers/builtin/src/*.c",
+        TFPSA .. "drivers/everest/library/x25519.c", TFPSA .. "drivers/everest/library/Hacl_Curve25519_joined.c",
+        TFPSA .. "drivers/p256-m/p256-m_driver_entrypoints.c", TFPSA .. "drivers/p256-m/p256-m/p256-m.c",
+        TFPSA .. "drivers/pqcp/src/*.c",
+    }
+    filter "system:windows"
+        defines { "_CRT_SECURE_NO_WARNINGS" }
+    filter "system:linux"
+        pic "On"
+    filter {}
+
+-- IXWebSocket (vendor/ixwebsocket/TANKGAME.md): HTTPS and WSS over mbedTLS,
+-- without zlib.
+project "ixwebsocket"
+    kind "StaticLib"
+    warnings "Off"
+    includedirs { "vendor/ixwebsocket" }
+    includedirs(mbedtlsPublicIncludes)
+    defines { "IXWEBSOCKET_USE_TLS", "IXWEBSOCKET_USE_MBED_TLS" }
+    files { "vendor/ixwebsocket/ixwebsocket/*.cpp", "vendor/ixwebsocket/ixwebsocket/*.h" }
+    filter "system:windows"
+        defines { "_CRT_SECURE_NO_WARNINGS", "WIN32_LEAN_AND_MEAN", "NOMINMAX" }
+    filter "system:linux"
         pic "On"
     filter {}
 
@@ -243,6 +304,17 @@ project "net"
     useSpdlog()
     files { "src/net/**.h", "src/net/**.cpp" }
 
+-- The client's link to the central service (signing in; later the server
+-- list and friends).
+project "online"
+    kind "StaticLib"
+    warnings "Extra"
+    includedirs { "src", "vendor/ixwebsocket", "vendor/nlohmann_json/include", "vendor/libsodium/src/include" }
+    includedirs(mbedtlsPublicIncludes)
+    defines { "SODIUM_STATIC", "IXWEBSOCKET_USE_TLS", "IXWEBSOCKET_USE_MBED_TLS" }
+    useSpdlog()
+    files { "src/online/**.h", "src/online/**.cpp" }
+
 -- Networked game logic shared by server and client (rooms, sessions, snapshots).
 -- Transport-agnostic, so tests can wire a server and clients in one process.
 project "game"
@@ -282,6 +354,7 @@ project "client"
     filter "system:linux"
         prebuildcommands { 'python3 "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
     filter {}
+    useOnline()
     useEnet()
     useSDL3()
     useCore()
@@ -317,5 +390,7 @@ project "tests"
     includedirs { "vendor/doctest/include" }
     files { "tests/**.h", "tests/**.cpp" }
     links { "game", "net", "sim", "script" }
+    includedirs { "vendor/ixwebsocket" }
+    useOnline()
     useEnet()
     useCore()

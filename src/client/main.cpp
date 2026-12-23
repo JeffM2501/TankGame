@@ -51,6 +51,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
             opt.game.nameSet = true;
         } else if (arg == "--room" && hasValue) {
             opt.game.room = argv[++i];
+        } else if (arg == "--central" && hasValue) {
+            opt.game.centralUrl = argv[++i];
         } else if (arg == "--sim-latency" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.game.link.latencyMs))
                 return false;
@@ -134,6 +136,7 @@ int main(int argc, char** argv)
                    "              [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf|lobby] [--autopilot] [--loadout-screen] [--no-sound]\n"
                    "              [--reticle hit|fixed|fixed:METRES]\n"
                    "              [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]\n"
+                   "              [--central URL]   (the account service for signing in; kept in the settings)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",
                    stderr);
         return 2;

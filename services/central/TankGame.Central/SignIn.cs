@@ -1,0 +1,186 @@
+using Microsoft.AspNetCore.Mvc;
+
+namespace TankGame.Central;
+
+// The sign-in flow (docs/CENTRAL_SERVICES.md, "Signing in"):
+//
+//   GET  /auth/start?provider=&state=&code_challenge=&code_challenge_method=S256&redirect_uri=
+//        The game client opens this in the player's browser. We keep the
+//        client's values and send the browser to the provider with our own
+//        state (and PKCE, where the provider takes it).
+//   GET  /auth/callback/{provider}?code=&state=
+//        The provider sends the browser back. We exchange its code, find or
+//        make the account, and send the browser to the client's loopback
+//        address with a one-time code and the client's state.
+//   POST /auth/token  grant_type=authorization_code&code=&code_verifier=&redirect_uri=
+//                     grant_type=refresh_token&refresh_token=
+//        Tokens for the game client.
+//   POST /auth/sign-out  refresh_token=
+//   GET  /auth/providers  {"providers": ["github", ...]}
+public static class SignIn
+{
+    public sealed record TokenResponse(string AccessToken, string RefreshToken, int ExpiresIn, string TokenType = "Bearer");
+    public sealed record ErrorResponse(string Error);
+
+    public static void Map(WebApplication app, bool fakeProvider)
+    {
+        var auth = app.MapGroup("/auth").RequireRateLimiting("sign-in");
+
+        // Which providers this service offers, for the game's sign-in buttons.
+        app.MapGet("/auth/providers", (Dictionary<string, IIdentityProvider> providers) =>
+            Results.Json(new { providers = providers.Keys.Order(StringComparer.Ordinal).ToArray() }));
+
+        auth.MapGet("/start", async (HttpContext http, AccountStore store, CentralOptions options,
+                                     Dictionary<string, IIdentityProvider> providers, CancellationToken cancel) =>
+        {
+            var q = http.Request.Query;
+            string? provider = q["provider"], state = q["state"], challenge = q["code_challenge"],
+                    method = q["code_challenge_method"], redirect = q["redirect_uri"];
+            if (provider is null || !providers.TryGetValue(provider, out var idp))
+                return Page(400, "Unknown sign-in provider.");
+            if (!Tokens.IsState(state) || !Tokens.IsChallenge(challenge) || method != "S256" ||
+                !Tokens.IsLoopbackRedirect(redirect))
+                return Page(400, "This sign-in link is malformed. Start again from the game.");
+
+            var providerState = Tokens.New();
+            string? pkce = idp.UsesPkce ? Tokens.New() : null;
+            await store.SavePendingAsync(providerState,
+                                         new PendingSignIn(provider, pkce, state!, challenge!, redirect!), cancel);
+            var callback = $"{options.PublicUrl}/auth/callback/{provider}";
+            return Results.Redirect(idp.AuthorizeUrl(providerState, callback,
+                                                     pkce is null ? null : Tokens.Challenge(pkce)));
+        });
+
+        auth.MapGet("/callback/{provider}", async (string provider, HttpContext http, AccountStore store,
+                                                   CentralOptions options,
+                                                   Dictionary<string, IIdentityProvider> providers,
+                                                   ILogger<AccountStore> logger, CancellationToken cancel) =>
+        {
+            var q = http.Request.Query;
+            string? code = q["code"], state = q["state"];
+            if (state is null || state.Length > 128)
+                return Page(400, "This sign-in has no state. Start again from the game.");
+            var pending = await store.TakePendingAsync(state, cancel);
+            if (pending is null || pending.Provider != provider || !providers.TryGetValue(provider, out var idp))
+                return Page(400, "This sign-in has expired or was already used. Start again from the game.");
+            var back = pending.RedirectUri + "?state=" + Uri.EscapeDataString(pending.ClientState);
+            if (code is null || code.Length > 2048)
+                return Results.Redirect(back + "&error=access_denied"); // the player said no at the provider
+
+            var who = await idp.ExchangeAsync(code, $"{options.PublicUrl}/auth/callback/{provider}",
+                                              pending.ProviderPkce, cancel);
+            if (who is null)
+                return Results.Redirect(back + "&error=provider_refused");
+            var account = await store.FindOrCreateAsync(provider, who.Subject, who.SuggestedName, cancel);
+            if (account is null)
+                return Results.Redirect(back + "&error=account_unavailable");
+            var oneTime = await store.CreateSignInCodeAsync(account.Id, pending.CodeChallenge, pending.RedirectUri,
+                                                            cancel);
+            logger.LogInformation("Account {Account} signed in with {Provider}", account.Id, provider);
+            return Results.Redirect(back + "&code=" + Uri.EscapeDataString(oneTime));
+        });
+
+        auth.MapPost("/token", async (IFormCollection form, AccountStore store, CancellationToken cancel) =>
+        {
+            string? code = Field(form, "code"), verifier = Field(form, "code_verifier"),
+                    redirect = Field(form, "redirect_uri"), refresh = Field(form, "refresh_token");
+            TokenPair? tokens = Field(form, "grant_type") switch
+            {
+                "authorization_code" when code is { Length: > 0 and <= 128 } && verifier is not null &&
+                                          redirect is not null =>
+                    await store.RedeemSignInCodeAsync(code, verifier, redirect, cancel),
+                "refresh_token" when refresh is { Length: > 0 and <= 128 } =>
+                    await store.RefreshAsync(refresh, cancel),
+                _ => null,
+            };
+            return tokens is null
+                ? Results.Json(new ErrorResponse("invalid_grant"), statusCode: 400)
+                : Results.Json(new TokenResponse(tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresIn));
+        }).DisableAntiforgery();
+
+        auth.MapPost("/sign-out", async (IFormCollection form, AccountStore store, CancellationToken cancel) =>
+        {
+            if (Field(form, "refresh_token") is { Length: > 0 and <= 128 } refresh)
+                await store.SignOutAsync(refresh, cancel);
+            return Results.NoContent();
+        }).DisableAntiforgery();
+
+        if (!fakeProvider)
+            return;
+
+        // The fake provider's sign-in page (tests and local development).
+        app.MapGet("/fake-provider/authorize", (HttpContext http) =>
+        {
+            var q = http.Request.Query;
+            return Results.Content(FakeProvider.Page(q["state"].ToString(), q["redirect_uri"].ToString(),
+                                                     q["code_challenge"].ToString()), "text/html");
+        });
+        app.MapPost("/fake-provider/authorize", (IFormCollection form,
+                                                 Dictionary<string, IIdentityProvider> providers) =>
+        {
+            var fake = (FakeProvider)providers["fake"];
+            var login = (Field(form, "login") ?? "").Trim();
+            string? redirect = Field(form, "redirect_uri"), state = Field(form, "state");
+            if (login.Length is 0 or > 64 || redirect is null || state is null)
+                return Results.BadRequest();
+            var code = fake.Approve(login, redirect, Field(form, "code_challenge"));
+            return Results.Redirect(redirect + "?code=" + Uri.EscapeDataString(code) + "&state=" +
+                                    Uri.EscapeDataString(state));
+        }).DisableAntiforgery();
+    }
+
+    // A form field given exactly once (a repeated field is treated as missing).
+    private static string? Field(IFormCollection form, string name) =>
+        form.TryGetValue(name, out var values) && values.Count == 1 ? values[0] : null;
+
+    // A plain page for the browser when something is wrong.
+    private static IResult Page(int status, string message) =>
+        Results.Content("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>TankGame sign-in</title></head>" +
+                        "<body><h1>Sign-in failed</h1><p>" + System.Net.WebUtility.HtmlEncode(message) +
+                        "</p></body></html>", "text/html", statusCode: status);
+}
+
+public static class AccountApi
+{
+    public sealed record MeResponse(long Id, string DisplayName);
+    public sealed record RenameRequest(string? DisplayName);
+
+    public static void Map(WebApplication app)
+    {
+        var me = app.MapGroup("/me").AddEndpointFilter(async (context, next) =>
+        {
+            var header = context.HttpContext.Request.Headers.Authorization.ToString();
+            const string bearer = "Bearer ";
+            if (!header.StartsWith(bearer, StringComparison.Ordinal) || header.Length > bearer.Length + 128)
+                return Unauthorized();
+            var store = context.HttpContext.RequestServices.GetRequiredService<AccountStore>();
+            var account = await store.AuthenticateAsync(header[bearer.Length..], context.HttpContext.RequestAborted);
+            if (account is null)
+                return Unauthorized();
+            context.HttpContext.Items[typeof(Account)] = account;
+            return await next(context);
+        });
+
+        me.MapGet("", (HttpContext http) =>
+        {
+            var account = (Account)http.Items[typeof(Account)]!;
+            return Results.Json(new MeResponse(account.Id, account.DisplayName));
+        });
+
+        me.MapPut("/name", async (HttpContext http, RenameRequest request, AccountStore store, DisplayNames names,
+                                  CancellationToken cancel) =>
+        {
+            var account = (Account)http.Items[typeof(Account)]!;
+            var clean = names.Clean(request.DisplayName, out var why);
+            if (clean is null)
+                return Results.Json(new SignIn.ErrorResponse(why), statusCode: 400);
+            if (await store.RenameAsync(account.Id, clean, cancel) == AccountStore.RenameResult.Taken)
+                return Results.Json(new SignIn.ErrorResponse("That name, or one too like it, is taken."),
+                                    statusCode: 409);
+            return Results.Json(new MeResponse(account.Id, clean));
+        });
+    }
+
+    private static IResult Unauthorized() =>
+        Results.Json(new SignIn.ErrorResponse("invalid_token"), statusCode: 401);
+}

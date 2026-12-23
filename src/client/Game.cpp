@@ -8,6 +8,8 @@
 #include "game/Protocol.h"
 #include "game/ServerRoom.h"
 #include "net/Net.h"
+#include "online/CentralClient.h"
+#include "online/Pkce.h"
 #include "sim/RoomScripts.h"
 #include "sim/Visibility.h"
 
@@ -192,6 +194,7 @@ Game::~Game()
 {
     if (m_transport)
         m_transport->disconnect();
+    m_central.reset(); // joins its thread
 }
 
 bool Game::loadMap(const std::string& name, std::optional<sim::CompiledMap>& map, std::string* error)
@@ -298,6 +301,8 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
             m_options.reticleDistance = m_settings.reticleDistance;
         }
     }
+
+    startCentral();
 
     if (!options.connectHost.empty())
         return startOnline(error);
@@ -419,6 +424,101 @@ void Game::openMainMenu(const std::string& status, bool bad)
     state.status = status;
     state.statusBad = bad;
     m_ui.showMainMenu(state);
+}
+
+void Game::startCentral()
+{
+    if (!m_options.centralUrl.empty() && m_options.centralUrl != m_settings.centralUrl) {
+        m_settings.centralUrl = m_options.centralUrl;
+        saveSettings();
+    }
+    if (m_settings.centralUrl.empty())
+        return;
+    std::string why;
+    const auto url = online::checkServiceUrl(m_settings.centralUrl, &why);
+    if (!url) {
+        TG_WARN("account service {}: {}", m_settings.centralUrl, why);
+        return;
+    }
+    online::CentralClient::Config config;
+    config.serviceUrl = *url;
+    // The browser is opened from this thread (SDL wants the main thread).
+    config.openUrl = [this](const std::string& address) {
+        const std::lock_guard lock(m_openUrlMutex);
+        m_openUrls.push_back(address);
+        return true;
+    };
+    m_central = std::make_unique<online::CentralClient>(std::move(config));
+    m_central->start();
+    m_account.enabled = true;
+    m_account.note = "Connecting to " + *url + "...";
+    m_ui.setAccount(m_account);
+    TG_INFO("account service: {}", *url);
+}
+
+void Game::pollCentral()
+{
+    if (!m_central)
+        return;
+    std::vector<std::string> urls;
+    {
+        const std::lock_guard lock(m_openUrlMutex);
+        urls.swap(m_openUrls);
+    }
+    for (const std::string& url : urls) {
+        if (!SDL_OpenURL(url.c_str())) {
+            TG_WARN("cannot open the browser: {}", SDL_GetError());
+            m_central->cancelSignIn();
+        }
+    }
+    bool changed = false;
+    for (online::CentralEvent& e : m_central->poll()) {
+        changed = true;
+        switch (e.kind) {
+        case online::CentralEvent::Kind::Providers: {
+            static const std::map<std::string, std::string> kLabels = {
+                {"github", "GitHub"}, {"google", "Google"}, {"fake", "Test sign-in"}};
+            m_account.providers.clear();
+            m_providerIds.clear();
+            for (const std::string& id : e.providers) {
+                const auto label = kLabels.contains(id) ? kLabels.at(id) : id;
+                m_account.providers.push_back(label);
+                m_providerIds[label] = id;
+            }
+            if (!m_central->signedIn())
+                m_account.note = m_account.providers.empty() ? "This account service offers no sign-in" : "";
+            m_account.noteBad = false;
+            break;
+        }
+        case online::CentralEvent::Kind::Waiting:
+            m_account.waiting = true;
+            m_account.note = e.text;
+            m_account.noteBad = false;
+            break;
+        case online::CentralEvent::Kind::SignedIn:
+            m_account.waiting = false;
+            m_account.name = e.account.displayName;
+            m_account.note.clear();
+            m_account.noteBad = false;
+            TG_INFO("signed in as {} (account {})", e.account.displayName, e.account.id);
+            break;
+        case online::CentralEvent::Kind::SignedOut:
+            m_account.waiting = false;
+            m_account.name.clear();
+            m_account.note = e.text;
+            m_account.noteBad = false;
+            TG_INFO("signed out{}", e.text.empty() ? "" : ": " + e.text);
+            break;
+        case online::CentralEvent::Kind::Failed:
+            m_account.waiting = false;
+            m_account.note = e.text;
+            m_account.noteBad = true;
+            TG_WARN("account service: {}", e.text);
+            break;
+        }
+    }
+    if (changed)
+        m_ui.setAccount(m_account);
 }
 
 void Game::saveSettings()
@@ -1487,6 +1587,23 @@ void Game::handleUiActions()
             saveSettings();
             break;
         }
+        case ui::UiAction::Kind::SignIn:
+            if (m_central && m_providerIds.contains(a.provider)) {
+                m_account.note = "Opening your web browser...";
+                m_account.noteBad = false;
+                m_account.waiting = true;
+                m_ui.setAccount(m_account);
+                m_central->signIn(m_providerIds.at(a.provider));
+            }
+            break;
+        case ui::UiAction::Kind::SignOut:
+            if (m_central)
+                m_central->signOut();
+            break;
+        case ui::UiAction::Kind::CancelSignIn:
+            if (m_central)
+                m_central->cancelSignIn();
+            break;
         case ui::UiAction::Kind::PlayOffline: {
             if (!a.name.empty())
                 m_options.playerName = a.name.substr(0, net::kMaxPlayerNameLength);
@@ -1653,6 +1770,7 @@ bool Game::frame(double elapsedSeconds)
     const float dt = static_cast<float>(elapsedSeconds);
     m_time += dt;
     handleUiActions();
+    pollCentral();
     if (m_session && !stepOnline(elapsedSeconds))
         openMainMenu(m_dropReason, true); // the server went away: back to the menu, saying why
     if (!inGame()) {

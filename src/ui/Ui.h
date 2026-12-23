@@ -96,6 +96,16 @@ struct MainMenuState {
     bool busy = false;               // connecting: the buttons wait
 };
 
+// The account strip on the main menu (only with a central service).
+struct AccountState {
+    bool enabled = false;               // a central service is configured
+    std::string name;                   // signed in as; empty = signed out
+    std::vector<std::string> providers; // "github", "google", "fake"
+    std::string note;                   // "Finish signing in in your browser", errors
+    bool noteBad = false;
+    bool waiting = false;               // the browser is open: Cancel instead of the buttons
+};
+
 // Room browser.
 struct RoomRow {
     std::uint32_t id = 0;
@@ -145,9 +155,12 @@ struct UiAction {
         JoinRoom,    // roomId
         CreateRoom,  // form
         RoomsClosed,
+        SignIn,      // provider
+        SignOut,
+        CancelSignIn,
     };
     Kind kind = Kind::Resume;
-    std::string name, address, map, mode;
+    std::string name, address, map, mode, provider;
     std::uint32_t roomId = 0;
     CreateRoomForm form;
 };
@@ -189,6 +202,7 @@ public:
     // Main menu (full screen, before playing).
     void showMainMenu(const MainMenuState& state);
     void setMainMenuStatus(std::string status, bool bad, bool busy);
+    void setAccount(const AccountState& account);
     void hideMainMenu();
     [[nodiscard]] bool mainMenuOpen() const;
     // In-game menu (Esc).

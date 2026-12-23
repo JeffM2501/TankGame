@@ -983,6 +983,48 @@ to fit the ticket design above). Game traffic is encrypted with
    fake provider, every refusal (bad state, reused code, wrong verifier,
    expired or reused refresh token), and every endpoint signed out and as
    the wrong user.
+
+   *Done:* `services/central` is a .NET 10 minimal-API service on
+   PostgreSQL through Npgsql and plain SQL: numbered migrations embedded in
+   the build and applied under an advisory lock, `/health`, JSON console
+   logs, a per-address limit on sign-in calls, and forwarded headers
+   trusted only from the configured proxy network. `compose.yaml` runs it
+   behind Caddy with PostgreSQL on an internal network; secrets come from
+   files under `secrets/` (ignored by git), never settings. Signing in:
+   the game opens `/auth/start` with its `state`, an S256 challenge and a
+   loopback `redirect_uri` (exactly `http://127.0.0.1:PORT/callback`); the
+   service runs the provider's own flow (GitHub; Google with PKCE and its
+   ID token checked), finds or makes the account, and sends the browser
+   back with a 60-second one-use code bound to the challenge and the
+   redirect. `/auth/token` trades it, with the verifier, for a 15-minute
+   access token and a 30-day refresh token; each refresh token is good
+   once, and one coming back (or a code used twice) revokes its whole
+   session. Tokens are random and kept only as SHA-256 hashes. Display
+   names are 3 to 20 plain characters, unique by a lookalike key (case,
+   digits for letters, rn/m, vv/w and repeats folded) and checked against
+   the chat filter's word list; new accounts take the provider's name when
+   it passes, else `Tanker` and a number. The fake provider (Development
+   and Testing only, refused at start-up anywhere else) signs in as any
+   name typed. The client's `src/online` library vendors IXWebSocket 13.0.0
+   over Mbed TLS 4.3.0 and runs every request on one worker thread (the
+   TLS build has no threading); it listens on 127.0.0.1 on a port the
+   system picks, drops a callback whose `state` isn't its own, and keeps
+   the refresh token in Windows Credential Manager or, through libsecret
+   loaded at run time, the Secret Service (without it a sign-in lasts
+   until the game closes). The main menu shows Sign in with each provider
+   the service offers, Cancel while the browser is open, and the name and
+   Sign out once signed in; `--central URL` sets the service (kept in
+   `settings.json`), and plain http is refused except to this machine.
+   Tests: 53 service tests against a fresh database each run (the whole
+   flow, unknown, reused and cross-provider state, code reuse, wrong
+   verifier or redirect, expired codes and tokens, refresh reuse, a
+   disabled account, malformed starts and redirects, the provider
+   refusing, every account endpoint signed out and with bad tokens,
+   renames touching only the caller, lookalike and offensive names, and
+   the fake provider refused in Production), and C++ tests of the client
+   against a stand-in service and browser (the flow, someone else's state,
+   the provider refusing, timing out, cancelling, an unreachable service,
+   the credential store, PKCE and address checks).
 4. **Servers, the server list and join tickets**: server access keys
    (Ed25519, made on the server; the central service stores the public
    half), applications from an account, approval and revocation with an

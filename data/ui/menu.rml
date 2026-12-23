@@ -21,12 +21,29 @@
         .recent:hover { background-color: #243442; }
         #status { position: absolute; left: 22dp; right: 22dp; bottom: 20dp; font-size: 14dp; }
         #quit { position: absolute; right: 22dp; bottom: 14dp; }
+        #account { position: absolute; right: 22dp; top: 20dp; text-align: right; max-width: 420dp; }
+        #account .btn { margin-left: 6dp; }
+        #account .note { font-size: 13dp; margin-top: 4dp; }
     </style>
 </head>
 <body data-model="menu">
 <div id="window" class="panel">
     <div id="title">TankGame</div>
     <div class="dim">A multiplayer tank game</div>
+    <div id="account" data-if="account_enabled">
+        <div data-if="account_name != ''">
+            <span class="dim">Signed in as </span><span>{{ account_name }}</span>
+            <div class="btn" data-event-click="sign_out()">Sign out</div>
+        </div>
+        <div data-if="account_name == '' && !account_waiting">
+            <span class="dim" data-if="providers.size > 0">Sign in with</span>
+            <div class="btn" data-for="p : providers" data-event-click="sign_in(p)">{{ p }}</div>
+        </div>
+        <div data-if="account_waiting">
+            <div class="btn" data-event-click="cancel_sign_in()">Cancel sign-in</div>
+        </div>
+        <div class="note" data-class-bad="account_note_bad" data-class-dim="!account_note_bad">{{ account_note }}</div>
+    </div>
     <div id="columns">
         <div class="col">
             <h2>Play online</h2>

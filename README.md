@@ -55,6 +55,7 @@ client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
        [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
        [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]
+       [--central URL]
 
 # both accept a network-condition simulator (applied in each direction):
        [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]
@@ -126,6 +127,15 @@ made on first start; keep it private, and keep it across restarts and moves, sin
 players' clients remember it. The server logs its fingerprint; the client logs it
 on joining, shows it in the room browser, and warns if a server it has played on
 before comes back with a different key.
+
+Accounts come from the central service (`services/central`, see its README): with
+`--central URL` (kept in the settings), the main menu offers Sign in with each
+provider the service has (GitHub, Google). Signing in happens in your web browser;
+the game never sees a password. It stays signed in between runs with a token kept
+in Windows Credential Manager or the Linux Secret Service, and Sign out revokes it.
+For development, `dotnet run` in `services/central` starts a local service with a
+test provider that signs you in as any name: `client --central http://127.0.0.1:5080`.
+Accounts aren't used for joining game servers yet (Phase 9 milestone 4).
 Without `--preset`, the client uses the chosen chassis' starter build, with any
 `--main/--alt/--active/--passive` overrides; the build must pass the slot rules
 (ids are the keys in `data/defs/weapons.json` and `accessories.json`). Bots cycle
@@ -233,10 +243,12 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `src/ui` | RmlUi integration: HUD panel, message feed, match bar, scoreboard, loadout screen |
 | `src/audio` | Positional sound: software mixer on an SDL3 audio stream, synthesized placeholder sounds |
 | `src/script` | Node-graph scripts: value types, the node registry (the scripting API), loading and checking graphs, text listings and HTML diagrams, the bytecode compiler and the VM that runs scripts in layers |
-| `src/net` | Protocol messages, ENet transports and the link simulator |
+| `src/net` | Protocol messages, encrypted ENet transports and the link simulator |
+| `src/online` | The client's side of the central service: signing in (loopback browser flow with PKCE), the OS credential store |
 | `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots, loadout editor rules |
 | `src/server`, `src/client`, `src/editor` | Applications |
 | `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tools/scriptc` | Script checker (`scriptc`): checks, lists and draws node-graph scripts |
 | `tests/` | Unit tests |
-| `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15, RmlUi 6.3, FreeType 2.15.0, libsodium 1.0.23 (see each `TANKGAME.md` for trims and patches) |
+| `services/central` | The central service (C# / ASP.NET Core, PostgreSQL): accounts and signing in, with its own tests and deployment files |
+| `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15, RmlUi 6.3, FreeType 2.15.0, libsodium 1.0.23, Mbed TLS 4.3.0, IXWebSocket 13.0.0 (see each `TANKGAME.md` for trims and patches) |

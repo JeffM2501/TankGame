@@ -24,6 +24,9 @@ struct ClientSettings {
     // "host:port" -> the server's identity key (hex), learned on the first
     // visit; a different key later gets a warning.
     std::map<std::string, std::string> knownServers;
+    // The central service for signing in (https://..., or http:// on this
+    // machine for development); empty: no accounts.
+    std::string centralUrl;
 
     bool operator==(const ClientSettings&) const = default;
 };
