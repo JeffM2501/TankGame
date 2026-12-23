@@ -1,0 +1,259 @@
+# Central services
+
+How accounts, the server list, friends and seasons work, and how a player
+signs in and joins a game server.
+
+**Status: design only.** This is Phase 9 work and none of it is built yet.
+`PLAN.md` holds the decisions and the full security requirements; if the two
+disagree, the plan wins. Steps marked *(proposed)* fill in details the plan
+leaves open.
+
+## The parts
+
+```mermaid
+flowchart LR
+    C[Game client]
+    B[Player's web browser]
+    O[Google / GitHub]
+    subgraph central [Central service machine]
+        P[Reverse proxy]
+        S[Central service]
+        D[(PostgreSQL)]
+        P --> S --> D
+    end
+    G1[Official game servers]
+    G2[Approved community servers]
+
+    C -- HTTPS / WSS --> P
+    B -- HTTPS --> P
+    B -- sign in --> O
+    S -- HTTPS --> O
+    G1 -- HTTPS / WSS --> P
+    G2 -- HTTPS / WSS --> P
+    C -- encrypted ENet --> G1
+    C -- encrypted ENet --> G2
+```
+
+| Part | What it does |
+|---|---|
+| **Central service** | Accounts, sign-in, server list, join tickets, friends, cross-server chat, season stats and ranks |
+| **PostgreSQL** | Stores all of that. Never reachable from the internet |
+| **Reverse proxy** | Handles HTTPS and renews the certificate. DDoS protection sits in front of it |
+| **Game servers** | Run the rooms and matches, relay their own chat, report results. On separate machines from the central service |
+| **Game client** | Signs in, gets tickets, plays |
+
+The leading candidate for the stack is C# / ASP.NET Core with PostgreSQL, in
+Linux Docker containers. It is confirmed at Phase 9.
+
+### Who trusts whom
+
+- The **central service** trusts nobody by default. It checks every request
+  from clients and game servers, official or not.
+- A **game server** trusts a player's identity only from a ticket signed by
+  the central service.
+- A **client** trusts a game server's identity only from the key the central
+  service gave it, and treats everything the server sends as untrusted data.
+
+### Keys and tokens
+
+| Item | Held by | Used for | Lifetime |
+|---|---|---|---|
+| Access token | Client | Calls to the central service | Short |
+| Refresh token | Client, in the OS credential store | Getting a new access token | Longer; replaced on each use, can be revoked |
+| Join ticket | Client, then one game server | Proving who the player is to that server | About a minute, one use |
+| Client connection key | Client | Ties a ticket to one connection | One connection |
+| Server access key | Game server (private half); central service (public half) | Signing the server's requests, and proving its identity to clients | Until replaced or revoked |
+| Ticket-signing key | Central service (private half); game servers (public half) | Signing join tickets | Rotated |
+| OAuth client secrets | Central service | Talking to Google and GitHub | Rotated |
+
+Access and refresh tokens only ever go to the central service, **never to a
+game server**.
+
+## Signing in
+
+The player signs in with Google or GitHub in their normal web browser. The
+game never sees their password, and the central service never stores one.
+
+```mermaid
+sequenceDiagram
+    actor U as Player
+    participant C as Game client
+    participant B as Browser
+    participant S as Central service
+    participant O as Google / GitHub
+
+    U->>C: Sign in
+    C->>C: Make a PKCE secret and a state value,<br/>listen on 127.0.0.1
+    C->>B: Open the sign-in page
+    B->>S: Start sign-in (PKCE challenge, state)
+    S->>B: Redirect to the provider
+    B->>O: Player signs in and agrees
+    O->>B: Redirect back with a provider code
+    B->>S: Provider code
+    S->>O: Exchange the code (with the client secret)
+    O->>S: The player's provider account
+    S->>S: Find or create the account
+    S->>B: Redirect to 127.0.0.1 with a one-time code
+    B->>C: One-time code and state
+    C->>C: Check the state matches
+    C->>S: One-time code and PKCE secret
+    S->>C: Access token and refresh token
+    C->>C: Save the refresh token in the OS credential store
+```
+
+- **PKCE** means a stolen one-time code is useless without the secret, which
+  stays in the client until the last step.
+- **`state`** stops someone tricking the client into finishing a sign-in it
+  didn't start.
+- The central service does the exchange with the provider, so no OAuth client
+  secret ships with the game. *(proposed)*
+
+**Next time**, the client uses its saved refresh token to get a new access
+token, with no browser. If that is refused (expired, revoked, or already
+used), the player signs in again. **Signing out** revokes the refresh token
+and deletes the saved copy.
+
+After signing in, the client opens a WSS connection for friends, presence and
+friends chat. These work from the main menu too.
+
+## Joining a game server
+
+There is one way to join. Picking from the server list and typing an address
+differ only in how the server is named; the central service then does the same
+checks.
+
+```mermaid
+sequenceDiagram
+    participant C as Game client
+    participant S as Central service
+    participant G as Game server
+
+    C->>C: Make a connection key pair
+    C->>S: Join (server or address, access token,<br/>public connection key)
+    S->>S: Check the player, find the approved server
+    S->>C: Server address, server public key, join ticket
+    C->>G: Start the encrypted handshake
+    G->>C: Prove your address (nothing reserved yet)
+    C->>G: Address proof, key exchange
+    G->>C: Key exchange, signed with the server's key
+    C->>C: Check it is the key the central service gave
+    Note over C,G: Everything from here is encrypted
+    C->>G: Join ticket
+    G->>G: Check the ticket
+    C->>G: Hello (loadout, room)
+    G->>C: Welcome (room, map, content list)
+    C->>G: Request any missing content
+    G->>C: Content
+    C->>G: Ready
+    G->>C: Joined (your tank)
+```
+
+The steps from `Hello` to `Joined` are how the game connects today. Phase 9
+puts the ticket and the encryption in front of them.
+
+**What a ticket holds** *(proposed)*: a ticket id, the player's account id and
+display name, the server it is for, the client's public connection key, and
+its expiry time, all signed by the central service.
+
+**What the game server checks**, using only the central service's public key:
+
+1. The signature is valid.
+2. The ticket is for this server.
+3. It hasn't expired.
+4. It belongs to the connection key this client is using.
+5. Its id hasn't been used before.
+
+Any failure ends the connection. The player's identity and name come from the
+ticket, never from `Hello`.
+
+**Moving between rooms** on the same server needs no new ticket. Reconnecting,
+or joining another server, does.
+
+### When something goes wrong
+
+| Problem | What happens |
+|---|---|
+| Address isn't registered, or its server isn't approved or was revoked | The central service refuses; the client doesn't connect |
+| Central service can't be reached | New joins fail. Matches in progress carry on |
+| Server can't prove its key | The client disconnects before sending its ticket |
+| Ticket refused | The server disconnects the client, which can ask for a new ticket |
+
+The client **never** falls back to an unverified connection.
+
+## Game servers
+
+### Community servers
+
+```mermaid
+flowchart LR
+    A[Owner applies<br/>from their account] --> R{Admin<br/>reviews}
+    R -- approved --> K[Server's public key<br/>is registered]
+    R -- refused --> X[Not listed]
+    K --> V[Owner proves control<br/>of the address]
+    V --> L[Listed and joinable]
+    L -- key revoked --> X
+```
+
+The server's private key is made on the server and never leaves it.
+*(proposed)* Without an approved key, a server isn't listed, gets no join
+tickets and can't report results. The server list marks which servers are
+official and which are community-run.
+
+### While running
+
+Each server signs its requests to the central service with its access key. It
+sends regular heartbeats (rooms, players, map) to stay in the server list, and
+reports match results.
+
+### Local servers with no auth
+
+For debugging, bots and automated tests, a server can be started with an
+explicit no-auth option. It needs no key and never contacts the central
+service. Players join by address under any name, after explicitly choosing
+"local server, no auth" in the client, which sends no ticket or token. It isn't
+listed and doesn't count towards seasons. A server never switches to this mode
+by itself.
+
+## Chat
+
+| Chat | Path | Who can read it |
+|---|---|---|
+| Room chat | Client → game server → clients | Players in the room, the server's operator |
+| DMs on the same server | Client → game server → client | The two players, the server's operator |
+| Friends, across servers | Client → central service → client | The two friends, the central service |
+
+The list of players you can DM on a server resets at the end of each season.
+
+Friends chat skips game servers so a community server can't read or forge it.
+The central service enforces friendship, blocks and rate limits on it.
+
+## Seasons
+
+Results from official and approved community servers count the same. The
+central service accepts a result only if:
+
+- it is signed with an approved server's key, and
+- every player in it joined that server with a valid ticket.
+
+A ticket proves a player was there, not that the score is honest. So results
+also go through plausibility checks, there is a limit on the rank gained
+through any one server, and each result is stored with the server that sent
+it. If a server turns out to be dishonest, its key is revoked, its results are
+removed and ranks are recalculated.
+
+## Privacy
+
+- No passwords are stored, and as little personal data as possible.
+- A game server's operator can see its players' IP addresses. Players are told
+  this.
+
+## Still open
+
+- Confirming the stack, after a quick look at Nakama as the alternative.
+- The HTTPS/TLS library for the client and game server.
+- The game traffic encryption library and the exact handshake.
+- Hosting with DDoS protection that passes WSS, and UDP flood filtering for
+  game servers.
+- Exact lifetimes for access and refresh tokens.
+- How a server learns that a player was banned after they joined.
+- Which room chat and DMs, if any, are kept for moderation, and for how long.

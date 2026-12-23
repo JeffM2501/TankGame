@@ -785,7 +785,7 @@ ownership (Phase 9: until then a player room has no owner controls),
 spectating, passwords on rooms, and server lists across servers (the
 central service, Phase 9).
 
-**Phase 9 — Identity, chat and social**
+**Phase 9 — Identity, chat and social** (the system and the sign-in and join flows are described in `docs/CENTRAL_SERVICES.md`)
 - OAuth (Google/GitHub). Desktop uses a loopback-redirect browser flow; web uses the standard redirect.
 - **Decided: a central service** for accounts/identity, the server list, friends, cross-server chat and seasons. Game servers authenticate to it and verify player tokens through it. It will be self-hosted on its own Linux VPS, separate from the game servers; the leading stack candidate is C# / ASP.NET Core with PostgreSQL (see §5).
 - **HTTPS only for the central service**: every client and game-server call uses HTTPS (WSS for live connections), with certificates always verified. A reverse proxy (e.g. Caddy) obtains and renews the certificate. The client and server need a vendored HTTPS/TLS library.
