@@ -39,7 +39,7 @@ enum class ScriptEvent : std::uint8_t {
     Count,
 };
 
-enum class ScriptHook : std::uint8_t { Damage, AllowPickup, AllowLoadout, Count };
+enum class ScriptHook : std::uint8_t { Damage, AllowPickup, AllowLoadout, AllowMatchEnd, Count };
 
 [[nodiscard]] const char* scriptEventType(ScriptEvent event); // "event.tick"...
 [[nodiscard]] const char* scriptHookType(ScriptHook hook);    // "hook.damage"...

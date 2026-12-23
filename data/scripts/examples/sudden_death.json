@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "name": "Sudden death",
+  "description": "A match that is level when time runs out goes on until someone takes the lead.",
+  "variables": [
+    {"name": "announced", "type": "bool", "scope": "room", "description": "Whether sudden death was announced this match"}
+  ],
+  "nodes": [
+    {"id": "started", "type": "event.match_started"},
+    {"id": "reset", "type": "var.set", "settings": {"variable": "announced"}, "inputs": {"value": false}},
+    {"id": "ending", "type": "hook.allow_match_end"},
+    {"id": "nobody", "type": "tanks.none"},
+    {"id": "noTeam", "type": "compare.equal", "inputs": {"b": -1}},
+    {"id": "noTank", "type": "compare.equal"},
+    {"id": "level", "type": "logic.and"},
+    {"id": "levelAtTime", "type": "logic.and"},
+    {"id": "playOn", "type": "flow.branch"},
+    {"id": "allow", "type": "hook.return", "inputs": {"value": true}},
+    {"id": "told", "type": "var.get", "settings": {"variable": "announced"}},
+    {"id": "isNew", "type": "flow.branch"},
+    {"id": "refuse", "type": "hook.return", "inputs": {"value": false}},
+    {"id": "remember", "type": "var.set", "settings": {"variable": "announced"}, "inputs": {"value": true}},
+    {"id": "announce", "type": "message.all", "inputs": {"text": "Sudden death: the next score wins!"}},
+    {"id": "refuseFirst", "type": "hook.return", "inputs": {"value": false}}
+  ],
+  "links": [
+    {"from": "started.then", "to": "reset.exec"},
+    {"from": "ending.winner_team", "to": "noTeam.a"},
+    {"from": "ending.winner_tank", "to": "noTank.a"},
+    {"from": "nobody.result", "to": "noTank.b"},
+    {"from": "noTeam.result", "to": "level.a"},
+    {"from": "noTank.result", "to": "level.b"},
+    {"from": "ending.time_up", "to": "levelAtTime.a"},
+    {"from": "level.result", "to": "levelAtTime.b"},
+    {"from": "ending.then", "to": "playOn.exec"},
+    {"from": "levelAtTime.result", "to": "playOn.condition"},
+    {"from": "playOn.false", "to": "allow.exec"},
+    {"from": "playOn.true", "to": "isNew.exec"},
+    {"from": "told.value", "to": "isNew.condition"},
+    {"from": "isNew.true", "to": "refuse.exec"},
+    {"from": "isNew.false", "to": "remember.exec"},
+    {"from": "remember.then", "to": "announce.exec"},
+    {"from": "announce.then", "to": "refuseFirst.exec"}
+  ]
+}

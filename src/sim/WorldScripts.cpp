@@ -23,7 +23,8 @@ constexpr const char* kEventTypes[] = {
 };
 static_assert(std::size(kEventTypes) == static_cast<std::size_t>(ScriptEvent::Count));
 
-constexpr const char* kHookTypes[] = {"hook.damage", "hook.allow_pickup", "hook.allow_loadout"};
+constexpr const char* kHookTypes[] = {"hook.damage", "hook.allow_pickup", "hook.allow_loadout",
+                                      "hook.allow_match_end"};
 static_assert(std::size(kHookTypes) == static_cast<std::size_t>(ScriptHook::Count));
 
 constexpr std::size_t kMaxQueuedEvents = 10000;  // per flush: events raising events raising events...
@@ -228,8 +229,17 @@ void WorldScripts::applyPendingEnd()
     m_pendingEnd.reset();
     if (!m_world.playing())
         return;
-    m_world.m_match.winnerTeam = m_world.m_rules.teams > 1 && validTeam(team) ? team : -1;
-    m_world.m_match.winnerTank = m_world.m_rules.teams <= 1 && m_world.findTank(tankId) ? tankId : 0;
+    const int winnerTeam = m_world.m_rules.teams > 1 && validTeam(team) ? team : -1;
+    const std::uint32_t winnerTank = m_world.m_rules.teams <= 1 && m_world.findTank(tankId) ? tankId : 0;
+    if (hooks(ScriptHook::AllowMatchEnd)) {
+        const WorldRules& rules = m_world.m_rules;
+        const bool timeUp = rules.timeLimit > 0.0f && m_world.m_match.elapsed >= rules.timeLimit;
+        if (!m_runtime.hook(kHookTypes[3], {Value::team(winnerTeam), Value::tank(winnerTank), Value::boolean(timeUp)})
+                 .asBool())
+            return; // plays on
+    }
+    m_world.m_match.winnerTeam = winnerTeam;
+    m_world.m_match.winnerTank = winnerTank;
     m_world.endMatch();
 }
 

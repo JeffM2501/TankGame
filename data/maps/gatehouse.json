@@ -239,6 +239,27 @@
       }
     },
     {
+      "id": "2ef09536-a074-45c2-8c81-a8242c095369",
+      "name": "hill",
+      "transform": {
+        "position": [
+          0,
+          6.3,
+          0
+        ],
+        "yaw": 0
+      },
+      "trigger": {
+        "size": [
+          11,
+          4,
+          11
+        ],
+        "team": -1,
+        "movers": []
+      }
+    },
+    {
       "id": "518cc313-6ff5-4f71-bfe5-0f4837adf4a5",
       "name": "plateau armor",
       "transform": {

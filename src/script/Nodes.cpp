@@ -125,7 +125,8 @@ std::vector<NodeDecl> buildRegistry()
             {pin("winner_team", Team, "The winning team, or -1 (none or a tie)"),
              pin("winner_tank", Tank, "The winning tank in free-for-all, or none")});
     b.event("event.time_limit", "Time limit reached",
-            "The match clock reached the room's time limit. Nothing happens unless a script ends the match.", {});
+            "The match clock reached the room's time limit. Raised again every tick while the match goes on "
+            "past it (overtime). Nothing happens unless a script ends the match.", {});
     b.event("event.tick", "Every tick", "Runs every simulation tick (60 a second). Keep it cheap.",
             {pin("dt", Float, "Seconds since the last tick")});
     b.event("event.timer", "Timer fired", "A timer started with timer.start ran out.",
@@ -162,6 +163,11 @@ std::vector<NodeDecl> buildRegistry()
            {pin("tank", Tank), pin("kind", String, "\"armor\" or \"ammo\"")}, Bool);
     b.hook("hook.allow_loadout", "Allow loadout change", "A tank asks to change its loadout: answer whether it may.",
            {pin("tank", Tank)}, Bool);
+    b.hook("hook.allow_match_end", "Allow match end", "A script ended the match: answer whether it ends now "
+           "(false plays on; the script that ended it can end it again later).",
+           {pin("winner_team", Team, "-1 for none"), pin("winner_tank", Tank, "Free-for-all winner, or none"),
+            pin("time_up", Bool, "Whether the clock has reached the time limit")},
+           Bool);
     {
         NodeDecl d;
         d.type = "hook.return";

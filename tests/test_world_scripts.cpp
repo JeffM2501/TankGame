@@ -736,6 +736,110 @@ TEST_CASE("The stock rules are the mode's script")
     CHECK(level.match().winnerTeam == -1);
 }
 
+// The room's map and override scripts, as a server loads them.
+std::vector<std::shared_ptr<const script::Program>> roomScripts(const Map& map, const std::string& mapName,
+                                                                const std::vector<std::string>& overrides)
+{
+    const auto dir = findDataDir();
+    REQUIRE(dir);
+    std::string error;
+    auto scripts = loadRoomScripts(*dir, map, mapName, overrides, &error);
+    REQUIRE_MESSAGE(scripts, error);
+    return programsOf(*scripts);
+}
+
+bool said(const std::vector<ScriptMessage>& messages, std::string_view text)
+{
+    return std::any_of(messages.begin(), messages.end(),
+                       [&](const ScriptMessage& m) { return m.text.find(text) != std::string::npos; });
+}
+
+TEST_CASE("Shipped scripts: Gatehouse's hill, kill points, sudden death")
+{
+    SUBCASE("King of the hill on Gatehouse")
+    {
+        const auto dir = findDataDir();
+        REQUIRE(dir);
+        std::string error;
+        const auto compiled = compileMapFile(*dir / "maps" / "gatehouse.json", &error);
+        REQUIRE_MESSAGE(compiled, error);
+        World w(defs(), compiled->map, rules(GameMode::FreeForAll));
+        const auto scripts = roomScripts(compiled->map, "gatehouse", {});
+        REQUIRE(scripts.size() == 1);
+        CHECK(scripts[0]->name == "King of the hill");
+        w.setScripts(scripts);
+        const std::uint32_t top = tank(w, 0);
+        const std::uint32_t below = tank(w, 0);
+        idle(w, 1);
+        w.setTankState(top, {0.0f, 6.3f, 0.0f}, 0.0f);
+        w.setTankState(below, {-50.0f, 0.0f, -40.0f}, 0.0f);
+        std::vector<ScriptMessage> messages;
+        for (int i = 0; i < static_cast<int>(5.5f / kDt); ++i) {
+            w.step(kDt);
+            for (ScriptMessage& m : w.takeScriptMessages())
+                messages.push_back(std::move(m));
+        }
+        CHECK(w.findTank(top)->position.y > 6.0f);
+        CHECK(w.findTank(top)->score == 1);
+        CHECK(w.findTank(below)->score == 0);
+        CHECK(said(messages, "You are on the hill"));
+        CHECK(said(messages, "Holding the hill: +1"));
+        CHECK(w.scriptErrorCount() == 0);
+    }
+
+    SUBCASE("Kill points: an enemy kill is worth 2, for the team too")
+    {
+        World w(defs(), arena(), rules(GameMode::TeamDeathmatch));
+        w.setScripts(roomScripts(arena(), "arena", {"examples/kill_points"}));
+        const std::uint32_t red = tank(w, 0);
+        const std::uint32_t blue = tank(w, 1);
+        for (int i = 0; i < 1200 && w.findTank(blue)->deaths == 0; ++i) {
+            w.setTankState(red, {0, 0, 0}, 0.0f);
+            w.setTankState(blue, {0, 0, 12}, 0.0f);
+            TankInput fire;
+            fire.fire = true;
+            w.setInput(red, fire);
+            w.step(kDt);
+        }
+        CHECK(w.findTank(red)->kills == 1);
+        CHECK(w.findTank(red)->score == 2);
+        CHECK(w.match().teamScores[0] == 2);
+    }
+
+    SUBCASE("Sudden death: a level match plays on until someone leads")
+    {
+        World w(defs(), arena(), rules(GameMode::TeamDeathmatch, 1.0f));
+        w.setScripts(roomScripts(arena(), "arena", {"examples/sudden_death"}));
+        tank(w, 0);
+        tank(w, 1);
+        std::vector<ScriptMessage> messages;
+        for (int i = 0; i < 180; ++i) {
+            w.step(kDt);
+            for (ScriptMessage& m : w.takeScriptMessages())
+                messages.push_back(std::move(m));
+        }
+        CHECK(w.playing());
+        CHECK(std::count_if(messages.begin(), messages.end(),
+                            [](const ScriptMessage& m) { return m.text.find("Sudden death") != std::string::npos; }) ==
+              1);
+        w.setTeamScore(1, 1);
+        idle(w, 2);
+        CHECK_FALSE(w.playing());
+        CHECK(w.match().winnerTeam == 1);
+
+        // A match with a leader at the limit ends as usual.
+        World led(defs(), arena(), rules(GameMode::TeamDeathmatch, 1.0f));
+        led.setScripts(roomScripts(arena(), "arena", {"examples/sudden_death"}));
+        tank(led, 0);
+        tank(led, 1);
+        led.setTeamScore(0, 2);
+        idle(led, 70);
+        CHECK_FALSE(led.playing());
+        CHECK(led.match().winnerTeam == 0);
+        CHECK(w.scriptErrorCount() == 0);
+    }
+}
+
 TEST_CASE("Room scripts load in layers")
 {
     const auto dir = findDataDir();

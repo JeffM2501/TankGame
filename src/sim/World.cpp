@@ -1950,11 +1950,12 @@ void World::stepMatch(float dt)
             startMatch();
         return;
     }
-    const float before = m_match.elapsed;
     m_match.elapsed += dt;
-    if (m_scripts && m_rules.timeLimit > 0.0f && before < m_rules.timeLimit && m_match.elapsed >= m_rules.timeLimit &&
+    // Every tick from the limit on, while the match goes on (overtime, if a
+    // script refuses to end it): the mode's script ends it (or doesn't).
+    if (m_scripts && m_rules.timeLimit > 0.0f && m_match.elapsed >= m_rules.timeLimit &&
         m_scripts->wants(ScriptEvent::TimeLimit)) {
-        m_scripts->queue(ScriptEvent::TimeLimit, {}); // the mode's script ends the match (or doesn't)
+        m_scripts->queue(ScriptEvent::TimeLimit, {});
         m_scripts->flush();
     }
 }

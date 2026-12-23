@@ -595,10 +595,24 @@ editor, graphs are hand-written JSON checked by a command-line tool.
    rules run with no scripts given, are off for prediction, and pick the
    winner when time runs out. The load test: 1.69 and 1.76 ms mean tick
    on Twin Bases and Gatehouse (from 1.66 and 1.70).
-5. **Map and override scripts, and a playtest**: a map script (for example
+5. ✅ **Map and override scripts, and a playtest**: a map script (for example
    a Gatehouse vault or a king-of-the-hill plateau), a couple of override
    scripts (for example a different kill score, a sudden-death rule), docs
    for writing scripts, and a playtest.
+   *Done:* Gatehouse gained a `hill` trigger zone on its plateau, and
+   `data/scripts/maps/gatehouse.json` ("King of the hill") scores every
+   live tank on it every 5 s (a repeating timer from each match start).
+   Overrides: `examples/kill_points` makes an enemy kill worth 2 (and the
+   team the same in team deathmatch) on top of the mode's point;
+   `examples/sudden_death` plays a level match on until someone leads. For
+   that, a new hook, `hook.allow_match_end` (winner team, winner tank,
+   whether time is up), is asked before a `match.end` applies, and
+   `event.time_limit` now fires every tick while a match runs past its
+   limit, so the mode's script ends it as soon as someone leads.
+   `docs/SCRIPTING.md` is the guide: layers, the file, node kinds, how the
+   stock rules work, three ways to change them, limits, and checking.
+   Tests run each shipped script against a `World` (the hill on the real
+   Gatehouse, kill points in a duel, sudden death level and led).
 
 *Not in Phase 7:* the visual editor (Phase 10), client-side scripts,
 scripted weapon behaviour and new visual effects, and scripts that persist

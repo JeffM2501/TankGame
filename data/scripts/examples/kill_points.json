@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "name": "Kill points",
+  "description": "Each kill of an enemy is worth more (or less) than the stock 1 point; in team deathmatch the team gets the same.",
+  "variables": [
+    {"name": "points", "type": "int", "scope": "room", "default": 2, "description": "What a kill is worth in all"}
+  ],
+  "nodes": [
+    {"id": "destroyed", "type": "event.tank_destroyed"},
+    {"id": "killerHere", "type": "tank.is_valid"},
+    {"id": "enemies", "type": "tank.is_enemy"},
+    {"id": "counts", "type": "logic.and"},
+    {"id": "isKill", "type": "flow.branch"},
+    {"id": "worth", "type": "var.get", "settings": {"variable": "points"}},
+    {"id": "extra", "type": "math.subtract", "inputs": {"b": 1}},
+    {"id": "bonus", "type": "score.add_tank"},
+    {"id": "mode", "type": "match.mode"},
+    {"id": "isTdm", "type": "compare.equal", "inputs": {"b": "tdm"}},
+    {"id": "teamGame", "type": "flow.branch"},
+    {"id": "killerTeam", "type": "tank.team"},
+    {"id": "teamBonus", "type": "score.add_team"}
+  ],
+  "links": [
+    {"from": "destroyed.killer", "to": "killerHere.tank"},
+    {"from": "destroyed.killer", "to": "enemies.a"},
+    {"from": "destroyed.victim", "to": "enemies.b"},
+    {"from": "killerHere.result", "to": "counts.a"},
+    {"from": "enemies.result", "to": "counts.b"},
+    {"from": "destroyed.then", "to": "isKill.exec"},
+    {"from": "counts.result", "to": "isKill.condition"},
+    {"from": "worth.value", "to": "extra.a"},
+    {"from": "isKill.true", "to": "bonus.exec"},
+    {"from": "destroyed.killer", "to": "bonus.tank"},
+    {"from": "extra.result", "to": "bonus.amount"},
+    {"from": "mode.result", "to": "isTdm.a"},
+    {"from": "bonus.then", "to": "teamGame.exec"},
+    {"from": "isTdm.result", "to": "teamGame.condition"},
+    {"from": "destroyed.killer", "to": "killerTeam.tank"},
+    {"from": "teamGame.true", "to": "teamBonus.exec"},
+    {"from": "killerTeam.result", "to": "teamBonus.team"},
+    {"from": "extra.result", "to": "teamBonus.amount"}
+  ]
+}
