@@ -49,10 +49,12 @@ struct Options {
     double timeLimitMinutes = -1.0;
     std::vector<std::string> scripts; // room overrides, layered over the mode's and the map's scripts
     std::uint32_t contentKBps = 256; // per client
+    std::size_t maxPerAddress = tg::net::kDefaultMaxPerAddress; // connections from one IP address
     std::string config;              // server config file; empty = one room from the flags
     std::string roomName = "Main";   // the flags' room
     std::string lobbyMap = "proving_ground";
     tg::net::LinkSimulation link;
+    int workers = -1;                // threads ticking rooms beside the network thread; -1 = one per core, less one
     bool verbose = false;
 };
 
@@ -73,6 +75,9 @@ bool parseOptions(int argc, char** argv, Options& opt)
                 return false;
         } else if (arg == "--content-rate" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.contentKBps) || opt.contentKBps == 0)
+                return false;
+        } else if (arg == "--max-per-address" && hasValue) {
+            if (!parseNumber(std::string_view(argv[++i]), opt.maxPerAddress) || opt.maxPerAddress == 0)
                 return false;
         } else if (arg == "--ticks" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.maxTicks))
@@ -99,6 +104,9 @@ bool parseOptions(int argc, char** argv, Options& opt)
                 return false;
         } else if (arg == "--time-limit" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.timeLimitMinutes) || opt.timeLimitMinutes < 0.0)
+                return false;
+        } else if (arg == "--workers" && hasValue) {
+            if (!parseNumber(std::string_view(argv[++i]), opt.workers) || opt.workers < 0 || opt.workers > 64)
                 return false;
         } else if (arg == "--config" && hasValue) {
             opt.config = argv[++i];
@@ -134,12 +142,13 @@ int main(int argc, char** argv)
 {
     Options opt;
     if (!parseOptions(argc, argv, opt)) {
-        std::fputs("usage: server [--port N] [--config FILE]   (rooms from a config file; see game/RoomManager.h)\n"
+        std::fputs("usage: server [--port N] [--workers N] [--config FILE]   (rooms from a config file; see game/RoomManager.h)\n"
                    "       server [--port N] [--room-name NAME] [--lobby-map NAME|FILE] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]\n"
                    "              [--score-limit N] [--time-limit MINUTES]   (0 = no limit)\n"
                    "              [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]\n"
                    "              [--script NAME|FILE]...   (room rules layered over the mode's and map's scripts)\n"
                    "              [--content-rate KB/S]   (map downloads, per client; default 256)\n"
+                   "              [--max-per-address N]   (connections from one IP address; default 8)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT] [-v]\n",
                    stderr);
         return 2;
@@ -197,7 +206,9 @@ int main(int argc, char** argv)
         config.rooms.push_back(std::move(room));
         config.landing = opt.roomName;
     }
-    tg::game::RoomManager rooms(*defs, *dataDir);
+    const std::size_t workers =
+        opt.workers >= 0 ? static_cast<std::size_t>(opt.workers) : tg::WorkerPool::defaultThreads();
+    tg::game::RoomManager rooms(*defs, *dataDir, workers);
     if (!rooms.configure(config, &error)) {
         TG_ERROR("{}", error);
         return 1;
@@ -221,7 +232,7 @@ int main(int argc, char** argv)
     tg::net::EnetServerTransport transport;
     const std::size_t maxRooms = rooms.roomCount() + (playerRules.enabled ? playerRules.maxRooms : 0);
     const auto peers = std::min<std::size_t>(4095, maxRooms * tg::sim::kMaxPlayersPerRoom);
-    if (!enet.ok() || !transport.listen(opt.port, peers)) {
+    if (!enet.ok() || !transport.listen(opt.port, peers, opt.maxPerAddress)) {
         TG_ERROR("failed to listen on UDP port {}", opt.port);
         return 1;
     }
@@ -230,7 +241,8 @@ int main(int argc, char** argv)
         TG_WARN("link simulation: {} ms latency, {} ms jitter, {}% loss", opt.link.latencyMs, opt.link.jitterMs,
                 opt.link.lossPercent);
     }
-    TG_INFO("listening on UDP port {} at {} ticks/s", opt.port, tg::sim::kTickRate);
+    TG_INFO("listening on UDP port {} at {} ticks/s; rooms tick on {} worker thread{} beside this one", opt.port,
+            tg::sim::kTickRate, rooms.workerCount(), rooms.workerCount() == 1 ? "" : "s");
 
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);

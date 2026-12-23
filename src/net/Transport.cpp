@@ -83,6 +83,14 @@ std::uint8_t channelFor(std::span<const std::uint8_t> bytes, bool reliable)
     return kChannelUnreliable;
 }
 
+void sendPacket(ENetPeer* peer, std::span<const std::uint8_t> bytes, bool reliable)
+{
+    ENetPacket* packet = makePacket(bytes, reliable);
+    // A refused packet (peer going away, or over the size limit) is still ours.
+    if (packet && enet_peer_send(peer, channelFor(bytes, reliable), packet) != 0)
+        enet_packet_destroy(packet);
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -94,13 +102,18 @@ EnetServerTransport::~EnetServerTransport()
     shutdown();
 }
 
-bool EnetServerTransport::listen(std::uint16_t port, std::size_t maxPeers)
+bool EnetServerTransport::listen(std::uint16_t port, std::size_t maxPeers, std::size_t maxPerAddress)
 {
     ENetAddress address{};
     address.host = ENET_HOST_ANY;
     address.port = port;
     m_host = enet_host_create(&address, maxPeers, kChannelCount, 0, 0);
-    return m_host != nullptr;
+    if (!m_host)
+        return false;
+    m_host->duplicatePeers = maxPerAddress;
+    m_host->maximumPacketSize = kMaxClientPacketBytes;
+    m_host->maximumWaitingData = kMaxClientWaitingBytes;
+    return true;
 }
 
 void EnetServerTransport::setLinkSimulation(const LinkSimulation& sim)
@@ -154,8 +167,13 @@ void EnetServerTransport::poll(std::vector<TransportEvent>& out, std::uint32_t w
 void EnetServerTransport::sendNow(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable)
 {
     const auto it = m_peers.find(peerId);
-    if (it != m_peers.end())
-        enet_peer_send(it->second, channelFor(bytes, reliable), makePacket(bytes, reliable));
+    if (it == m_peers.end())
+        return;
+    // ENet has one size limit for both directions, and the server sends bigger
+    // messages than it accepts. Receiving only happens in poll().
+    m_host->maximumPacketSize = kMaxServerPacketBytes;
+    sendPacket(it->second, bytes, reliable);
+    m_host->maximumPacketSize = kMaxClientPacketBytes;
 }
 
 void EnetServerTransport::send(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable)
@@ -210,6 +228,8 @@ bool EnetClientTransport::connect(const std::string& host, std::uint16_t port)
     m_host = enet_host_create(nullptr, 1, kChannelCount, 0, 0);
     if (!m_host)
         return false;
+    m_host->maximumPacketSize = kMaxServerPacketBytes;
+    m_host->maximumWaitingData = kMaxServerWaitingBytes;
     ENetAddress address{};
     if (enet_address_set_host(&address, host.c_str()) != 0) {
         TG_ERROR("cannot resolve '{}'", host);
@@ -268,7 +288,7 @@ void EnetClientTransport::poll(std::vector<TransportEvent>& out, std::uint32_t w
 void EnetClientTransport::sendNow(std::span<const std::uint8_t> bytes, bool reliable)
 {
     if (m_peer && m_connected)
-        enet_peer_send(m_peer, channelFor(bytes, reliable), makePacket(bytes, reliable));
+        sendPacket(m_peer, bytes, reliable);
 }
 
 void EnetClientTransport::send(std::span<const std::uint8_t> bytes, bool reliable)

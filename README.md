@@ -44,12 +44,12 @@ Extra options go through environment variables, e.g. `set SERVER_ARGS=--time-lim
 
 ## Run
 ```
-server [--port 27650] --config FILE              # the lobby and rooms from a config file
+server [--port 27650] [--workers N] --config FILE   # the lobby and rooms from a config file
 server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]
        [--score-limit N] [--time-limit MINUTES]
        [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]
-       [--script NAME|FILE]... [--content-rate KB/S] [-v]
+       [--script NAME|FILE]... [--content-rate KB/S] [--max-per-address N] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
        [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
@@ -90,7 +90,9 @@ name and build go with you, and the new room's map is fetched if you lack it. F1
 opens a room of your own on the current map and mode (free-for-all from the
 lobby) with three easy bots; others can join it, and it closes once it has been
 empty for a minute. The config's `playerRooms` says what players may open (see
-`src/game/RoomManager.h`), or `"playerRooms": false` turns it off. Log lines from
+`src/game/RoomManager.h`), or `"playerRooms": false` turns it off. Rooms tick in
+parallel on worker threads, one per core less one by default (`--workers N`; 0
+ticks them in turn on the network thread). Log lines from
 a room start with its name.
 `--map` takes a name in `data/maps/`, a `.json` map (compiled at start-up) or a
 `.tgmap` compiled by `mapc`. Clients don't need the server's map or props: on
@@ -99,6 +101,10 @@ their own `data/` where it matches, then their cache (the user's app data
 folder, or `--cache DIR`), and download the rest from the server, at most
 `--content-rate` KB/s each (default 256). The game rules (`data/defs/`) must
 still match the server's.
+
+A server takes at most 8 connections from one IP address (`--max-per-address N` to
+change it, e.g. for a LAN party behind one router or many local test clients); any
+more get no answer and fail to connect.
 Without `--preset`, the client uses the chosen chassis' starter build, with any
 `--main/--alt/--active/--passive` overrides; the build must pass the slot rules
 (ids are the keys in `data/defs/weapons.json` and `accessories.json`). Bots cycle

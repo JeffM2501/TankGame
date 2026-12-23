@@ -13,6 +13,12 @@
 // there; a player room closes once nobody has been in it for closeAfter
 // seconds (bots don't count).
 //
+// Threads: the owner calls everything from one thread (the network thread).
+// tick() hands the rooms' ticks to a worker pool and returns once all are
+// done; rooms share nothing they change (the Defs and compiled scripts are
+// read-only), so each plays exactly as it would alone. A player room is
+// built on a thread of its own, and opens (or is refused) at a later tick.
+//
 // Server config (server --config FILE; JSON, comments allowed):
 //
 // {
@@ -42,8 +48,11 @@
 #include "sim/Defs.h"
 #include "sim/MapBinary.h"
 
+#include "core/WorkerPool.h"
+
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -121,6 +130,8 @@ public:
     [[nodiscard]] const sim::Map& map() const { return m_compiled.map; }
     // One line per fact about the room, for the server log.
     [[nodiscard]] const std::vector<std::string>& description() const { return m_description; }
+    // How long its last tick took, in seconds (on whichever worker ran it).
+    [[nodiscard]] double lastTickSeconds() const { return m_lastTickSeconds; }
 
 private:
     HostedRoom() = default;
@@ -129,6 +140,7 @@ private:
     std::uint32_t m_id = 0;    // set by the RoomManager
     std::uint32_t m_owner = 0; // player rooms: who opened it
     std::uint64_t m_emptyTicks = 0;
+    double m_lastTickSeconds = 0.0;
     std::string m_name;
     sim::CompiledMap m_compiled;
     std::unique_ptr<ServerRoom> m_room;
@@ -137,7 +149,9 @@ private:
 
 class RoomManager {
 public:
-    RoomManager(const sim::Defs& defs, std::filesystem::path dataDir);
+    // workers: threads that tick rooms beside the caller (0: the caller ticks them all, in turn).
+    RoomManager(const sim::Defs& defs, std::filesystem::path dataDir, std::size_t workers = 0);
+    ~RoomManager();
 
     // Builds the lobby and the config's rooms; false (and *error) if any fails.
     bool configure(const ServerConfig& config, std::string* error);
@@ -151,8 +165,12 @@ public:
     void onDisconnect(std::uint32_t clientId);
     void onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes);
 
-    // Advances every room one tick.
+    // Advances every room one tick, in parallel; first opens player rooms
+    // whose build has finished.
     void tick();
+    // Waits for player rooms still being built and opens them (tests, shutdown).
+    void finishBuilds();
+    [[nodiscard]] std::size_t workerCount() const { return m_pool.threadCount(); }
     std::vector<OutgoingPacket> takeOutgoing();
 
     [[nodiscard]] std::size_t roomCount() const { return m_rooms.size(); }
@@ -182,6 +200,7 @@ private:
     // Why players may not open this room, or empty.
     [[nodiscard]] std::string checkPlayerRoom(std::uint32_t clientId, const RoomSpec& spec) const;
     void closeEmptyRooms();
+    void openBuiltRooms(bool wait);
     void moveClient(std::uint32_t clientId, Client& client, std::size_t to);
     void refuse(std::uint32_t clientId, std::uint32_t roomId, const std::string& reason);
     void sendList(std::uint32_t clientId, Client& client, bool onlyIfChanged);
@@ -197,6 +216,15 @@ private:
     std::uint32_t m_nextRoomId = 1;
     std::vector<OutgoingPacket> m_outgoing;          // the manager's own (rejections)
     std::uint64_t m_ticks = 0;
+    WorkerPool m_pool;
+
+    // Player rooms being built: they count against the caps and hold their names.
+    struct PendingRoom {
+        std::uint32_t owner = 0;
+        std::string name;
+        std::future<std::pair<std::unique_ptr<HostedRoom>, std::string>> result; // the room, or why not
+    };
+    std::vector<PendingRoom> m_pending;
 };
 
 } // namespace tg::game

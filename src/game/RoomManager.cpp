@@ -10,6 +10,7 @@
 #include "sim/SimConfig.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <stdexcept>
@@ -224,9 +225,16 @@ std::unique_ptr<HostedRoom> HostedRoom::build(const sim::Defs& defs, const std::
 
 // ---------------------------------------------------------------------------
 
-RoomManager::RoomManager(const sim::Defs& defs, std::filesystem::path dataDir)
-    : m_defs(defs), m_dataDir(std::move(dataDir))
+RoomManager::RoomManager(const sim::Defs& defs, std::filesystem::path dataDir, std::size_t workers)
+    : m_defs(defs), m_dataDir(std::move(dataDir)), m_pool(workers)
 {
+}
+
+RoomManager::~RoomManager()
+{
+    for (PendingRoom& p : m_pending)
+        if (p.result.valid())
+            p.result.wait();
 }
 
 bool RoomManager::configure(const ServerConfig& config, std::string* error)
@@ -435,6 +443,9 @@ std::string RoomManager::checkPlayerRoom(std::uint32_t clientId, const RoomSpec&
     for (const auto& r : m_rooms)
         if (r->name() == spec.name)
             return "there is already a room named " + spec.name;
+    for (const PendingRoom& p : m_pending)
+        if (p.name == spec.name)
+            return "there is already a room named " + spec.name;
     std::size_t open = 0, mine = 0;
     for (const auto& r : m_rooms)
         if (!r->permanent()) {
@@ -442,6 +453,11 @@ std::string RoomManager::checkPlayerRoom(std::uint32_t clientId, const RoomSpec&
             if (r->owner() == clientId)
                 ++mine;
         }
+    for (const PendingRoom& p : m_pending) {
+        ++open;
+        if (p.owner == clientId)
+            ++mine;
+    }
     if (open >= rules.maxRooms)
         return "the server has as many player rooms as it allows";
     if (mine >= rules.perPlayer)
@@ -487,19 +503,57 @@ void RoomManager::createRoom(std::uint32_t clientId, Client& client, const net::
 
     if (const std::string why = checkPlayerRoom(clientId, spec); !why.empty())
         return refuse(clientId, 0, why);
-    std::string error;
-    auto hosted = HostedRoom::build(m_defs, m_dataDir, spec, m_contentBytesPerSecond, &error);
-    if (!hosted) {
-        TG_WARN("'{}' could not open room '{}': {}", client.hello.playerName, spec.name, error);
-        return refuse(clientId, 0, error);
+    // Loading the map and its content takes a while: off this thread. The
+    // build reads only the (read-only) Defs and files, and the result is
+    // picked up by openBuiltRooms().
+    TG_INFO("'{}' is opening room '{}' (client {})", client.hello.playerName, spec.name, clientId);
+    PendingRoom pending;
+    pending.owner = clientId;
+    pending.name = spec.name;
+    pending.result = std::async(std::launch::async, [&defs = m_defs, dataDir = m_dataDir, spec,
+                                                     rate = m_contentBytesPerSecond] {
+        std::string error;
+        auto hosted = HostedRoom::build(defs, dataDir, spec, rate, &error);
+        return std::make_pair(std::move(hosted), std::move(error));
+    });
+    m_pending.push_back(std::move(pending));
+}
+
+void RoomManager::openBuiltRooms(bool wait)
+{
+    for (std::size_t i = 0; i < m_pending.size();) {
+        PendingRoom& p = m_pending[i];
+        if (!wait && p.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            ++i;
+            continue;
+        }
+        auto [hosted, error] = p.result.get();
+        const std::uint32_t owner = p.owner;
+        const std::string name = p.name;
+        m_pending.erase(m_pending.begin() + static_cast<std::ptrdiff_t>(i));
+        const auto client = m_clients.find(owner);
+        if (client == m_clients.end() || client->second.room == kNoRoom) {
+            TG_INFO("room '{}' not opened: its player left first", name);
+            continue;
+        }
+        if (!hosted) {
+            TG_WARN("'{}' could not open room '{}': {}", client->second.hello.playerName, name, error);
+            refuse(owner, 0, error);
+            continue;
+        }
+        hosted->m_id = m_nextRoomId++;
+        hosted->m_owner = owner;
+        TG_INFO("'{}' opened room '{}' (client {})", client->second.hello.playerName, name, owner);
+        for (const std::string& line : hosted->description())
+            TG_INFO("  {}", line);
+        m_rooms.push_back(std::move(hosted));
+        moveClient(owner, client->second, m_rooms.size() - 1);
     }
-    hosted->m_id = m_nextRoomId++;
-    hosted->m_owner = clientId;
-    TG_INFO("'{}' opened room '{}' (client {})", client.hello.playerName, spec.name, clientId);
-    for (const std::string& line : hosted->description())
-        TG_INFO("  {}", line);
-    m_rooms.push_back(std::move(hosted));
-    moveClient(clientId, client, m_rooms.size() - 1);
+}
+
+void RoomManager::finishBuilds()
+{
+    openBuiltRooms(true);
 }
 
 void RoomManager::closeEmptyRooms()
@@ -593,8 +647,13 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
 
 void RoomManager::tick()
 {
-    for (auto& r : m_rooms)
-        r->room().tick();
+    openBuiltRooms(false);
+    m_pool.run(m_rooms.size(), [this](std::size_t i) {
+        HostedRoom& r = *m_rooms[i];
+        const auto start = std::chrono::steady_clock::now();
+        r.room().tick();
+        r.m_lastTickSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    });
     closeEmptyRooms();
     ++m_ticks;
     if (m_ticks % static_cast<std::uint64_t>(sim::kTickRate) == 0)

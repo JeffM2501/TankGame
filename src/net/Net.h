@@ -20,6 +20,18 @@ inline constexpr std::uint8_t kChannelRadar = 2;
 inline constexpr std::uint8_t kChannelContent = 3;
 inline constexpr std::size_t kChannelCount = 4;
 
+// Limits on what the other side may make us hold, enforced by ENet before a
+// packet is buffered (its own defaults are 32 MB for each).
+// A client's largest message is a ContentRequest for a full manifest (about 8 KB).
+inline constexpr std::size_t kMaxClientPacketBytes = 16 * 1024;
+inline constexpr std::size_t kMaxClientWaitingBytes = 64 * 1024; // received but not yet deliverable, per client
+// A server's largest message is a Welcome with a full manifest.
+inline constexpr std::size_t kMaxServerPacketBytes = 2 * 1024 * 1024;
+inline constexpr std::size_t kMaxServerWaitingBytes = 4 * 1024 * 1024;
+// Connections one IP address may hold at once: enough for a household or a
+// few local test clients, too few to fill a server.
+inline constexpr std::size_t kDefaultMaxPerAddress = 8;
+
 // RAII wrapper around enet_initialize / enet_deinitialize.
 class EnetLibrary {
 public:

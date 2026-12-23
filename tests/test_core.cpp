@@ -3,13 +3,17 @@
 #include "core/Guid.h"
 #include "core/Hash.h"
 #include "core/Json.h"
+#include "core/WorkerPool.h"
 
 #include <doctest/doctest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <thread>
 #include <unordered_set>
 
 using namespace tg;
@@ -207,4 +211,37 @@ TEST_CASE("FixedTimestep")
     CHECK(clock.advance(10.0) == 4);
     CHECK(clock.alpha() < 1.0);
     CHECK(clock.advance(-1.0) == 0);
+}
+
+TEST_CASE("The worker pool runs every job once, on any number of threads")
+{
+    for (const std::size_t threads : {std::size_t{0}, std::size_t{1}, std::size_t{3}, std::size_t{8}}) {
+        CAPTURE(threads);
+        tg::WorkerPool pool(threads);
+        CHECK(pool.threadCount() == threads);
+        for (const std::size_t count : {std::size_t{0}, std::size_t{1}, std::size_t{2}, std::size_t{5}, std::size_t{64}}) {
+            CAPTURE(count);
+            // Many runs in a row: a worker late for one run must not take part of the next.
+            for (int round = 0; round < 200; ++round) {
+                std::vector<std::atomic<int>> calls(count);
+                pool.run(count, [&](std::size_t i) { calls[i].fetch_add(1); });
+                bool once = true;
+                for (auto& c : calls)
+                    once = once && c.load() == 1;
+                REQUIRE(once);
+            }
+        }
+    }
+    // Jobs really do run at the same time when there are workers.
+    tg::WorkerPool pool(3);
+    std::atomic<int> inside{0}, most{0};
+    pool.run(4, [&](std::size_t) {
+        const int now = ++inside;
+        int seen = most.load();
+        while (now > seen && !most.compare_exchange_weak(seen, now)) {
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        --inside;
+    });
+    CHECK(most.load() > 1);
 }

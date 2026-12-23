@@ -3,6 +3,8 @@
 // ENet transports for server and client, with an optional link simulator that
 // adds latency, jitter and packet loss for testing bad networks.
 
+#include "net/Net.h"
+
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -63,7 +65,9 @@ public:
     EnetServerTransport(const EnetServerTransport&) = delete;
     EnetServerTransport& operator=(const EnetServerTransport&) = delete;
 
-    bool listen(std::uint16_t port, std::size_t maxPeers);
+    // At most maxPerAddress connections from one IP address; further ones get
+    // no answer. Client packets over kMaxClientPacketBytes are dropped unread.
+    bool listen(std::uint16_t port, std::size_t maxPeers, std::size_t maxPerAddress = kDefaultMaxPerAddress);
     void setLinkSimulation(const LinkSimulation& sim);
     // Waits up to waitMs for network activity, then appends events.
     void poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0);

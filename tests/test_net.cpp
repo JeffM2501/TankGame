@@ -2,10 +2,14 @@
 #include "core/Hash.h"
 #include "net/Messages.h"
 #include "net/Net.h"
+#include "net/Transport.h"
 
 #include <doctest/doctest.h>
 
 #include <enet/enet.h>
+
+#include <string>
+#include <vector>
 
 using namespace tg::net;
 
@@ -170,6 +174,78 @@ TEST_CASE("ENet handshake over loopback")
 
     enet_host_destroy(client);
     enet_host_destroy(server);
+}
+
+TEST_CASE("The server limits connections per address and packet sizes")
+{
+    EnetLibrary lib;
+    REQUIRE(lib.ok());
+
+    // Borrow a free port from the OS.
+    ENetAddress any{};
+    any.host = ENET_HOST_ANY;
+    any.port = 0;
+    ENetHost* probe = enet_host_create(&any, 1, kChannelCount, 0, 0);
+    REQUIRE(probe);
+    const std::uint16_t port = probe->address.port;
+    enet_host_destroy(probe);
+
+    EnetServerTransport server;
+    REQUIRE(server.listen(port, 16, 2));
+
+    std::vector<TransportEvent> serverEvents;
+    EnetClientTransport clients[3];
+    std::vector<TransportEvent> clientEvents[3];
+    const auto pump = [&](int rounds) {
+        for (int i = 0; i < rounds; ++i) {
+            for (int c = 0; c < 3; ++c)
+                clients[c].poll(clientEvents[c]);
+            server.poll(serverEvents, 2);
+            server.flush();
+        }
+    };
+
+    // Two connections from this address fit; the third gets no answer.
+    REQUIRE(clients[0].connect("127.0.0.1", port));
+    REQUIRE(clients[1].connect("127.0.0.1", port));
+    for (int i = 0; i < 200 && !(clients[0].connected() && clients[1].connected()); ++i)
+        pump(1);
+    REQUIRE(clients[0].connected());
+    REQUIRE(clients[1].connected());
+    REQUIRE(clients[2].connect("127.0.0.1", port));
+    pump(100);
+    CHECK_FALSE(clients[2].connected());
+
+    // The largest messages each side may send get through...
+    ContentRequest request;
+    request.entries.assign(kMaxManifestEntries, 1);
+    const auto largest = encode(request);
+    CHECK(largest.size() <= kMaxClientPacketBytes);
+    Welcome welcome;
+    welcome.manifest.assign(kMaxManifestEntries, {ManifestEntry::Kind::Model, std::string(256, 'm'), 1, {}});
+    const auto fullWelcome = encode(welcome);
+    CHECK(fullWelcome.size() <= kMaxServerPacketBytes);
+
+    serverEvents.clear();
+    clientEvents[0].clear();
+    clients[0].send(largest, true);
+    for (int i = 0; i < 500 && serverEvents.empty(); ++i)
+        pump(1);
+    REQUIRE(serverEvents.size() == 1);
+    CHECK(serverEvents[0].bytes == largest);
+
+    server.send(serverEvents[0].peerId, fullWelcome, true);
+    for (int i = 0; i < 3000 && clientEvents[0].empty(); ++i)
+        pump(1);
+    REQUIRE(clientEvents[0].size() == 1);
+    CHECK(clientEvents[0][0].bytes == fullWelcome);
+
+    // ...but the server ignores a client message over the limit, whole or in
+    // fragments, even straight after sending a big one itself.
+    serverEvents.clear();
+    clients[1].send(std::vector<std::uint8_t>(kMaxClientPacketBytes + 1), true);
+    pump(100);
+    CHECK(serverEvents.empty());
 }
 
 TEST_CASE("Room messages round-trip")

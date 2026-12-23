@@ -731,10 +731,30 @@ screen and a way back to the lobby.
    (a client leaving the server counts) and the rooms after it keeping their
    players. Building a room still happens on the network thread; it is quick
    for the shipped maps, and milestone 4's workers can take it over.
-4. **Rooms in parallel**: the worker pool, the network thread handing work
+4. ✅ **Rooms in parallel**: the worker pool, the network thread handing work
    to rooms and collecting what they send. A load test with 4 rooms of 16
    players each (half bots) stays within budget on every room, and a room
    plays the same with or without busy neighbours.
+   *Done:* `core/WorkerPool` is a fork-join pool: `run(count, job)` spreads
+   the calls over its threads and the caller and returns when all are done
+   (a run waits out any worker still finishing the last one, so runs never
+   overlap). The network thread routes packets as before, then
+   `RoomManager::tick()` ticks every room on the pool and times each, and
+   the network thread collects and sends what they queued. Rooms share only
+   read-only data (the Defs and compiled scripts; the logger is the
+   thread-safe kind), and nothing in a room reads a clock or a shared random
+   source, so each plays exactly as it would alone. Player rooms now build
+   on a thread of their own and open, or are refused, at a later tick;
+   while building they hold their name and count against the caps, and are
+   dropped if their player leaves first. `server --workers N` (default: one
+   per core less one, at most 15; 0 ticks rooms in turn). Tests: the pool
+   runs every job exactly once over many runs on 0 to 8 threads, and a CTF
+   room's world matches tick for tick alone or beside three busy rooms on
+   three workers. The load test (4 rooms of 16, 8 clients and 8 bots each,
+   plus the lobby; skipped by default) measured, in Release: in turn, a
+   mean tick of 1.9 ms (p99 4.4); on 15 workers 0.7 ms (p99 1.7) on
+   Windows, and 2.1 ms against 0.9 ms (p99 1.9) on Linux, against a 16.7 ms
+   budget.
 5. **Client UI and a playtest**: the main menu (connect, play offline,
    recent servers kept in a settings file), the room browser overlay (in the
    lobby and from the in-game menu), the create-room screen, and leave room
@@ -747,9 +767,61 @@ central service, Phase 9).
 
 **Phase 9 — Identity, chat and social**
 - OAuth (Google/GitHub). Desktop uses a loopback-redirect browser flow; web uses the standard redirect.
-- **Decided: a central service** for accounts/identity, the server list, friends, cross-server chat and seasons. Game servers authenticate to it and verify player tokens through it. Its tech stack and hosting are still open.
+- **Decided: a central service** for accounts/identity, the server list, friends, cross-server chat and seasons. Game servers authenticate to it and verify player tokens through it. It will be self-hosted on its own Linux VPS, separate from the game servers; the leading stack candidate is C# / ASP.NET Core with PostgreSQL (see §5).
+- **HTTPS only for the central service**: every client and game-server call uses HTTPS (WSS for live connections), with certificates always verified. A reverse proxy (e.g. Caddy) obtains and renews the certificate. The client and server need a vendored HTTPS/TLS library.
+- **Encrypted game traffic**: ENet has no encryption, so everything between client and game server (chat, sign-in, input, snapshots) is encrypted and authenticated in the transport layer, with fresh keys per connection and replay protection. Use an established crypto library, never our own ciphers. Each server has an identity key, published in the server list, so a client knows it reached the right server.
+- **Join tickets**: a player's login token goes only to the central service, never to a game server. To join, the client gets a short-lived signed ticket, valid for that one server, which the server checks with the central service's public key. Tickets are single-use, expire within about a minute and are tied to the client's connection key; the client sends one only after the server has proved its identity.
+- **Decided: join by address is a shortcut through the central service**, not a separate way in. The client sends the address to the central service, which validates the player, finds the approved server registered there, and returns its current identity key and a join ticket, exactly as for a join from the server list. The client connects only if the server proves it holds that key. If the address isn't registered or the central service can't be reached, the join fails; the client never falls back to an unverified connection. Only an explicit "local server, no auth" choice in the client skips this.
+- **Secrets**: login tokens are kept in the OS credential store on the client; OAuth client secrets and signing keys stay on the central service, out of the repo and the Docker images.
 - Chat tiers: room, in-room DM, seasonal server DM, cross-server friends.
+- **Decided: community servers are allowed, by approval only**, alongside the official ones. An owner applies from their account; once an admin approves, the server gets its own access key: a private key it signs every request to the central service with, and the same key proves its identity to clients. The key itself is never sent. Without a valid key a server isn't listed, gets no join tickets and can't report results. The central service stores only the public half, and keys can be replaced or revoked at any time. The server list marks official and community servers, and a server only ever sees its own players' join tickets, never login tokens.
+- **Decided: approved community servers count towards season stats and ranks**, the same as official ones. Every result is stored with the server that reported it, accepted only for players who joined that server with a valid ticket, so a dishonest server's results can be removed and ranks recalculated after its key is revoked.
+- **Decided: local servers can run with no auth**, mostly for debugging. This is an explicit server option, never a fallback when a key is missing or the central service is down. Such a server needs no access key and never contacts the central service: players join by address under any name, with no tickets, and it isn't listed and doesn't count towards seasons. The client never sends it a ticket or login token. Bots, playtests and automated tests use this mode.
+- **Decided: game servers relay their own chat**: room chat and DMs between players on that server, over the encrypted game connection. **Cross-server friends chat goes straight from the client to the central service** over WSS, on every server, so a community server can't read or forge it; it also works from the main menu. The central service enforces friendship, blocks and rate limits on it.
 - Profanity filter, blocking, basic moderation and admin tools.
+
+*Security requirements.* Assume constant automated and AI-assisted attacks, at
+the least to disrupt the service. The aim is few ways in, limited damage from
+any breach, and quick recovery. All of these come before a public launch:
+
+- **Isolation**: the central service and the game servers run on separate
+  machines, and the database is never reachable from the internet.
+- **Denial of service**: the central service sits behind a DDoS-protection
+  provider, with its real address blocked to everyone else. Game servers are
+  hosted where UDP floods are filtered. Matches in progress carry on when the
+  central service is down; only new joins fail.
+- **Game server connections**: the encrypted handshake makes a client prove
+  its address before the server reserves any memory for it, and clients that
+  never finish the handshake are dropped. ✅ Done early: 8 connections per IP
+  address by default (`--max-per-address`), client packets of at most 16 KB
+  and about 64 KB of undelivered data per client (ENet's defaults were no real
+  limit and 32 MB).
+- **Sign-in**: PKCE, a checked `state` value and exact redirect addresses.
+  Access tokens are short-lived; refresh tokens rotate and can be revoked. No
+  passwords are stored.
+- **Permissions**: every endpoint denies by default and checks the caller may
+  act on that record. Tests call each endpoint signed out and as the wrong user.
+- **Admin and signing keys**: admins need a passkey or hardware key, admin
+  tools aren't on the public internet, and admin actions are logged. The
+  ticket-signing key can be rotated quickly.
+- **Community results**: plausibility checks (match length, scores, player
+  counts), limits on the rank gained through any one server, alerts on odd
+  patterns, and an audit log.
+- **Server addresses**: an owner must prove control of an address before it is
+  listed or can be joined. Private and reserved ranges are refused, so the
+  central service can't be used to probe networks or aim players at a victim.
+- **Hostile servers**: clients treat all server data as untrusted. Every
+  network message and the map and model parsers are fuzzed, with address and
+  undefined-behaviour sanitizers, in CI, before community servers launch.
+- **Abuse**: limits per account and per IP address on sign-ups, joins, friend
+  requests, chat and server applications. Lookalike names are blocked.
+- **Privacy**: keep as little personal data as possible, and tell players that
+  a game server's operator can see their IP address.
+- **Upkeep**: automated dependency updates and secret scanning, encrypted
+  off-site backups with tested restores, monitoring and alerts, and a written
+  plan for a leaked key or a breach.
+- **Testing**: AI-assisted attacks on our own staging copy, then an outside
+  human review of sign-in, tickets and the encryption handshake.
 
 **Phase 10 — Integrated editor**
 - Map editor: place, transform and edit entities and prefabs; edit components; play-test.
@@ -800,8 +872,15 @@ Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accesso
 | Lobby (Phase 8) | A playable room on a real map (no scoring, no damage), with the room browser as an overlay |
 | Room creation (Phase 8) | Permanent rooms from the server config, plus temporary player rooms within what the config allows |
 | Client UI (Phase 8) | A main menu (connect, play offline, recent servers), room browser, create-room screen and leave room |
-| Hosting | Self-hosted Linux VPS for official game servers and the central service, deployed as Docker images |
-| Central service stack | To be decided at Phase 9 |
+| Hosting | Self-hosted Linux VPSes, deployed as Docker images. The central service and the game servers run on separate machines |
+| Central service stack | Leading candidate: C# / ASP.NET Core with PostgreSQL, in Linux Docker containers (the developer knows desktop C#). Final decision at Phase 9 |
+| Chat routing (Phase 9) | Game servers relay room chat and same-server DMs; cross-server friends chat goes directly between client and central service |
+| Community servers (Phase 9) | Allowed once approved by an admin; each must have its own revocable access key. Marked in the server list |
+| Join by address (Phase 9) | A shortcut: the central service validates the player and returns the server's current key and a join ticket. Only no-auth local servers skip it |
+| Local servers (Phase 9) | Can run with no auth by an explicit option, mostly for debugging: joined by address, unlisted, no season results |
+| Season ranks (Phase 9) | Results from official and approved community servers both count |
+| Security (Phase 9) | The requirements listed under Phase 9 must be met before the central service or community servers go public |
+| Encryption (Phase 9) | HTTPS/WSS for all central service traffic; client to game server traffic encrypted over ENet; short-lived join tickets instead of sending login tokens to game servers |
 | Pickups | Defeated tanks drop armor/ammo (drop rates drafted with the other stats). Maps can also place pickup spawners with per-spawner respawn timers |
 | Team / timeline | Solo developer (plus Claude), no deadline: phases are ordered, not dated |
 | Client scripting | None for now; node-graph scripts run on the server only |
@@ -813,4 +892,7 @@ Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accesso
 3. Section numbering has two "2.2" sections.
 
 ## 5. Still open
-- Central service language/stack: decide at Phase 9.
+- Central service language/stack: C# / ASP.NET Core with PostgreSQL is the leading candidate; confirm at Phase 9, after a quick look at Nakama (a ready-made game backend) as the alternative.
+- HTTPS/TLS library for the client and game server: compare libcurl, IXWebSocket and mbedTLS at Phase 9 (vendoring, Windows + Linux; the client needs WebSocket support for friends chat).
+- Hosting providers: DDoS protection in front of the central service (it must pass WSS), and UDP flood filtering for game servers.
+- Game traffic encryption: the library (e.g. libsodium or Monocypher) and handshake, how it hooks into ENet, and its CPU and bandwidth cost at 32 players.

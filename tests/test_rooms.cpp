@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -278,6 +279,7 @@ struct Player {
 void pump(RoomManager& rooms, std::vector<Player*> players, int ticks = 1)
 {
     for (int i = 0; i < ticks; ++i) {
+        rooms.finishBuilds(); // player rooms build in the background; tests wait for them
         rooms.tick();
         for (int pass = 0; pass < 2; ++pass) {
             for (const auto& p : rooms.takeOutgoing())
@@ -623,4 +625,68 @@ TEST_CASE("A server can keep players from opening rooms")
     pump(rooms, {&ann});
     CHECK(refusal(ann) == "this server doesn't let players open rooms");
     CHECK(rooms.roomCount() == 1);
+}
+
+namespace {
+
+// What a room's world looks like, to compare two runs of it.
+std::string fingerprint(const HostedRoom& r)
+{
+    const sim::World& w = r.room().world();
+    std::string s = std::format("t{} p{} |", w.match().elapsed, w.projectiles().size());
+    for (const sim::Tank& t : w.tanks())
+        s += std::format(" {}:{:.4f},{:.4f},{:.4f} hp{:.3f} s{} k{} {}", t.id, t.position.x, t.position.y,
+                         t.position.z, t.hitPoints, t.score, t.kills, t.alive ? 'a' : 'd');
+    for (int team = 0; team < r.config().teams; ++team)
+        s += std::format(" T{}", w.match().teamScores[static_cast<std::size_t>(team)]);
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("A room plays the same alone or beside busy rooms on worker threads")
+{
+    std::string error;
+    RoomSpec watched;
+    watched.name = "Watched";
+    watched.map = "twin_bases";
+    watched.mode = sim::GameMode::CaptureTheFlag;
+    watched.bots = 6;
+    watched.botSkill = BotSkill::Hard;
+
+    ServerConfig alone;
+    alone.rooms = {watched};
+    ServerConfig crowded = alone;
+    for (const char* map : {"gatehouse", "proving_ground", "twin_bases"}) {
+        RoomSpec busy;
+        busy.name = std::string("Busy ") + map;
+        busy.map = map;
+        busy.mode = sim::GameMode::FreeForAll;
+        busy.bots = 8;
+        crowded.rooms.push_back(busy);
+    }
+    RoomManager solo(defs(), dataDir(), 0);
+    RoomManager many(defs(), dataDir(), 3);
+    REQUIRE_MESSAGE(solo.configure(alone, &error), error);
+    REQUIRE_MESSAGE(many.configure(crowded, &error), error);
+    CHECK(many.workerCount() == 3);
+    const HostedRoom& a = *solo.findRoom("Watched");
+    const HostedRoom& b = *many.findRoom("Watched");
+    for (int tick = 1; tick <= 600; ++tick) {
+        solo.tick();
+        many.tick();
+        (void)solo.takeOutgoing();
+        (void)many.takeOutgoing();
+        if (tick % 30 == 0) {
+            CAPTURE(tick);
+            REQUIRE(fingerprint(a) == fingerprint(b));
+        }
+    }
+    // The busy rooms really did play.
+    int shots = 0;
+    for (std::size_t i = 0; i < many.roomCount(); ++i)
+        for (const sim::Tank& t : many.room(i).room().world().tanks())
+            shots += t.kills + (t.alive ? 0 : 1);
+    CHECK(shots > 0);
+    CHECK(b.lastTickSeconds() > 0.0);
 }
