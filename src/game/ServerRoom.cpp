@@ -7,6 +7,7 @@
 #include "sim/SimConfig.h"
 
 #include <glm/geometric.hpp>
+#include <nlohmann/json.hpp>
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
@@ -202,6 +203,9 @@ void ServerRoom::onDisconnect(std::uint32_t clientId)
         return;
     if (it->second.joined) {
         TG_INFO("{}'{}' left (client {})", m_tag, it->second.name, clientId);
+        if (const auto entry = m_matchPlayers.find(it->second.accountId);
+            entry != m_matchPlayers.end() && entry->second.tankId == it->second.tankId)
+            bankStats(entry->second); // their part of this match still counts
         m_world.removeTank(it->second.tankId);
     }
     m_clients.erase(it);
@@ -327,6 +331,7 @@ void ServerRoom::handleReady(Client& client, std::span<const std::uint8_t> bytes
     client.joined = true;
     client.tankId = m_world.addTank(client.loadout, pickTeam());
     m_world.setTankName(client.tankId, client.name);
+    m_world.setTankRankTier(client.tankId, client.rankTier);
     client.viewTick = static_cast<std::uint32_t>(m_world.tickCount());
     send(client.id, net::encode(net::Joined{client.tankId, static_cast<std::uint32_t>(m_world.tickCount())}), true);
     TG_INFO("{}'{}' joined as tank {} ({}: {} / {}), client {}", m_tag, client.name, client.tankId, client.loadout.chassis,
@@ -802,11 +807,19 @@ void ServerRoom::tick()
     for (Bot& bot : m_bots)
         m_world.setInput(bot.tankId, botInput(bot));
 
+    const bool wasPlaying = m_world.match().phase == sim::MatchPhase::Playing;
     m_world.step(static_cast<float>(1.0 / sim::kTickRate));
     sendHudMessages();
     sendContent();
     const auto& events = m_world.events();
     logMatchEvents(events);
+    for (const sim::SimEvent& e : events)
+        if (e.type == sim::SimEvent::Type::MatchStarted)
+            m_matchPlayers.clear(); // everyone starts the new match from nothing
+    trackMatch(wasPlaying, static_cast<float>(1.0 / sim::kTickRate));
+    for (const sim::SimEvent& e : events)
+        if (e.type == sim::SimEvent::Type::MatchEnded)
+            finishMatch();
     m_pendingEvents.insert(m_pendingEvents.end(), events.begin(), events.end());
 
     if (m_world.tickCount() % kSnapshotInterval == 0) {
@@ -815,6 +828,135 @@ void ServerRoom::tick()
         if (m_world.tickCount() % kRadarInterval == 0)
             sendRadar();
     }
+}
+
+namespace {
+
+std::string hex(std::span<const std::uint8_t> bytes)
+{
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string out;
+    for (const std::uint8_t b : bytes) {
+        out += kDigits[b >> 4];
+        out += kDigits[b & 15];
+    }
+    return out;
+}
+
+} // namespace
+
+std::string matchReportJson(const MatchResult& r, const std::array<std::uint8_t, 16>& reportId,
+                            std::int64_t endedUnix)
+{
+    nlohmann::json players = nlohmann::json::array();
+    for (const MatchResult::Player& p : r.players)
+        players.push_back({{"account_id", p.accountId},
+                           {"ticket_id", hex(p.ticketId)},
+                           {"team", p.team},
+                           {"score", p.score},
+                           {"kills", p.kills},
+                           {"deaths", p.deaths},
+                           {"captures", p.captures},
+                           {"seconds", std::round(p.seconds * 10.0) / 10.0}});
+    const nlohmann::json body = {{"report_id", hex(reportId)},
+                                 {"room", r.room},
+                                 {"map", r.map},
+                                 {"mode", r.mode},
+                                 {"teams", r.teams},
+                                 {"duration", std::round(r.duration * 10.0) / 10.0},
+                                 {"ended", endedUnix},
+                                 {"team_scores", r.teamScores},
+                                 {"players", std::move(players)}};
+    return body.dump();
+}
+
+void ServerRoom::setAccount(std::uint32_t clientId, std::int64_t accountId,
+                            const std::array<std::uint8_t, 16>& ticketId)
+{
+    if (const auto it = m_clients.find(clientId); it != m_clients.end()) {
+        it->second.accountId = accountId;
+        it->second.ticketId = ticketId;
+    }
+}
+
+void ServerRoom::setRankTier(std::uint32_t clientId, std::uint8_t tier)
+{
+    const auto it = m_clients.find(clientId);
+    if (it == m_clients.end() || it->second.rankTier == tier)
+        return;
+    it->second.rankTier = tier;
+    if (it->second.joined)
+        m_world.setTankRankTier(it->second.tankId, tier);
+}
+
+void ServerRoom::trackMatch(bool wasPlaying, float dt)
+{
+    if (!wasPlaying)
+        return; // between matches nothing counts
+    for (const auto& [id, client] : m_clients) {
+        if (!client.joined || client.accountId == 0)
+            continue;
+        const sim::Tank* tank = m_world.findTank(client.tankId);
+        if (!tank)
+            continue;
+        MatchEntry& entry = m_matchPlayers[client.accountId];
+        if (entry.tankId != client.tankId && entry.tankId != 0)
+            bankStats(entry); // another connection of theirs replaced the old one
+        entry.tankId = client.tankId;
+        entry.ticketId = client.ticketId;
+        entry.name = client.name;
+        entry.team = tank->team;
+        entry.seconds += dt;
+    }
+}
+
+void ServerRoom::bankStats(MatchEntry& entry)
+{
+    if (const sim::Tank* tank = m_world.findTank(entry.tankId)) {
+        entry.score += tank->score;
+        entry.kills += tank->kills;
+        entry.deaths += tank->deaths;
+        entry.captures += tank->captures;
+    }
+    entry.tankId = 0;
+}
+
+void ServerRoom::finishMatch()
+{
+    const sim::MatchState& m = m_world.match();
+    const std::string mode = sim::modeId(m_world.rules().mode);
+    if (mode != "ffa" && mode != "tdm" && mode != "ctf")
+        return; // the lobby isn't a match
+    MatchResult result;
+    result.room = m_config.name;
+    result.map = m_config.mapName;
+    result.mode = mode;
+    result.teams = std::max(1, m_world.rules().teams);
+    result.duration = m.elapsed;
+    for (int t = 0; t < result.teams; ++t)
+        result.teamScores.push_back(m.teamScores[static_cast<std::size_t>(t)]);
+    for (auto& [account, entry] : m_matchPlayers) {
+        MatchResult::Player p;
+        p.accountId = account;
+        p.ticketId = entry.ticketId;
+        p.name = entry.name;
+        p.team = entry.team;
+        p.seconds = entry.seconds;
+        p.score = entry.score;
+        p.kills = entry.kills;
+        p.deaths = entry.deaths;
+        p.captures = entry.captures;
+        if (const sim::Tank* tank = m_world.findTank(entry.tankId)) {
+            p.score += tank->score;
+            p.kills += tank->kills;
+            p.deaths += tank->deaths;
+            p.captures += tank->captures;
+        }
+        result.players.push_back(std::move(p));
+    }
+    m_matchPlayers.clear();
+    if (result.players.size() >= 2)
+        m_results.push_back(std::move(result));
 }
 
 void ServerRoom::sendHudMessages()

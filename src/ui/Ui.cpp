@@ -46,12 +46,22 @@ struct TeamRow {
 };
 struct ScoreRow {
     Rml::String name;
+    Rml::String tier, tierColor;
     Rml::String team;
     Rml::String color;
     int score = 0, kills = 0, deaths = 0, captures = 0;
     bool me = false;
     bool carrier = false;
     bool alive = true;
+};
+struct StatsLineModel {
+    Rml::String label, value;
+};
+struct LeaderRowModel {
+    Rml::String place; // as text: RmlUi variants don't hold 64-bit integers everywhere
+    Rml::String name, tier, tierColor;
+    int rating = 0, matches = 0, wins = 0;
+    bool mine = false;
 };
 struct FriendRowModel {
     std::int64_t id = 0;
@@ -304,6 +314,66 @@ struct Ui::Impl {
         return true;
     }
 
+    // The stats window.
+    Rml::ElementDocument* statsDoc = nullptr;
+    Rml::DataModelHandle statsModel;
+    bool statsLoading = false, hasMine = false, statsNoteBad = false, statsAvailable = false;
+    std::vector<Rml::String> seasons;
+    Rml::String season, seasonInfo, tierName, tierColor, headline, placement, statsNote;
+    std::vector<StatsLineModel> mine;
+    std::vector<LeaderRowModel> leaders;
+
+    bool bindStats()
+    {
+        Rml::DataModelConstructor c = context->CreateDataModel("stats");
+        if (!c)
+            return false;
+        if (auto s = c.RegisterStruct<StatsLineModel>()) {
+            s.RegisterMember("label", &StatsLineModel::label);
+            s.RegisterMember("value", &StatsLineModel::value);
+        }
+        c.RegisterArray<std::vector<StatsLineModel>>();
+        if (auto s = c.RegisterStruct<LeaderRowModel>()) {
+            s.RegisterMember("place", &LeaderRowModel::place);
+            s.RegisterMember("name", &LeaderRowModel::name);
+            s.RegisterMember("tier", &LeaderRowModel::tier);
+            s.RegisterMember("tier_color", &LeaderRowModel::tierColor);
+            s.RegisterMember("rating", &LeaderRowModel::rating);
+            s.RegisterMember("matches", &LeaderRowModel::matches);
+            s.RegisterMember("wins", &LeaderRowModel::wins);
+            s.RegisterMember("mine", &LeaderRowModel::mine);
+        }
+        c.RegisterArray<std::vector<LeaderRowModel>>();
+        c.RegisterArray<std::vector<Rml::String>>();
+        c.Bind("loading", &statsLoading);
+        c.Bind("seasons", &seasons);
+        c.Bind("season", &season);
+        c.Bind("season_info", &seasonInfo);
+        c.Bind("has_mine", &hasMine);
+        c.Bind("tier_name", &tierName);
+        c.Bind("tier_color", &tierColor);
+        c.Bind("headline", &headline);
+        c.Bind("placement", &placement);
+        c.Bind("mine", &mine);
+        c.Bind("leaders", &leaders);
+        c.Bind("note", &statsNote);
+        c.Bind("note_bad", &statsNoteBad);
+        c.BindEventCallback("pick_season", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
+            if (args.empty())
+                return;
+            UiAction a;
+            a.kind = UiAction::Kind::StatsSeason;
+            a.text = args[0].Get<Rml::String>();
+            actions.push_back(std::move(a));
+        });
+        c.BindEventCallback("close", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            statsDoc->Hide();
+            act(UiAction::Kind::StatsClosed);
+        });
+        statsModel = c.GetModelHandle();
+        return true;
+    }
+
     Rml::DataModelHandle roomsModel;
     Rml::String server, roomProblem;
     bool roomsInLobby = true, canCreate = false, creating = false;
@@ -391,6 +461,8 @@ struct Ui::Impl {
         c.RegisterArray<std::vector<TeamRow>>();
         if (auto s = c.RegisterStruct<ScoreRow>()) {
             s.RegisterMember("name", &ScoreRow::name);
+            s.RegisterMember("tier", &ScoreRow::tier);
+            s.RegisterMember("tier_color", &ScoreRow::tierColor);
             s.RegisterMember("team", &ScoreRow::team);
             s.RegisterMember("color", &ScoreRow::color);
             s.RegisterMember("score", &ScoreRow::score);
@@ -552,6 +624,7 @@ struct Ui::Impl {
         c.Bind("status_bad", &menuStatusBad);
         c.Bind("busy", &menuBusy);
         c.Bind("account_enabled", &accountEnabled);
+        c.Bind("stats_available", &statsAvailable);
         c.Bind("account_name", &accountName);
         c.Bind("account_note", &accountNote);
         c.Bind("account_note_bad", &accountNoteBad);
@@ -570,6 +643,9 @@ struct Ui::Impl {
         });
         c.BindEventCallback("open_friends", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
             act(UiAction::Kind::OpenFriends);
+        });
+        c.BindEventCallback("open_stats", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            act(UiAction::Kind::OpenStats);
         });
         c.BindEventCallback("cancel_sign_in", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
             act(UiAction::Kind::CancelSignIn);
@@ -610,6 +686,7 @@ struct Ui::Impl {
         c.Bind("online", &online);
         c.Bind("in_lobby", &inLobby);
         c.Bind("friends_available", &friendsAvailable);
+        c.Bind("stats_available", &statsAvailable);
         c.BindEventCallback("act", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
             if (args.empty())
                 return;
@@ -621,6 +698,8 @@ struct Ui::Impl {
                 act(UiAction::Kind::OpenRooms);
             else if (what == "friends")
                 act(UiAction::Kind::OpenFriends);
+            else if (what == "stats")
+                act(UiAction::Kind::OpenStats);
             else if (what == "loadout")
                 act(UiAction::Kind::OpenLoadout);
             else if (what == "leave")
@@ -777,7 +856,7 @@ bool Ui::init(render::Renderer& renderer, const std::filesystem::path& dataDir, 
 
     m->context = Rml::CreateContext("main", {1280, 720});
     if (!m->context || !m->bindHud() || !m->bindLoadout() || !m->bindMenu() || !m->bindGameMenu() ||
-        !m->bindRooms() || !m->bindFriends()) {
+        !m->bindRooms() || !m->bindFriends() || !m->bindStats()) {
         *error = "cannot create the UI context";
         return false;
     }
@@ -789,8 +868,9 @@ bool Ui::init(render::Renderer& renderer, const std::filesystem::path& dataDir, 
     m->roomsDoc = m->context->LoadDocument((uiDir / "rooms.rml").generic_string());
     m->chatDoc = m->context->LoadDocument((uiDir / "chat.rml").generic_string());
     m->friendsDoc = m->context->LoadDocument((uiDir / "friends.rml").generic_string());
+    m->statsDoc = m->context->LoadDocument((uiDir / "stats.rml").generic_string());
     if (!m->hudDoc || !m->loadoutDoc || !m->menuDoc || !m->gameMenuDoc || !m->roomsDoc || !m->chatDoc ||
-        !m->friendsDoc) {
+        !m->friendsDoc || !m->statsDoc) {
         *error = "cannot load the documents in data/ui/";
         return false;
     }
@@ -841,6 +921,9 @@ bool Ui::handleEvent(SDL_Event& event)
                 closeChat();
             } else if (loadoutOpen()) {
                 closeLoadout();
+            } else if (statsOpen()) {
+                hideStats();
+                m->act(UiAction::Kind::StatsClosed);
             } else if (friendsOpen()) {
                 hideFriends();
                 m->act(UiAction::Kind::FriendsClosed);
@@ -858,7 +941,7 @@ bool Ui::handleEvent(SDL_Event& event)
             return true;
         }
         if ((event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) && mainMenuOpen() && !loadoutOpen() &&
-            !friendsOpen()) {
+            !friendsOpen() && !statsOpen()) {
             RmlSDL::InputEventHandler(m->context, m->window, event); // the field's last edit first
             m->connectFromMenu();
             return true;
@@ -923,7 +1006,17 @@ void Ui::update(float dt, const HudState& hud)
     for (const HudTeam& t : match.teams)
         m->teams.push_back({t.name, cssColor(t.color), t.score, t.mine, t.flag});
     auto toRow = [](const HudScoreRow& r) {
-        return ScoreRow{r.name,   r.team, cssColor(r.color), r.score, r.kills, r.deaths, r.captures, r.me, r.carrier,
+        return ScoreRow{r.name,
+                        r.rankTier > 0 ? rankTierName(r.rankTier) : "",
+                        cssColor(rankTierColor(r.rankTier)),
+                        r.team,
+                        cssColor(r.color),
+                        r.score,
+                        r.kills,
+                        r.deaths,
+                        r.captures,
+                        r.me,
+                        r.carrier,
                         r.alive};
     };
     m->board.clear();
@@ -1219,6 +1312,65 @@ void Ui::setFriends(const FriendsState& s)
     m->friendsModel.DirtyVariable("note_bad");
 }
 
+const char* rankTierName(int tier)
+{
+    static constexpr const char* kNames[] = {"Unranked", "Bronze", "Silver", "Gold", "Platinum", "Diamond"};
+    return kNames[std::clamp(tier, 0, 5)];
+}
+
+glm::vec3 rankTierColor(int tier)
+{
+    static constexpr glm::vec3 kColors[] = {{0.55f, 0.6f, 0.64f}, {0.79f, 0.54f, 0.32f}, {0.76f, 0.8f, 0.83f},
+                                            {0.94f, 0.78f, 0.29f}, {0.44f, 0.84f, 0.79f}, {0.56f, 0.72f, 1.0f}};
+    return kColors[std::clamp(tier, 0, 5)];
+}
+
+void Ui::showStats()
+{
+    m->statsModel.DirtyAllVariables();
+    m->statsDoc->Show(Rml::ModalFlag::Modal);
+}
+
+void Ui::hideStats()
+{
+    m->statsDoc->Hide();
+}
+
+bool Ui::statsOpen() const
+{
+    return m->statsDoc && m->statsDoc->IsVisible();
+}
+
+void Ui::setStats(const StatsState& s)
+{
+    m->statsLoading = s.loading;
+    m->seasons.assign(s.seasons.begin(), s.seasons.end());
+    m->season = s.season;
+    m->seasonInfo = s.seasonInfo;
+    m->hasMine = s.hasMine;
+    m->tierName = rankTierName(s.tier);
+    m->tierColor = cssColor(rankTierColor(s.tier));
+    m->headline = s.headline;
+    m->placement = s.placement;
+    m->mine.clear();
+    for (const StatsLine& l : s.mine)
+        m->mine.push_back({l.label, l.value});
+    m->leaders.clear();
+    for (const StatsLeaderRow& r : s.leaders)
+        m->leaders.push_back({std::to_string(r.place), r.name, rankTierName(r.tier), cssColor(rankTierColor(r.tier)), r.rating,
+                              r.matches, r.wins, r.mine});
+    m->statsNote = s.note;
+    m->statsNoteBad = s.noteBad;
+    m->statsModel.DirtyAllVariables();
+}
+
+void Ui::setStatsAvailable(bool available)
+{
+    m->statsAvailable = available;
+    m->gameMenuModel.DirtyVariable("stats_available");
+    m->menuModel.DirtyVariable("stats_available");
+}
+
 void Ui::setFriendsAvailable(bool available)
 {
     m->friendsAvailable = available;
@@ -1227,7 +1379,8 @@ void Ui::setFriendsAvailable(bool available)
 
 bool Ui::overlayOpen() const
 {
-    return loadoutOpen() || mainMenuOpen() || gameMenuOpen() || roomsOpen() || chatOpen() || friendsOpen();
+    return loadoutOpen() || mainMenuOpen() || gameMenuOpen() || roomsOpen() || chatOpen() || friendsOpen() ||
+           statsOpen();
 }
 
 std::vector<UiAction> Ui::takeActions()

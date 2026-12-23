@@ -453,6 +453,7 @@ void Game::startCentral()
     };
     m_central = std::make_unique<online::CentralClient>(std::move(config));
     m_central->start();
+    m_ui.setStatsAvailable(true);
     if (!m_options.claimServer.empty())
         m_central->claimServer(m_options.claimServer); // after the saved sign-in is resumed
     m_account.enabled = true;
@@ -556,6 +557,10 @@ void Game::pollCentral()
         case online::CentralEvent::Kind::FriendNotice:
         case online::CentralEvent::Kind::Social:
             onFriendsEvent(e);
+            break;
+        case online::CentralEvent::Kind::Stats:
+        case online::CentralEvent::Kind::StatsFailed:
+            onStatsEvent(e);
             break;
         }
     }
@@ -1810,6 +1815,11 @@ void Game::handleUiActions()
         case ui::UiAction::Kind::FriendAppearOffline:
             handleFriendAction(a);
             break;
+        case ui::UiAction::Kind::OpenStats:
+        case ui::UiAction::Kind::StatsClosed:
+        case ui::UiAction::Kind::StatsSeason:
+            handleStatsAction(a);
+            break;
         case ui::UiAction::Kind::OpenLoadout:
             toggleLoadoutScreen();
             break;
@@ -2461,6 +2471,7 @@ void Game::fillMatchHud(const game::ClientView& view, const sim::Tank& player)
             row.me = t->id == player.id;
             row.carrier = carrying(t->id);
             row.alive = t->alive;
+            row.rankTier = t->rankTier;
             h.rows.push_back(std::move(row));
         }
         // The compact list: the leaders, and always your own row.

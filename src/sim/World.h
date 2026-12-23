@@ -102,6 +102,7 @@ struct Tank {
     std::uint32_t id = 0;
     int team = 0;
     std::string name; // player or bot name (set by the server)
+    std::uint8_t rankTier = 0; // the player's season rank tier (0 = none; 1 Bronze ... 5 Diamond)
 
     // Match statistics.
     int score = 0;
@@ -389,6 +390,7 @@ public:
     [[nodiscard]] int moverOfEntity(std::size_t entityIndex) const;
 
     void setTankName(std::uint32_t id, std::string name);
+    void setTankRankTier(std::uint32_t id, std::uint8_t tier);
     void setTankBot(std::uint32_t id, bool bot);
 
     // Scripts (server side): the room's rules as node-graph programs, run in

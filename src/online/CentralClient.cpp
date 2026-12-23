@@ -516,6 +516,69 @@ FriendInfo friendOf(const nlohmann::json& f)
 
 } // namespace
 
+void CentralClient::fetchStats(const std::string& season)
+{
+    post([this, season] { doStats(season); });
+}
+
+void CentralClient::doStats(const std::string& wanted)
+{
+    const auto failed = [&](const char* why) { emit({CentralEvent::Kind::StatsFailed, why, {}, {}}); };
+    CentralEvent event{CentralEvent::Kind::Stats, {}, {}, {}};
+    StatsView& view = event.stats;
+    try {
+        const auto seasons = m_http->get(m_config.serviceUrl + "/stats/seasons");
+        if (seasons->statusCode != 200)
+            return failed("Can't get the seasons from the account service");
+        const auto json = nlohmann::json::parse(seasons->body);
+        view.current = json.at("current").get<std::string>();
+        view.currentEnds = json.value("current_ends", 0LL);
+        for (const auto& s : json.at("seasons"))
+            view.seasons.push_back(s.get<std::string>());
+        // Only seasons the service named go into the address.
+        view.season = std::find(view.seasons.begin(), view.seasons.end(), wanted) != view.seasons.end() ? wanted
+                                                                                                         : view.current;
+
+        const auto board = m_http->get(m_config.serviceUrl + "/stats/leaderboard?limit=100&season=" + view.season);
+        if (board->statusCode != 200)
+            return failed("Can't get the leaderboard from the account service");
+        const auto b = nlohmann::json::parse(board->body);
+        view.ranked = b.value("total", 0LL);
+        for (const auto& e : b.at("entries"))
+            view.leaders.push_back({e.at("place").get<long long>(), e.at("account_id").get<std::int64_t>(),
+                                    e.at("name").get<std::string>(), e.value("tier", "unranked"),
+                                    e.value("rating", 0), e.value("matches", 0), e.value("wins", 0)});
+
+        if (m_signedIn) {
+            const auto me = requestAuthorized("GET", "/stats/me?season=" + view.season, "");
+            if (me->statusCode == 200) {
+                const auto m = nlohmann::json::parse(me->body);
+                SeasonStats s;
+                s.season = view.season;
+                s.tier = m.value("tier", "unranked");
+                s.rating = m.value("rating", 1000);
+                s.peak = m.value("peak", 1000);
+                if (m.contains("place") && m["place"].is_number_integer())
+                    s.place = m["place"].get<long long>();
+                s.matches = m.value("matches", 0);
+                s.wins = m.value("wins", 0);
+                s.losses = m.value("losses", 0);
+                s.draws = m.value("draws", 0);
+                s.kills = m.value("kills", 0);
+                s.deaths = m.value("deaths", 0);
+                s.captures = m.value("captures", 0);
+                s.score = m.value("score", 0LL);
+                s.minutes = m.value("minutes", 0);
+                s.placementLeft = m.value("placement_left", 0);
+                view.mine = s;
+            }
+        }
+    } catch (const nlohmann::json::exception&) {
+        return failed("The account service sent something unexpected");
+    }
+    emit(std::move(event));
+}
+
 void CentralClient::doFriends()
 {
     if (!m_signedIn)

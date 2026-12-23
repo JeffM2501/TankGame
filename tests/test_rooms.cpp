@@ -12,6 +12,7 @@
 #include "sim/SimConfig.h"
 
 #include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
 #include <sodium.h>
 
 #include <algorithm>
@@ -1098,4 +1099,96 @@ TEST_CASE("The seasonal DM list: seasons, and its file")
     std::ofstream(file) << R"({"season": "x", "heard_from": {"7": ["not a number"]}})";
     CHECK_FALSE(loadDmContacts(file, &error));
     std::filesystem::remove(file);
+}
+
+TEST_CASE("Finished matches are reported with each signed-in player's part, and rank tiers reach the tanks")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    ServerConfig config;
+    RoomSpec quick;
+    quick.name = "Quick";
+    quick.mode = sim::GameMode::FreeForAll;
+    quick.timeLimit = 31.0f; // the service takes matches of 30 s or more
+    quick.scoreLimit = 0;
+    quick.bots = 1;
+    config.rooms = {quick};
+    REQUIRE_MESSAGE(rooms.configure(config, &error), error);
+    TicketedServer server(rooms);
+    auto ann = ticketed(rooms, server, 1, 101, "Ann", "Quick");
+    auto bo = ticketed(rooms, server, 2, 102, "Bo", "Quick");
+    std::vector<Player*> all = {ann.get(), bo.get()};
+    pump(rooms, all, 2);
+    REQUIRE(bo->session.state() == ClientSession::State::Playing);
+    const auto accounts = rooms.accounts();
+    CHECK(std::set<std::int64_t>(accounts.begin(), accounts.end()) == std::set<std::int64_t>{101, 102});
+
+    // Rank tiers from the account service show on the players' tanks, and
+    // reach the clients.
+    rooms.setRankTiers({{102, 3}});
+    pump(rooms, all, 12);
+    const HostedRoom& room = *rooms.findRoom("Quick");
+    const auto tierOf = [&](std::uint32_t clientId) {
+        return room.room().world().findTank(room.room().tankOf(clientId))->rankTier;
+    };
+    CHECK(tierOf(1) == 0);
+    CHECK(tierOf(2) == 3);
+    const auto view = bo->session.view(1.0f);
+    const auto mine = std::find_if(view.tanks.begin(), view.tanks.end(),
+                                   [&](const sim::Tank& t) { return t.id == bo->session.localTankId(); });
+    REQUIRE(mine != view.tanks.end());
+    CHECK(mine->rankTier == 3);
+    rooms.setRankTiers({{101, 4}}); // each set replaces the last
+    pump(rooms, all);
+    CHECK(tierOf(1) == 4);
+    CHECK(tierOf(2) == 0);
+
+    // Bo drops out for five seconds and comes back on a new connection.
+    pump(rooms, all, 600);
+    rooms.onDisconnect(2);
+    all = {ann.get()};
+    pump(rooms, all, 300);
+    auto bo2 = ticketed(rooms, server, 3, 102, "Bo", "Quick");
+    all = {ann.get(), bo2.get()};
+    pump(rooms, all, 2);
+    REQUIRE(bo2->session.state() == ClientSession::State::Playing);
+    CHECK(rooms.takeResults().empty());
+
+    // The match runs out.
+    std::vector<MatchResult> results;
+    for (int i = 0; i < 2000 && results.empty(); ++i) {
+        pump(rooms, all);
+        results = rooms.takeResults();
+    }
+    REQUIRE(results.size() == 1);
+    const MatchResult& r = results[0];
+    CHECK(r.room == "Quick");
+    CHECK(r.mode == "ffa");
+    CHECK(r.teams == 1);
+    CHECK(r.teamScores.size() == 1);
+    CHECK(r.duration == doctest::Approx(31.0).epsilon(0.01));
+    REQUIRE(r.players.size() == 2); // the bot isn't in it
+    const auto& annPart = r.players[0].accountId == 101 ? r.players[0] : r.players[1];
+    const auto& boPart = r.players[0].accountId == 102 ? r.players[0] : r.players[1];
+    CHECK(annPart.name == "Ann");
+    CHECK(annPart.seconds == doctest::Approx(r.duration).epsilon(0.02));
+    CHECK(boPart.seconds == doctest::Approx(r.duration - 5.0).epsilon(0.05)); // one entry, both connections
+    CHECK(boPart.ticketId != std::array<std::uint8_t, 16>{});
+
+    // The next match starts from nothing; a match with one signed-in player isn't reported.
+    rooms.onDisconnect(3);
+    all = {ann.get()};
+    for (int i = 0; i < 2700; ++i)
+        pump(rooms, all);
+    CHECK(rooms.takeResults().empty());
+
+    // As the account service reads it.
+    const std::array<std::uint8_t, 16> reportId{1, 2, 3};
+    const auto json = nlohmann::json::parse(matchReportJson(r, reportId, 1'900'000'000));
+    CHECK(json.at("report_id") == "01020300000000000000000000000000");
+    CHECK(json.at("mode") == "ffa");
+    CHECK(json.at("ended") == 1'900'000'000);
+    CHECK(json.at("players").size() == 2);
+    CHECK(json.at("players")[0].at("ticket_id").get<std::string>().size() == 32);
+    CHECK(json.at("team_scores").size() == 1);
 }

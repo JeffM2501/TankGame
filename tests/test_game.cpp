@@ -70,6 +70,8 @@ void checkSameTanks(const std::vector<sim::Tank>& a, const std::vector<sim::Tank
         CHECK(a[i].active == b[i].active);
         CHECK(a[i].stats.maxHitPoints == b[i].stats.maxHitPoints);
         CHECK(a[i].team == b[i].team);
+        CHECK(a[i].name == b[i].name);
+        CHECK(a[i].rankTier == b[i].rankTier);
         CHECK(a[i].position == b[i].position);
         CHECK(a[i].velocity == b[i].velocity);
         CHECK(a[i].hullYaw == b[i].hullYaw);
@@ -181,6 +183,8 @@ TEST_CASE("Snapshots round-trip, full and delta")
     const std::uint32_t b = world.addTank("heavy", "blaster", 1);
     REQUIRE(a != 0);
     REQUIRE(b != 0);
+    world.setTankName(b, "Bert");
+    world.setTankRankTier(b, 4); // rank tiers travel with the name
 
     sim::TankInput drive;
     drive.forward = 1.0f;
@@ -199,6 +203,7 @@ TEST_CASE("Snapshots round-trip, full and delta")
         world.step(kDt);
     }
     auto events = world.events();
+    world.setTankRankTier(a, 2); // and their changes, in deltas
     const WorldSnapshot second = captureSnapshot(world, events);
     REQUIRE_FALSE(second.projectiles.empty());
     REQUIRE(second.targets != first.targets);

@@ -6,7 +6,7 @@
 namespace tg::net {
 
 inline constexpr std::uint16_t kDefaultPort = 27650;
-inline constexpr std::uint32_t kProtocolVersion = 16;
+inline constexpr std::uint32_t kProtocolVersion = 17;
 
 // ENet channels.
 inline constexpr std::uint8_t kChannelReliable = 0;

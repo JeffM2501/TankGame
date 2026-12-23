@@ -44,6 +44,9 @@ public sealed class CentralOptions
     public int SocialMessagesPer10Seconds { get; set; } = 40; // anything on the friends socket
     public int FriendChatBurst { get; set; } = 5;             // friends chat: this many at once,
     public double FriendChatPerSecond { get; set; } = 1;      // then this many a second
+    // Results and ranks (Phase 9 milestone 6).
+    public int PlacementMatches { get; set; } = 5;       // matches before a player is ranked
+    public int StatsRequestsPerMinute { get; set; } = 120; // stats and leaderboard requests from one address
     // Development and tests only (refused elsewhere, like FakeProvider):
     // approve servers as soon as they are claimed, and let them be on
     // private or loopback addresses.

@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 using TankGame.Central;
 
 // The TankGame central service (Phase 9): accounts and signing in, game
-// servers, the server list, join tickets, friends and friends chat so far.
+// servers, the server list, join tickets, friends and friends chat, and
+// match results, season stats and ranks.
 // docs/CENTRAL_SERVICES.md describes the whole design.
 
 var builder = WebApplication.CreateBuilder(args);
@@ -44,6 +45,7 @@ builder.Services.AddSingleton<ServerStore>();
 builder.Services.AddSingleton<TicketKeys>();
 builder.Services.AddSingleton<SocialStore>();
 builder.Services.AddSingleton<SocialHub>();
+builder.Services.AddSingleton<ResultStore>();
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton(sp =>
 {
@@ -111,6 +113,14 @@ builder.Services.AddRateLimiter(o =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0,
         }));
+    o.AddPolicy("stats", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = options.StatsRequestsPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+        }));
     o.AddPolicy("joins", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
@@ -139,6 +149,7 @@ SignIn.Map(app, fakeAllowed && options.FakeProvider);
 AccountApi.Map(app);
 ServerApi.Map(app);
 SocialApi.Map(app);
+StatsApi.Map(app);
 
 app.Run();
 
@@ -148,7 +159,8 @@ public partial class Program;
 namespace TankGame.Central
 {
     // Drops expired sign-ins, codes and tokens every ten minutes.
-    internal sealed class CleanUp(AccountStore store, SocialStore social, ILogger<CleanUp> logger) : BackgroundService
+    internal sealed class CleanUp(AccountStore store, SocialStore social, ResultStore results, ILogger<CleanUp> logger)
+        : BackgroundService
     {
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
@@ -159,6 +171,7 @@ namespace TankGame.Central
                 {
                     await store.CleanUpAsync(stoppingToken);
                     await social.CleanUpAsync(stoppingToken);
+                    await results.CleanUpAsync(stoppingToken);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {

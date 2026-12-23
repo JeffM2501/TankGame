@@ -3,24 +3,29 @@
 // A game server's link to the central service (Phase 9 milestone 4): it
 // applies with its key at every start (printing a claim code for its owner
 // the first time), sends signed heartbeats that keep it in the server list,
-// and fetches the keys join tickets are signed with. docs/CENTRAL_SERVICES.md,
+// and fetches the keys join tickets are signed with. Milestone 6 adds match
+// results (signed, retried for a while) and players' rank tiers, which come
+// back in heartbeat replies. docs/CENTRAL_SERVICES.md,
 // "Game servers", has the flow; services/central has the other side.
 //
-// Everything runs on one worker thread (the TLS build has no threading);
-// the game loop hands it the latest figures and takes the keys.
+// Everything runs on one worker thread; the game loop hands it the latest
+// figures and results and takes the keys and tiers.
 
 #include "net/Secure.h"
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace tg::online {
@@ -34,6 +39,7 @@ struct RoomFigures {
 struct ServerFigures {
     int players = 0, maxPlayers = 0;
     std::vector<RoomFigures> rooms;
+    std::vector<std::int64_t> accounts; // the signed-in players: the reply has their rank tiers
 };
 
 class ServerCentral {
@@ -61,6 +67,15 @@ public:
     void wantKeys();
     // New ticket keys, when they changed since the last call.
     [[nodiscard]] std::optional<std::map<std::uint32_t, net::PublicKey>> takeKeys();
+    // A finished match (JSON, game::matchReportJson), sent signed; retried
+    // while the service can't be reached, for up to ten minutes.
+    void reportResult(std::string body);
+    // The players' rank tiers from the latest heartbeat reply, if new.
+    [[nodiscard]] std::optional<std::map<std::int64_t, std::uint8_t>> takeTiers()
+    {
+        const std::lock_guard lock(m_mutex);
+        return std::exchange(m_tiers, std::nullopt);
+    }
     // Whether the service lists this server (approved, address proved, heard from).
     [[nodiscard]] bool listed() const { return m_listed; }
     // The claim code from the last application, if the service gave one.
@@ -85,7 +100,13 @@ private:
     bool apply();
     void heartbeat();
     void fetchKeys();
+    void sendResults();
     long long nextTime();
+
+    struct PendingResult {
+        std::string body;
+        std::chrono::steady_clock::time_point first, next;
+    };
 
     Config m_config;
     std::string m_keyHex;
@@ -96,6 +117,10 @@ private:
     bool m_quit = false;
     bool m_keysWanted = true;
     ServerFigures m_figures;
+    bool m_beatSoon = false;                // the signed-in players changed: their tiers are wanted
+    std::vector<std::int64_t> m_beatAccounts; // as last sent
+    std::deque<PendingResult> m_results;
+    std::optional<std::map<std::int64_t, std::uint8_t>> m_tiers;
     std::optional<std::map<std::uint32_t, net::PublicKey>> m_newKeys;
     std::map<std::uint32_t, net::PublicKey> m_keys; // worker thread
     std::string m_lastStatus;                        // worker thread: logged when it changes

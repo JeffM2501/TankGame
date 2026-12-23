@@ -27,7 +27,11 @@ through Npgsql and plain SQL.
 | `GET /tickets/keys` | The ticket-signing public keys game servers check tickets with |
 | `POST /servers/apply` | Signed by the server: name, host, port. A new key gets a claim code |
 | `POST /servers/claim` | Bearer. `{"code": "..."}`: the account owns that server |
-| `POST /servers/heartbeat` | Signed by the server: rooms and players. Proves the address first if needed. The reply has the `season` and `season_ends` |
+| `POST /servers/heartbeat` | Signed by the server: rooms, players and the signed-in `accounts`. Proves the address first if needed. The reply has the `season`, `season_ends` and those players' rank `tiers` |
+| `POST /servers/results` | Signed by an approved server: a finished match's result (`docs/CENTRAL_SERVICES.md`, Seasons). Answers `counted`, `not_counted` or `duplicate`; `422` if implausible |
+| `GET /stats/seasons` | The current season, when it ends, and the seasons with ranks |
+| `GET /stats/leaderboard` | `season`, `offset`, `limit` (at most 100): places, ratings and tiers |
+| `GET /stats/me` | Bearer. `season`: your rating, tier, place and totals |
 | `GET /friends` | Bearer. Friends with presence, requests in and out, blocks, and `appear_offline` |
 | `POST /friends/requests` | Bearer. `{"name": "..."}`: a friend request (20 an hour); asking someone who asked you makes you friends |
 | `POST /friends/accept` | Bearer. `{"account_id": N}` |
@@ -99,7 +103,8 @@ dotnet run --project TankGame.Central.Admin -- --db "Host=127.0.0.1;Database=tan
 | Command | What |
 |---|---|
 | `servers [STATUS]` | Servers, or those `unclaimed`, `pending`, `approved`, `refused` or `revoked` |
-| `approve ID`, `refuse ID`, `revoke ID` | Decide on a claimed server; revoking delists it and stops its tickets |
+| `approve ID`, `refuse ID`, `revoke ID` | Decide on a claimed server; revoking delists it, stops its tickets and takes its results out of the ranks (approving puts them back) |
+| `recalculate SEASON` | Replays a season's ranks (`2026-Q4`) from the stored results |
 | `official ID on\|off` | Mark an official server |
 | `rotate-ticket-key` | A new ticket-signing key; the old one stays published for 10 minutes |
 

@@ -14,7 +14,7 @@ public sealed record ServerRow(long Id, byte[] PublicKey, long? OwnerAccountId, 
 
 // What a game server says about itself in a heartbeat.
 public sealed record RoomInfo(string? Name, string? Map, string? Mode, int Players, int MaxPlayers);
-public sealed record Heartbeat(int Players, int MaxPlayers, List<RoomInfo>? Rooms);
+public sealed record Heartbeat(int Players, int MaxPlayers, List<RoomInfo>? Rooms, List<long>? Accounts = null);
 
 public sealed class ServerStore(Database db, CentralOptions options)
 {

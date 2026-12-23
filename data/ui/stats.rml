@@ -1,0 +1,93 @@
+<rml>
+<head>
+    <title>Stats</title>
+    <link type="text/rcss" href="base.rcss"/>
+    <style>
+        body { background-color: #05090cb0; }
+        #window {
+            position: absolute; left: 50%; top: 50%; width: 940dp; height: 600dp;
+            margin-left: -470dp; margin-top: -300dp; display: flex; flex-direction: column;
+        }
+        #header { display: flex; align-items: center; margin-bottom: 6dp; }
+        #header h1 { flex: 1; }
+        #seasons { display: flex; flex-wrap: wrap; margin-bottom: 4dp; }
+        #seasons .btn { font-size: 13dp; padding: 3dp 10dp; margin: 0 6dp 6dp 0; }
+        #season-info { font-size: 13dp; margin-bottom: 10dp; }
+        #columns { display: flex; flex: 1; min-height: 0; }
+        #mine { width: 300dp; margin-right: 18dp; padding: 14dp 16dp; background-color: #1b2731; border-radius: 6dp; }
+        #mine .tier { font-size: 30dp; font-weight: bold; }
+        #mine .headline { font-size: 16dp; margin: 4dp 0 12dp 0; }
+        .stat { display: flex; font-size: 15dp; margin-bottom: 5dp; }
+        .stat .label { flex: 1; color: #9fb4c4; }
+        #mine .placement { font-size: 13dp; margin-top: 12dp; }
+        #board { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+        #rows { flex: 1; overflow-y: auto; }
+        .lrow { display: flex; height: 24dp; align-items: center; font-size: 14dp; padding: 0 6dp; }
+        .lrow.head { color: #93a0aa; font-size: 12dp; font-weight: bold; border-bottom: 1dp #2c3d4a; margin-bottom: 4dp; }
+        .lrow.mine { background-color: #24415c; border-radius: 4dp; }
+        .cplace { width: 52dp; text-align: right; padding-right: 12dp; color: #93a0aa; }
+        .cname { flex: 1; white-space: nowrap; overflow: hidden; }
+        .ctier { width: 90dp; font-weight: bold; }
+        .cnum { width: 70dp; text-align: right; }
+        .empty { color: #6b757e; margin-top: 30dp; text-align: center; }
+        #footer { display: flex; align-items: center; margin-top: 10dp; }
+        #footer .note { flex: 1; font-size: 14dp; }
+        scrollbarvertical { width: 8dp; margin-left: 4dp; }
+        scrollbarvertical slidertrack { background-color: #0f161c; border-radius: 4dp; }
+        scrollbarvertical sliderbar { background-color: #3a4c5a; border-radius: 4dp; min-height: 24dp; }
+        scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0; height: 0; }
+    </style>
+</head>
+<body data-model="stats">
+<div id="window" class="panel">
+    <div id="header">
+        <h1>Stats</h1>
+        <span class="dim" data-if="loading">Loading...</span>
+    </div>
+    <div id="seasons">
+        <div data-for="s : seasons" class="btn" data-class-primary="s == season" data-event-click="pick_season(s)">{{ s }}</div>
+    </div>
+    <div id="season-info" class="dim">{{ season_info }}</div>
+    <div id="columns">
+        <div id="mine">
+            <div data-if="has_mine">
+                <div class="tier" data-style-color="tier_color">{{ tier_name }}</div>
+                <div class="headline">{{ headline }}</div>
+                <div data-for="r : mine" class="stat">
+                    <div class="label">{{ r.label }}</div>
+                    <div>{{ r.value }}</div>
+                </div>
+                <div class="placement dim">{{ placement }}</div>
+            </div>
+            <div data-if="!has_mine" class="dim">Sign in from the main menu to see your own stats. Matches on
+                listed servers with two or more signed-in players count.</div>
+        </div>
+        <div id="board">
+            <div class="lrow head">
+                <div class="cplace">#</div>
+                <div class="cname">Player</div>
+                <div class="ctier">Tier</div>
+                <div class="cnum">Rating</div>
+                <div class="cnum">Matches</div>
+                <div class="cnum">Wins</div>
+            </div>
+            <div id="rows">
+                <div data-for="r : leaders" class="lrow" data-class-mine="r.mine">
+                    <div class="cplace">{{ r.place }}</div>
+                    <div class="cname">{{ r.name }}</div>
+                    <div class="ctier" data-style-color="r.tier_color">{{ r.tier }}</div>
+                    <div class="cnum">{{ r.rating }}</div>
+                    <div class="cnum">{{ r.matches }}</div>
+                    <div class="cnum">{{ r.wins }}</div>
+                </div>
+                <div class="empty" data-if="leaders.size == 0 && !loading">Nobody is ranked this season yet</div>
+            </div>
+        </div>
+    </div>
+    <div id="footer">
+        <div class="note"><span data-class-bad="note_bad" data-class-dim="!note_bad">{{ note }}</span></div>
+        <div class="btn primary" data-event-click="close()">Close</div>
+    </div>
+</div>
+</body>
+</rml>

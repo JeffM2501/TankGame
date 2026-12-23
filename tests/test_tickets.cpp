@@ -1,6 +1,7 @@
 // Phase 9 milestone 4: join tickets, the address proof, and game servers
 // that only let in players the central service vouches for.
 
+#include "core/Log.h"
 #include "core/Paths.h"
 #include "game/Protocol.h"
 #include "game/RoomManager.h"
@@ -367,6 +368,7 @@ online::CentralClient::Config fakeBrowserConfig(const std::string& central, cons
         static std::mutex mutex; // two players may sign in at once
         const std::lock_guard lock(mutex);
         browsers.emplace_back([url, central, login] {
+          try {
             ix::HttpClient http;
             auto args = http.createRequest();
             args->followRedirects = false;
@@ -386,6 +388,9 @@ online::CentralClient::Config fakeBrowserConfig(const std::string& central, cons
             args->extraHeaders.clear();
             const auto loopback = location(http.get(callback, args)); // our callback -> the game's loopback
             http.get(loopback, args);
+          } catch (const std::exception& e) {
+            TG_WARN("the stand-in browser gave up: {}", e.what()); // the test then fails, rather than crashing
+          }
         });
         return true;
     };
@@ -601,6 +606,22 @@ TEST_CASE("Friends over the account service: requests, presence and chat, agains
     bertAccount = find(b, kind(online::CentralEvent::Kind::SignedIn))->account;
     // Both sockets open.
     REQUIRE(pump([&] { return anna.socialOpen() && bert.socialOpen(); }, 10));
+
+    // Stats: the season list, the leaderboard and Anna's own (no matches yet).
+    anna.fetchStats();
+    REQUIRE(pump([&] { return find(a, kind(online::CentralEvent::Kind::Stats)) != nullptr; }, 10));
+    const online::StatsView stats = find(a, kind(online::CentralEvent::Kind::Stats))->stats; // a copy: `a` is cleared below
+    CHECK(stats.season == stats.current);
+    CHECK(stats.current.size() == 7);
+    CHECK(stats.currentEnds > 0);
+    REQUIRE(stats.mine);
+    CHECK(stats.mine->matches == 0);
+    CHECK(stats.mine->tier == "unranked");
+    CHECK(stats.mine->placementLeft == 5);
+    anna.fetchStats("1999-Q1"); // a season it doesn't list: the current one
+    a.clear();
+    REQUIRE(pump([&] { return find(a, kind(online::CentralEvent::Kind::Stats)) != nullptr; }, 10));
+    CHECK(find(a, kind(online::CentralEvent::Kind::Stats))->stats.season == stats.current);
 
     // Anna asks; Bert hears of it and accepts.
     anna.requestFriend(bertAccount.displayName);

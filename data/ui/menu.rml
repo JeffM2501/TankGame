@@ -55,6 +55,9 @@
         <div data-if="account_waiting">
             <div class="btn" data-event-click="cancel_sign_in()">Cancel sign-in</div>
         </div>
+        <div data-if="stats_available && !account_waiting">
+            <div class="btn" data-event-click="open_stats()">Stats and leaderboards</div>
+        </div>
         <div class="note" data-class-bad="account_note_bad" data-class-dim="!account_note_bad">{{ account_note }}</div>
     </div>
     <div id="columns">

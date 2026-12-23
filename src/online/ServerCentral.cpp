@@ -6,6 +6,8 @@
 #include <nlohmann/json.hpp>
 #include <sodium.h>
 
+#include <algorithm>
+#include <charconv>
 #include <chrono>
 
 namespace tg::online {
@@ -71,8 +73,26 @@ void ServerCentral::start()
 
 void ServerCentral::setFigures(ServerFigures figures)
 {
-    const std::lock_guard lock(m_mutex);
-    m_figures = std::move(figures);
+    std::sort(figures.accounts.begin(), figures.accounts.end());
+    {
+        const std::lock_guard lock(m_mutex);
+        if (figures.accounts != m_beatAccounts)
+            m_beatSoon = true;
+        m_figures = std::move(figures);
+    }
+    m_wake.notify_all();
+}
+
+void ServerCentral::reportResult(std::string body)
+{
+    {
+        const std::lock_guard lock(m_mutex);
+        const auto now = std::chrono::steady_clock::now();
+        m_results.push_back({std::move(body), now, now});
+        while (m_results.size() > 200)
+            m_results.pop_front(); // the service has been away a long time
+    }
+    m_wake.notify_all();
 }
 
 void ServerCentral::wantKeys()
@@ -107,15 +127,29 @@ void ServerCentral::run()
     auto nextBeat = Clock::now();
     auto nextKeys = Clock::now();
     auto nextApply = Clock::now();
+    auto lastBeat = Clock::now() - std::chrono::hours(1);
+    constexpr auto kSoonest = std::chrono::seconds(5); // between heartbeats asked for early
     for (;;) {
         bool keysWanted = false;
+        bool resultsDue = false;
         {
             std::unique_lock lock(m_mutex);
-            const auto until = applied ? std::min(nextBeat, nextKeys) : std::min(nextApply, nextKeys);
-            m_wake.wait_until(lock, until, [&] { return m_quit || m_keysWanted; });
+            auto until = applied ? std::min(nextBeat, nextKeys) : std::min(nextApply, nextKeys);
+            if (applied && m_beatSoon)
+                until = std::min(until, lastBeat + kSoonest);
+            if (applied && !m_results.empty())
+                until = std::min(until, m_results.front().next);
+            m_wake.wait_until(lock, until, [&] {
+                const auto now = Clock::now();
+                return m_quit || m_keysWanted || (applied && m_beatSoon && now >= lastBeat + kSoonest) ||
+                       (applied && !m_results.empty() && now >= m_results.front().next);
+            });
             if (m_quit)
                 return;
             keysWanted = std::exchange(m_keysWanted, false);
+            if (applied && m_beatSoon && Clock::now() >= lastBeat + kSoonest)
+                nextBeat = Clock::now();
+            resultsDue = applied && !m_results.empty() && Clock::now() >= m_results.front().next;
         }
         const auto now = Clock::now();
         if (keysWanted || now >= nextKeys) {
@@ -127,7 +161,10 @@ void ServerCentral::run()
             nextApply = now + std::chrono::seconds(60); // the service may be down: try again
             nextBeat = now;
         }
+        if (resultsDue)
+            sendResults();
         if (applied && Clock::now() >= nextBeat) {
+            lastBeat = Clock::now();
             heartbeat();
             nextBeat = Clock::now() + std::chrono::milliseconds(static_cast<long long>(m_config.heartbeatSeconds * 1000.0));
             if (m_lastStatus == "unknown_server")
@@ -175,6 +212,9 @@ void ServerCentral::heartbeat()
     {
         const std::lock_guard lock(m_mutex);
         body["players"] = m_figures.players;
+        body["accounts"] = m_figures.accounts;
+        m_beatAccounts = m_figures.accounts;
+        m_beatSoon = false;
         body["max_players"] = m_figures.maxPlayers;
         body["rooms"] = nlohmann::json::array();
         for (const auto& r : m_figures.rooms)
@@ -193,9 +233,18 @@ void ServerCentral::heartbeat()
     if (m_listed) {
         try {
             const auto json = nlohmann::json::parse(response->body);
-            if (json.contains("season") && json["season"].is_string()) {
-                const std::lock_guard lock(m_mutex);
+            const std::lock_guard lock(m_mutex);
+            if (json.contains("season") && json["season"].is_string())
                 m_season = json["season"].get<std::string>();
+            if (json.contains("tiers") && json["tiers"].is_object()) {
+                std::map<std::int64_t, std::uint8_t> tiers;
+                for (const auto& [id, tier] : json["tiers"].items()) {
+                    std::int64_t account = 0;
+                    const auto parsed = std::from_chars(id.data(), id.data() + id.size(), account);
+                    if (parsed.ec == std::errc{} && tier.is_number_integer())
+                        tiers[account] = static_cast<std::uint8_t>(std::clamp(tier.get<int>(), 0, 5));
+                }
+                m_tiers = std::move(tiers);
             }
         } catch (const nlohmann::json::exception&) {
         }
@@ -221,6 +270,47 @@ void ServerCentral::heartbeat()
         TG_WARN("account service: this server's key was {}; it isn't listed and players can't join it", status);
     } else {
         TG_WARN("account service: heartbeat failed: {}", status);
+    }
+}
+
+void ServerCentral::sendResults()
+{
+    using Clock = std::chrono::steady_clock;
+    for (;;) {
+        PendingResult pending;
+        {
+            const std::lock_guard lock(m_mutex);
+            if (m_results.empty() || Clock::now() < m_results.front().next)
+                return;
+            pending = m_results.front();
+            m_results.pop_front();
+        }
+        const auto t = nextTime();
+        const auto response =
+            m_http->postSigned(m_config.serviceUrl, "/servers/results", pending.body, m_keyHex,
+                               signRequest(m_config.identity, "POST", "/servers/results", t, pending.body), t);
+        if (response->statusCode == 200) {
+            std::string result = "sent";
+            try {
+                result = nlohmann::json::parse(response->body).value("result", result);
+            } catch (const nlohmann::json::exception&) {
+            }
+            TG_INFO("account service: match result {}", result == "counted"       ? "counted for ranks"
+                                                         : result == "not_counted" ? "sent (not enough signed-in "
+                                                                                     "players for ranks)"
+                                                                                   : result);
+            continue;
+        }
+        // The service down or busy: try again in a while, for up to ten
+        // minutes (it takes results up to fifteen after the match).
+        const bool again = response->statusCode == 0 || response->statusCode == 429 || response->statusCode >= 500;
+        if (again && Clock::now() - pending.first < std::chrono::minutes(10)) {
+            pending.next = Clock::now() + std::chrono::seconds(30);
+            const std::lock_guard lock(m_mutex);
+            m_results.push_back(std::move(pending));
+            return;
+        }
+        TG_WARN("account service: match result not taken: {}", errorOf(response));
     }
 }
 

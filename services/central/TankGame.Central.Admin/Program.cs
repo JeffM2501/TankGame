@@ -8,6 +8,10 @@ using TankGame.Central;
 //   tankgame-admin [--db CONNECTION] approve|refuse|revoke SERVER_ID
 //   tankgame-admin [--db CONNECTION] official SERVER_ID on|off
 //   tankgame-admin [--db CONNECTION] rotate-ticket-key
+//   tankgame-admin [--db CONNECTION] recalculate SEASON
+//
+// Revoking a server (or approving it again) recalculates the ranks of every
+// season it has results in.
 //
 // The connection string comes from --db or TANKGAME_ADMIN_DB (passwords from
 // the PostgreSQL password file, not the command line).
@@ -26,6 +30,7 @@ if (rest.Count == 0 || connection is null)
 await using var db = new Database(connection);
 var store = new ServerStore(db, new CentralOptions());
 var cancel = CancellationToken.None;
+var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 
 switch (rest[0])
 {
@@ -59,6 +64,19 @@ case "approve" or "refuse" or "revoke" when rest.Count == 2 && long.TryParse(res
         return 1;
     }
     Console.WriteLine($"Server {id} is now {status}.");
+    if (status is ServerStore.Status.Revoked or ServerStore.Status.Approved)
+    {
+        var seasons = await ResultStore.RecalculateServerAsync(db.Source, logger, id, cancel);
+        if (seasons.Count > 0)
+            Console.WriteLine($"Ranks recalculated for {string.Join(", ", seasons)} " +
+                              $"({(status == ServerStore.Status.Revoked ? "without" : "with")} its results).");
+    }
+    return 0;
+}
+case "recalculate" when rest.Count == 2 && StatsApi.IsSeasonId(rest[1]):
+{
+    var count = await ResultStore.RecalculateAsync(db.Source, logger, rest[1], cancel);
+    Console.WriteLine($"Season {rest[1]} recalculated from {count} results.");
     return 0;
 }
 case "official" when rest.Count == 3 && long.TryParse(rest[1], out var id) && rest[2] is "on" or "off":
@@ -87,6 +105,7 @@ static int Usage()
                tankgame-admin [--db CONNECTION] approve|refuse|revoke SERVER_ID
                tankgame-admin [--db CONNECTION] official SERVER_ID on|off
                tankgame-admin [--db CONNECTION] rotate-ticket-key
+               tankgame-admin [--db CONNECTION] recalculate SEASON   (e.g. 2026-Q4)
         The connection string comes from --db or TANKGAME_ADMIN_DB, e.g.
         "Host=127.0.0.1;Database=tankgame;Username=tankgame" (password from the PostgreSQL password file).
         """);

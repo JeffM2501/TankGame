@@ -74,6 +74,7 @@ constexpr float kTimeScale = 512.0f;     // 2 ms
 constexpr std::size_t kMaxEntities = 4096;
 constexpr std::size_t kMaxIdLength = 32;
 constexpr std::size_t kMaxNameLength = 32;
+constexpr std::uint8_t kMaxRankTier = 5; // Diamond
 constexpr std::size_t kMaxFlags = 8;
 
 // Bitwise comparison: a field is "unchanged" only if it is exactly equal.
@@ -159,7 +160,7 @@ std::uint32_t tankDiff(const sim::Tank& t, const sim::Tank* b)
     if (!b)
         return kTankAll;
     std::uint32_t m = 0;
-    if (t.team != b->team || t.name != b->name || !(t.loadout == b->loadout))
+    if (t.team != b->team || t.name != b->name || t.rankTier != b->rankTier || !(t.loadout == b->loadout))
         m |= kTankIdentity;
     if (t.score != b->score || t.kills != b->kills || t.deaths != b->deaths || t.captures != b->captures)
         m |= kTankScore;
@@ -218,6 +219,7 @@ void writeTank(BinaryWriter& out, const sim::Tank& t, std::uint32_t m, const sim
     if (m & kTankIdentity) {
         out.writeVarI64(t.team);
         out.writeString(t.name.substr(0, kMaxNameLength));
+        out.writeU8(t.rankTier);
         out.writeString(t.loadout.chassis);
         out.writeString(t.loadout.main);
         out.writeString(t.loadout.alt);
@@ -285,6 +287,7 @@ bool readTank(BinaryReader& in, sim::Tank& t, std::uint32_t m, const sim::Defs& 
     if (m & kTankIdentity) {
         t.team = static_cast<int>(in.readVarI64());
         t.name = in.readString(kMaxNameLength);
+        t.rankTier = std::min<std::uint8_t>(in.readU8(), kMaxRankTier);
         sim::Loadout l;
         l.chassis = in.readString(kMaxIdLength);
         l.main = in.readString(kMaxIdLength);

@@ -244,6 +244,15 @@ private:
     bool m_friendsNoteBad = false;
     bool m_socialOpen = false;
     double m_presenceAt = -1e9;
+
+    // Stats and leaderboards (GameStats.cpp).
+    void onStatsEvent(const online::CentralEvent& e);
+    void handleStatsAction(const ui::UiAction& a);
+    void refreshStats();
+    std::optional<online::StatsView> m_stats; // as last fetched
+    std::string m_statsSeason;                // the season asked for (empty: the current one)
+    bool m_statsLoading = false;
+    std::string m_statsNote;
     std::mutex m_openUrlMutex;
     std::vector<std::string> m_openUrls; // from the central client's thread: opened on this one
     std::filesystem::path m_settingsFile;

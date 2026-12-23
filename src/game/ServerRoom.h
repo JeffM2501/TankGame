@@ -15,6 +15,7 @@
 #include "sim/Visibility.h"
 #include "sim/World.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -33,6 +34,32 @@ struct OutgoingPacket {
     bool reliable = false;
     bool disconnectAfter = false; // close the connection once this is sent
 };
+
+// A finished match, for the account service (Phase 9 milestone 6): the
+// signed-in players who were in it (bots and players without accounts
+// aren't), with their stats over the whole match and how long they played.
+struct MatchResult {
+    struct Player {
+        std::int64_t accountId = 0;
+        std::array<std::uint8_t, 16> ticketId{};
+        std::string name;
+        int team = 0;
+        int score = 0, kills = 0, deaths = 0, captures = 0;
+        double seconds = 0.0;
+    };
+    std::string room, map;
+    std::string mode; // "ffa", "tdm" or "ctf"
+    int teams = 1;
+    double duration = 0.0; // seconds played
+    std::vector<int> teamScores;
+    std::vector<Player> players;
+};
+
+// The result as the account service takes it (POST /servers/results, see
+// services/central/TankGame.Central/Results.cs): `reportId` makes a resend
+// one result; `endedUnix` is when the match ended.
+[[nodiscard]] std::string matchReportJson(const MatchResult& result, const std::array<std::uint8_t, 16>& reportId,
+                                          std::int64_t endedUnix);
 
 // How well server bots fight: reaction time, turret speed, aim error, bursts.
 enum class BotSkill { Easy, Normal, Hard };
@@ -100,6 +127,15 @@ public:
     };
     [[nodiscard]] std::vector<Member> members() const;
 
+    // Who a client is signed in as (from its join ticket): its matches are
+    // reported. Set once its Hello is in; 0 for none.
+    void setAccount(std::uint32_t clientId, std::int64_t accountId, const std::array<std::uint8_t, 16>& ticketId);
+    // Its season rank tier (0 = none), shown beside its name.
+    void setRankTier(std::uint32_t clientId, std::uint8_t tier);
+    // Matches finished since the last call that had two or more signed-in
+    // players (the account service decides whether they count).
+    [[nodiscard]] std::vector<MatchResult> takeResults() { return std::exchange(m_results, {}); }
+
 private:
     struct Client {
         std::uint32_t id = 0;
@@ -108,6 +144,9 @@ private:
         std::uint64_t welcomedTick = 0;
         sim::Loadout loadout;  // from the Hello, used on Ready
         std::string name;
+        std::int64_t accountId = 0; // signed in (join ticket), or 0
+        std::array<std::uint8_t, 16> ticketId{};
+        std::uint8_t rankTier = 0;
         // Downloads: manifest entries queued, the offset into the front one, and the send budget.
         std::deque<std::uint16_t> downloads;
         std::uint64_t downloadOffset = 0;
@@ -161,6 +200,18 @@ private:
     int pickTeam() const;
     void logMatchEvents(const std::vector<sim::SimEvent>& events);
     void sendHudMessages();
+    // Results: each signed-in player's time and stats in the current match.
+    struct MatchEntry {
+        std::array<std::uint8_t, 16> ticketId{};
+        std::string name;
+        int team = 0;
+        double seconds = 0.0;
+        int score = 0, kills = 0, deaths = 0, captures = 0; // from earlier tanks this match (left and came back)
+        std::uint32_t tankId = 0;                           // its tank now, 0 if it left
+    };
+    void trackMatch(bool wasPlaying, float dt);
+    void bankStats(MatchEntry& entry);
+    void finishMatch();
     [[nodiscard]] std::string tankName(std::uint32_t tankId) const;
     void send(std::uint32_t clientId, std::vector<std::uint8_t> bytes, bool reliable, bool disconnect = false);
 
@@ -173,6 +224,8 @@ private:
     std::vector<Bot> m_bots;
     std::vector<sim::SimEvent> m_pendingEvents;               // since the last snapshot
     std::vector<OutgoingPacket> m_outgoing;
+    std::map<std::int64_t, MatchEntry> m_matchPlayers; // by account
+    std::vector<MatchResult> m_results;
     std::uint32_t m_rng = 12345;
     int m_botCount = 0;
 };

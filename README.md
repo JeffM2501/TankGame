@@ -161,6 +161,14 @@ Signed in, F9 (or Friends on the main menu or in the Esc menu) opens your
 friends: who is online and where, requests to answer, blocks, "appear
 offline", and a conversation with each friend, from anywhere, across servers,
 through the central service. `/friend NAME` asks someone from the chat box.
+
+Matches on a server with accounts count toward a seasonal rank (seasons are
+calendar quarters). When an FFA, TDM or CTF match ends, the server reports it
+to the central service; it counts if at least two signed-in players each
+played half of it. The rating is a skill rating (starting at 1000), with tiers
+Bronze, Silver, Gold, Platinum and Diamond after 5 placement matches; the tier
+shows beside names on the scoreboard. Stats and leaderboards (main menu or Esc
+menu) shows your season, the top 100 and past seasons.
 Without `--preset`, the client uses the chosen chassis' starter build, with any
 `--main/--alt/--active/--passive` overrides; the build must pass the slot rules
 (ids are the keys in `data/defs/weapons.json` and `accessories.json`). Bots cycle

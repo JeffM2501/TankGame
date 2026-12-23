@@ -1129,6 +1129,38 @@ to fit the ticket design above). Game traffic is encrypted with
    recalculation after a server is revoked. Stats and leaderboards in the
    client. Tests: results accepted and refused, the per-server limit, and
    recalculation.
+   *Done:* ranks are a skill rating per season: pairwise Elo starting at
+   1000 (K 32; in FFA every other player is an opponent, in team modes the
+   other teams' players, compared by team score), with tiers Bronze
+   (under 950), Silver (under 1100), Gold (under 1250), Platinum (under
+   1400) and Diamond, shown after 5 placement matches. The service now
+   records every join ticket it issues (`004_results_and_ranks.sql`), and
+   game servers report each finished FFA, TDM or CTF match, signed, to
+   `/servers/results` (retried for 10 minutes if the service is away). A
+   report is refused if it is implausible (length 30 s to 3 h, ended within
+   the last 15 minutes, at most 64 players, kills, deaths, captures and
+   score within what the time allows) or comes from a server that isn't
+   approved; each player must have a ticket the service issued for that
+   server and account around that time, and players without one are left
+   out. A player counts if in the match at least half of it, and a match
+   counts only with two such signed-in players (on two teams in team
+   modes); bots never count. Every counted result is stored with its
+   server and each player's part. Gains through one server count in full
+   up to 200 a season and a quarter past that; losses always count. When
+   an admin revokes (or approves again) a server, its seasons are replayed
+   from the stored results without it, and `recalculate SEASON` does the
+   same on demand. `/stats/seasons`, `/stats/leaderboard` and `/stats/me`
+   serve the numbers. Heartbeats name the signed-in accounts and their
+   replies carry those players' tiers; protocol 17 puts the tier on each
+   tank, so it shows beside names on the scoreboard. The client has a
+   Stats window (main menu and Esc menu): your season's rating, tier,
+   place and totals, the top 100 with your row, and past seasons. Tests:
+   in the service, Elo, the limit, tiers, plausibility, results counted,
+   not counted, duplicated and refused, leaderboards and tiers in
+   heartbeats, and revocation; in the game, a match's report (a player who
+   left and came back is one entry), tiers on tanks and in snapshots, and
+   the report's JSON. The live run against `TG_CENTRAL_URL` also fetches
+   stats.
 7. **Moderation and launch hardening**: reports from players, mutes and
    bans (game servers learn of bans through heartbeat replies and drop
    banned players), admin tools behind a passkey with an audit log, abuse

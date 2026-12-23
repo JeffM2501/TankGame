@@ -69,6 +69,7 @@
         .cteam { width: 70dp; font-weight: bold; }
         .cnum { width: 64dp; text-align: right; padding-right: 8dp; }
         .carrier { color: #ffcf5a; font-weight: bold; }
+        .rtier { font-size: 12dp; font-weight: bold; margin-left: 6dp; }
 
         /* Compact always-on list, top right (B toggles it). */
         #side {
@@ -164,7 +165,7 @@
             <div class="cnum" data-if="show_captures">Caps</div>
         </div>
         <div data-for="r : board" class="brow" data-class-me="r.me" data-class-dead="!r.alive">
-            <div class="cname bname">{{ r.name }}<span class="carrier" data-if="r.carrier"> (flag)</span></div>
+            <div class="cname bname">{{ r.name }}<span class="rtier" data-if="r.tier != ''" data-style-color="r.tier_color">{{ r.tier }}</span><span class="carrier" data-if="r.carrier"> (flag)</span></div>
             <div class="cteam" data-if="show_teams" data-style-color="r.color">{{ r.team }}</div>
             <div class="cnum">{{ r.score }}</div>
             <div class="cnum">{{ r.kills }}</div>

@@ -621,6 +621,41 @@ void RoomManager::closeEmptyRooms()
     }
 }
 
+void RoomManager::sendIdentity(std::uint32_t clientId, const Client& client)
+{
+    if (client.room == kNoRoom)
+        return;
+    ServerRoom& room = m_rooms[client.room]->room();
+    room.setAccount(clientId, client.accountId, client.ticketId);
+    const auto tier = m_tiers.find(client.accountId);
+    room.setRankTier(clientId, client.accountId != 0 && tier != m_tiers.end() ? tier->second : 0);
+}
+
+void RoomManager::setRankTiers(std::map<std::int64_t, std::uint8_t> tiers)
+{
+    m_tiers = std::move(tiers);
+    for (const auto& [id, client] : m_clients)
+        sendIdentity(id, client);
+}
+
+std::vector<std::int64_t> RoomManager::accounts() const
+{
+    std::vector<std::int64_t> out;
+    for (const auto& [id, client] : m_clients)
+        if (client.accountId != 0)
+            out.push_back(client.accountId);
+    return out;
+}
+
+std::vector<MatchResult> RoomManager::takeResults()
+{
+    std::vector<MatchResult> out;
+    for (auto& r : m_rooms)
+        for (MatchResult& result : r->room().takeResults())
+            out.push_back(std::move(result));
+    return out;
+}
+
 void RoomManager::moveClient(std::uint32_t clientId, Client& client, std::size_t to)
 {
     HostedRoom& target = *m_rooms[to];
@@ -641,6 +676,7 @@ void RoomManager::moveClient(std::uint32_t clientId, Client& client, std::size_t
     // From here on it is as if the client had just connected to the new room.
     client.room = to;
     target.room().onConnect(clientId);
+    sendIdentity(clientId, client);
     target.room().onPacket(clientId, net::encode(client.hello));
     announce(to, client.hello.playerName + " joined", clientId);
 }
@@ -703,9 +739,13 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
                 m_outgoing.push_back(
                     {otherId, net::encode(net::Reject{"you joined this server again from somewhere else"}), true, true});
                 other.accountId = 0;
+                other.ticketId = {};
+                if (other.room != kNoRoom)
+                    sendIdentity(otherId, other);
             }
         }
         client.accountId = ticket->accountId;
+        client.ticketId = ticket->id;
         hello->playerName = ticket->name;
     }
     if (hello && !hello->room.empty()) {
@@ -722,6 +762,7 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
     client.room = index;
     ServerRoom& room = m_rooms[index]->room();
     room.onConnect(clientId);
+    sendIdentity(clientId, client);
     if (!hello) {
         room.onPacket(clientId, bytes);
         return;

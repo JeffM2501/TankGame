@@ -18,6 +18,8 @@
 #include "sim/RoomScripts.h"
 #include "sim/SimConfig.h"
 
+#include <sodium.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -406,6 +408,18 @@ int main(int argc, char** argv)
         last = now;
         for (int i = 0; i < ticks; ++i)
             rooms.tick();
+        for (const tg::game::MatchResult& result : rooms.takeResults()) {
+            if (!central)
+                continue; // only signed-in players' matches are kept, so none here
+            std::array<std::uint8_t, 16> reportId{};
+            randombytes_buf(reportId.data(), reportId.size());
+            const auto ended = std::chrono::duration_cast<std::chrono::seconds>(
+                                   std::chrono::system_clock::now().time_since_epoch())
+                                   .count();
+            TG_INFO("[{}] reporting the match ({} signed-in players) to the account service", result.room,
+                    result.players.size());
+            central->reportResult(tg::game::matchReportJson(result, reportId, ended));
+        }
 
         if (central) {
             if (auto keys = central->takeKeys())
@@ -413,6 +427,8 @@ int main(int argc, char** argv)
             if (rooms.takeKeysWanted())
                 central->wantKeys();
             rooms.setSeason(central->season());
+            if (auto tiers = central->takeTiers())
+                rooms.setRankTiers(std::move(*tiers));
             if (now - lastContactsSave >= 30.0) {
                 lastContactsSave = now;
                 saveContacts();
@@ -432,6 +448,7 @@ int main(int argc, char** argv)
                     figures.rooms.push_back(std::move(room));
                 }
                 figures.maxPlayers = static_cast<int>(peers);
+                figures.accounts = rooms.accounts();
                 central->setFigures(std::move(figures));
             }
         }

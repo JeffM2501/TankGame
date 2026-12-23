@@ -53,6 +53,33 @@ struct ListedServer {
     std::vector<RoomFigures> rooms;
 };
 
+// Season stats and leaderboards (Phase 9 milestone 6). Tiers are "unranked",
+// "bronze", "silver", "gold", "platinum" or "diamond".
+struct SeasonStats {
+    std::string season, tier = "unranked";
+    int rating = 1000, peak = 1000;
+    std::optional<long long> place; // on the leaderboard, once ranked
+    int matches = 0, wins = 0, losses = 0, draws = 0, kills = 0, deaths = 0, captures = 0;
+    long long score = 0;
+    int minutes = 0;
+    int placementLeft = 0; // matches still to play before being ranked
+};
+struct LeaderRow {
+    long long place = 0;
+    std::int64_t id = 0;
+    std::string name, tier;
+    int rating = 0, matches = 0, wins = 0;
+};
+struct StatsView {
+    std::string current;              // this season
+    long long currentEnds = 0;        // unix seconds
+    std::vector<std::string> seasons; // with results, newest first
+    std::string season;               // the one shown
+    std::optional<SeasonStats> mine;  // when signed in
+    long long ranked = 0;             // players on the leaderboard
+    std::vector<LeaderRow> leaders;   // its top
+};
+
 // What joining a server needs: where it is, the key it must prove, and the
 // ticket that tells it who the player is (bound to one connection key).
 struct JoinTicket {
@@ -109,6 +136,8 @@ struct CentralEvent {
         FriendChatRefused, // chat.with, text: why ("offline", "not_friends", "too_fast", "empty")
         FriendNotice,      // text: what a friends action did (ok: it worked)
         Social,            // ok: the friends socket opened or closed
+        Stats,             // stats: a season's leaderboard, and yours
+        StatsFailed,       // text: why
     };
     Kind kind = Kind::Failed;
     std::string text;
@@ -119,6 +148,7 @@ struct CentralEvent {
     FriendLists friends = {};
     FriendInfo presence = {};
     FriendChatLine chat = {};
+    StatsView stats = {};
     bool ok = false;
 };
 
@@ -152,6 +182,10 @@ public:
     void join(const std::string& address, const net::PublicKey& connectionKey);
     // Claims a game server for this account with the code it printed.
     void claimServer(const std::string& code);
+
+    // A season's stats (empty: the current one): the leaderboard's top 100,
+    // and the player's own when signed in.
+    void fetchStats(const std::string& season = "");
 
     // Friends (signed in). Each answers with a FriendNotice and new Friends.
     void refreshFriends();
@@ -190,6 +224,7 @@ private:
     bool fetchAccount(std::string* error);
     void forget();
     void doListServers();
+    void doStats(const std::string& season);
     void doJoin(std::int64_t serverId, const std::string& address, const net::PublicKey& connectionKey);
     void doClaim(const std::string& code);
     // A JSON POST with the access token, refreshing it once if it has expired.

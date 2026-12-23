@@ -6,8 +6,8 @@ signs in and joins a game server.
 **Status:** Phase 9 work, partly built. Encrypted game traffic (milestone 2)
 accounts with signing in (milestone 3, `services/central`), game servers,
 the server list and join tickets (milestone 4), and friends, account blocks
-and the seasonal DM list (milestone 5) are done; results and ranks are still
-design.
+and the seasonal DM list (milestone 5), and seasons, results and ranks
+(milestone 6) are done; moderation is still design.
 `PLAN.md` holds the decisions and the full security requirements; if the two
 disagree, the plan wins. Steps marked *(proposed)* fill in details the plan
 leaves open.
@@ -303,6 +303,38 @@ also go through plausibility checks, there is a limit on the rank gained
 through any one server, and each result is stored with the server that sent
 it. If a server turns out to be dishonest, its key is revoked, its results are
 removed and ranks are recalculated.
+
+How it works:
+
+- **Reporting.** When an FFA, TDM or CTF match ends, the game server sends
+  `POST /servers/results` (signed like its other requests): a random report
+  id, room, map, mode, teams, team scores, length, end time, and for each
+  signed-in player the account, the join ticket's id, team, score, kills,
+  deaths, captures and seconds played. A player who leaves and comes back is
+  one entry. It retries for 10 minutes if the service can't be reached.
+- **Checks.** The service records every ticket it issues. A report is
+  refused (422) if it is implausible: a length outside 30 s to 3 h, an end
+  more than 15 minutes ago, over 64 players, or kills, deaths, captures or
+  score beyond what the player's time allows. Players whose ticket the
+  service didn't issue for that server and account, around that match, are
+  left out. The same report id twice from one server counts once.
+- **What counts.** A player is rated if in the match at least half of it.
+  A match counts only with two rated players (on two teams in team modes);
+  otherwise it is answered "not counted" and not stored. Bots never count.
+- **Rating.** A skill rating per season, starting at 1000: pairwise Elo
+  (K 32). In FFA every other rated player is an opponent, compared by score;
+  in team modes the other teams' players, compared by team score. Tiers:
+  Bronze under 950, Silver under 1100, Gold under 1250, Platinum under 1400,
+  then Diamond, shown after 5 placement matches.
+- **The per-server limit.** Each season, a player's gains through one server
+  count in full up to 200, and a quarter past that. Losses always count.
+- **Recalculation.** Revoking (or approving again) a server replays its
+  seasons from the stored results without the revoked servers' results;
+  `recalculate SEASON` in the admin tool does the same on demand.
+- **Showing it.** Heartbeats name the signed-in accounts on a server, and
+  their replies carry those players' tiers, which the server puts on their
+  tanks (on everyone's scoreboard). Clients read `/stats/seasons`,
+  `/stats/leaderboard` and `/stats/me`.
 
 ## Privacy
 

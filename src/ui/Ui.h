@@ -52,6 +52,7 @@ struct HudScoreRow {
     bool me = false;
     bool carrier = false; // carrying a flag
     bool alive = true;
+    int rankTier = 0;     // season rank tier: 0 none, 1 Bronze ... 5 Diamond
 };
 struct HudMatch {
     std::string mode;     // "Capture the flag"; empty hides the bar
@@ -181,6 +182,9 @@ struct UiAction {
         FriendUnblock, // accountId
         FriendSend,    // accountId, text
         FriendAppearOffline, // flag
+        OpenStats,
+        StatsClosed,
+        StatsSeason,   // text: the season to show
     };
     Kind kind = Kind::Resume;
     std::string name, address, map, mode, provider;
@@ -221,6 +225,33 @@ struct FriendsState {
     std::string note;
     bool noteBad = false;
 };
+
+// The stats window (Phase 9 milestone 6): your season, and its leaderboard.
+struct StatsLine {
+    std::string label, value;
+};
+struct StatsLeaderRow {
+    long long place = 0;
+    std::string name;
+    int tier = 0, rating = 0, matches = 0, wins = 0;
+    bool mine = false;
+};
+struct StatsState {
+    bool loading = false;
+    std::vector<std::string> seasons; // newest first
+    std::string season, seasonInfo;   // "Ends 1 January", "Finished"
+    bool hasMine = false;
+    int tier = 0;
+    std::string headline, placement;  // "Rating 1,084 (best 1,112)", "Ranked after 3 more matches"
+    std::vector<StatsLine> mine;
+    std::vector<StatsLeaderRow> leaders;
+    std::string note;
+    bool noteBad = false;
+};
+
+// A season rank tier's name ("Gold"; "Unranked" for 0) and colour.
+[[nodiscard]] const char* rankTierName(int tier);
+[[nodiscard]] glm::vec3 rankTierColor(int tier);
 
 class Ui {
 public:
@@ -282,6 +313,14 @@ public:
     void setFriends(const FriendsState& state);
     // The in-game menu offers Friends (signed in).
     void setFriendsAvailable(bool available);
+
+    // Stats: the season leaderboard and your own season.
+    void showStats();
+    void hideStats();
+    [[nodiscard]] bool statsOpen() const;
+    void setStats(const StatsState& state);
+    // The menus offer Stats (an account service is set).
+    void setStatsAvailable(bool available);
 
     // Any screen that takes the mouse and keys (everything but the HUD).
     [[nodiscard]] bool overlayOpen() const;

@@ -1852,6 +1852,12 @@ void World::setTankName(std::uint32_t id, std::string name)
         t->name = std::move(name);
 }
 
+void World::setTankRankTier(std::uint32_t id, std::uint8_t tier)
+{
+    if (Tank* t = findTankMutable(id))
+        t->rankTier = tier;
+}
+
 const Flag* World::carriedFlag(std::uint32_t tankId) const
 {
     for (const Flag& f : m_flags)

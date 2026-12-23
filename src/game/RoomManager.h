@@ -190,6 +190,13 @@ public:
     [[nodiscard]] const DmContacts& dmContacts() const { return m_contacts; }
     void setDmContacts(DmContacts contacts) { m_contacts = std::move(contacts); }
     [[nodiscard]] bool takeDmContactsChanged() { return std::exchange(m_contactsChanged, false); }
+
+    // Results and ranks (Phase 9 milestone 6): the signed-in players (for
+    // the heartbeat, which answers with their tiers), their rank tiers (shown
+    // beside their names; replaces the last set), and finished matches.
+    [[nodiscard]] std::vector<std::int64_t> accounts() const;
+    void setRankTiers(std::map<std::int64_t, std::uint8_t> tiers);
+    [[nodiscard]] std::vector<MatchResult> takeResults();
     void onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes);
 
     // Advances every room one tick, in parallel; first opens player rooms
@@ -228,6 +235,7 @@ private:
         net::Hello hello;           // as it first said it (the build is refreshed on each move)
         net::PublicKey connectionKey{};
         std::int64_t accountId = 0; // from its join ticket
+        std::array<std::uint8_t, 16> ticketId{};
         bool subscribed = false;    // to room list changes
         std::optional<net::RoomList> lastList;
         RateLimiter chat;                // messages per second, kept across rooms
@@ -242,6 +250,8 @@ private:
     void closeEmptyRooms();
     void openBuiltRooms(bool wait);
     void moveClient(std::uint32_t clientId, Client& client, std::size_t to);
+    // Tells the client's room who it is signed in as, and its rank tier.
+    void sendIdentity(std::uint32_t clientId, const Client& client);
     void refuse(std::uint32_t clientId, std::uint32_t roomId, const std::string& reason);
     void sendList(std::uint32_t clientId, Client& client, bool onlyIfChanged);
     void handleChat(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes);
@@ -266,6 +276,7 @@ private:
     ChatFilter m_filter;
     DmContacts m_contacts;
     bool m_contactsChanged = false;
+    std::map<std::int64_t, std::uint8_t> m_tiers; // by account
     std::uint64_t m_ticks = 0;
     WorkerPool m_pool;
 

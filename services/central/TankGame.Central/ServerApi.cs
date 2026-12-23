@@ -11,7 +11,9 @@ public static class ServerApi
     public sealed record ApplyResponse(long? ServerId, string Status, string? ClaimCode, int? ClaimExpiresIn);
     public sealed record ClaimRequest(string? Code);
     public sealed record ClaimResponse(long ServerId, string Name, string Status);
-    public sealed record HeartbeatResponse(long ServerId, string Address, int Port, string Season, long SeasonEnds);
+    public sealed record HeartbeatResponse(long ServerId, string Address, int Port, string Season, long SeasonEnds,
+                                           Dictionary<string, int> Tiers);
+    public sealed record ResultResponse(string Result);
     public sealed record ListedServer(long Id, string Name, string Address, int Port, string PublicKey, bool Official,
                                       int Players, int MaxPlayers, List<RoomInfo> Rooms);
     public sealed record ServerList(List<ListedServer> Servers);
@@ -80,8 +82,9 @@ public static class ServerApi
 
         // Keeps a server listed. An approved server whose address isn't proved
         // yet (new, moved or re-approved) is checked first.
-        servers.MapPost("/heartbeat", async (HttpContext http, ServerStore store, CentralOptions options,
-                                             ILogger<ServerStore> logger, CancellationToken cancel) =>
+        servers.MapPost("/heartbeat", async (HttpContext http, ServerStore store, ResultStore results,
+                                             CentralOptions options, ILogger<ServerStore> logger,
+                                             CancellationToken cancel) =>
         {
             var (signed, why) = await ServerRequest.ReadAsync(http.Request, cancel);
             if (signed is null)
@@ -103,7 +106,7 @@ public static class ServerApi
                 return Error("bad_request", 400);
             }
             if (beat is null || beat.Players < 0 || beat.MaxPlayers is < 0 or > 1000 || beat.Players > beat.MaxPlayers ||
-                beat.Rooms is { Count: > 64 })
+                beat.Rooms is { Count: > 64 } || beat.Accounts is { Count: > 1000 })
                 return Error("bad_request", 400);
             var rooms = (beat.Rooms ?? [])
                 .Select(r => new RoomInfo(Clip(r.Name, 32), Clip(r.Map, 64), Clip(r.Mode, 16),
@@ -120,10 +123,50 @@ public static class ServerApi
                 logger.LogInformation("Server {Server} ({Name}) proved it runs at {Address}:{Port}", server.Id,
                                       server.Name, address, server.Port);
             }
-            await store.SaveHeartbeatAsync(server.Id, beat with { Rooms = rooms }, cancel);
+            await store.SaveHeartbeatAsync(server.Id, beat with { Rooms = rooms, Accounts = null }, cancel);
             var season = Season.Current();
+            // The rank tiers of the signed-in players on it, for its scoreboards.
+            var tiers = await results.TiersAsync(beat.Accounts?.Distinct().ToList() ?? [], cancel);
             return Results.Json(new HeartbeatResponse(server.Id, address.ToString(), server.Port, season.Id,
-                                                      season.Ends.ToUnixTimeSeconds()));
+                                                      season.Ends.ToUnixTimeSeconds(),
+                                                      tiers.ToDictionary(t => t.Key.ToString(), t => t.Value)));
+        }).RequireRateLimiting("servers");
+
+        // A finished match. Only approved servers' results count, and only
+        // for players who joined them with a ticket (Results.cs).
+        servers.MapPost("/results", async (HttpContext http, ServerStore store, ResultStore results,
+                                           CancellationToken cancel) =>
+        {
+            var (signed, why) = await ServerRequest.ReadAsync(http.Request, cancel);
+            if (signed is null)
+                return Error(why, 401);
+            var server = await store.ByKeyAsync(signed.Key, cancel);
+            if (server is null)
+                return Error("unknown_server", 404);
+            if (!await store.TakeRequestTimeAsync(signed.Key, signed.TimeMs, cancel))
+                return Error("replayed", 401);
+            if (server.Status != ServerStore.Status.Approved)
+                return Error(server.Status, 403);
+            MatchReport? report;
+            try
+            {
+                report = JsonSerializer.Deserialize<MatchReport>(signed.Body, ServerStore.Json);
+            }
+            catch (JsonException)
+            {
+                return Error("bad_request", 400);
+            }
+            if (report is null)
+                return Error("bad_request", 400);
+            if (ResultStore.Implausible(report, DateTimeOffset.UtcNow.ToUnixTimeSeconds()) is { } implausible)
+                return Error("implausible: " + implausible, 422);
+            var outcome = await results.AcceptAsync(server.Id, report, cancel);
+            return Results.Json(new ResultResponse(outcome switch
+            {
+                ResultStore.Outcome.Counted => "counted",
+                ResultStore.Outcome.Duplicate => "duplicate",
+                _ => "not_counted",
+            }));
         }).RequireRateLimiting("servers");
 
         // The server list, for anyone.
@@ -147,7 +190,8 @@ public static class ServerApi
         // A join ticket for one server, named by id or by address, bound to the
         // connection key the client will use.
         app.MapPost("/join", async (HttpContext http, JoinRequest request, AccountStore accounts, ServerStore store,
-                                    TicketKeys keys, CentralOptions options, CancellationToken cancel) =>
+                                    TicketKeys keys, ResultStore results, CentralOptions options,
+                                    CancellationToken cancel) =>
         {
             var account = await AccountApi.BearerAsync(http, accounts, cancel);
             if (account is null)
@@ -182,6 +226,7 @@ public static class ServerApi
             if (server is null)
                 return Error("unknown_server", 404); // not registered, not approved, revoked or not proved
             var ticket = await keys.IssueAsync(account.Id, account.DisplayName, server.PublicKey, clientKey, cancel);
+            await results.RecordTicketAsync(TicketFormat.Parse(ticket)!.Id, account.Id, server.Id, cancel);
             return Results.Json(new JoinResponse(server.Id, server.Name, server.VerifiedAddress!.ToString(), server.Port,
                                                  Convert.ToHexStringLower(server.PublicKey),
                                                  Convert.ToBase64String(ticket), options.TicketSeconds));
