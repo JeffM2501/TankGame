@@ -115,6 +115,9 @@ Reading the mode scripts is the quickest way to learn what a rule needs:
   `captureScore` points and a team point). A carrier who dies or leaves drops
   the flag (`flag.drop` with `return_after`, the countdown players see), and
   `event.tick` sends home any flag dropped for `returnTime` seconds.
+  Flag and base touches run one by one as they happen, each seeing what the
+  touches before it did: a flag captured or sent home this tick is no longer
+  where a later touch found it, so that touch doesn't fire.
 - **Ending the match**: every tick, the leading tank (or team) is compared
   with the score limit from `match.clock`; when the clock runs out
   (`event.time_limit`), the leader wins and a shared lead is a draw. Either

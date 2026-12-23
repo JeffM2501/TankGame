@@ -1929,19 +1929,33 @@ void World::stepFlags(float dt)
     }
     const bool wantsFlag = m_scripts && m_scripts->wants(ScriptEvent::FlagTouched);
     const bool wantsBase = m_scripts && m_scripts->wants(ScriptEvent::FlagBaseTouched);
-    if (wantsFlag || wantsBase)
-        for (std::size_t i = 0; i < m_flags.size(); ++i)
-            for (const Tank& t : m_tanks) {
-                if (!t.alive)
-                    continue;
-                const Flag& f = m_flags[i];
-                if (wantsFlag && !(f.state == Flag::State::Carried && f.carrier == t.id) && touching(t, f.position))
-                    m_scripts->queue(ScriptEvent::FlagTouched,
-                                     {script::Value::tank(t.id), script::Value::flag(static_cast<int>(i))});
-                if (wantsBase && touching(t, f.home))
-                    m_scripts->queue(ScriptEvent::FlagBaseTouched,
-                                     {script::Value::tank(t.id), script::Value::team(f.team)});
+    if (!wantsFlag && !wantsBase)
+        return;
+    // Each touch is checked against the flags as the touches before it left
+    // them, and handled at once: queued, a touch would outlive a capture or a
+    // return in the same tick and act on a flag that has since gone home
+    // (a teammate beside a capturing carrier took the flag from its base).
+    m_scripts->flush(); // this tick's earlier events first, in order
+    for (std::size_t i = 0; i < m_flags.size(); ++i)
+        for (std::size_t j = 0; j < m_tanks.size() && playing(); ++j) {
+            const Tank& t = m_tanks[j];
+            if (!t.alive)
+                continue;
+            const std::uint32_t id = t.id;
+            const Flag& f = m_flags[i];
+            if (wantsFlag && !(f.state == Flag::State::Carried && f.carrier == id) && touching(t, f.position)) {
+                m_scripts->raiseNow(ScriptEvent::FlagTouched,
+                                    {script::Value::tank(id), script::Value::flag(static_cast<int>(i))});
+                m_scripts->flush();
             }
+            if (j >= m_tanks.size() || m_tanks[j].id != id || !m_tanks[j].alive || !playing())
+                continue;
+            if (wantsBase && touching(m_tanks[j], m_flags[i].home)) {
+                m_scripts->raiseNow(ScriptEvent::FlagBaseTouched,
+                                    {script::Value::tank(id), script::Value::team(m_flags[i].team)});
+                m_scripts->flush();
+            }
+        }
 }
 
 void World::stepMatch(float dt)
