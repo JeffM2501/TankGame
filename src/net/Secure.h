@@ -85,6 +85,25 @@ struct CookieDatagram {
 };
 [[nodiscard]] std::optional<CookieDatagram> parseCookieDatagram(std::span<const std::uint8_t> datagram);
 
+// --- Address proof (Phase 9 milestone 4) --------------------------------------
+// The central service checks a server runs at its address by sending a
+// challenge to its game port; the server signs it with its identity key
+// (services/central/TankGame.Central/AddressProof.cs is the other side). The
+// signed text is set apart by its prefix, so the answer can't stand in for a
+// key exchange or a signed request. The answer is smaller than the challenge.
+inline constexpr std::uint8_t kProofChallenge = 'V';
+inline constexpr std::uint8_t kProofAnswer = 'P';
+inline constexpr std::size_t kProofChallengeBytes = 128;
+inline constexpr std::size_t kProofAnswerBytes = 4 + 1 + 64;
+// The answer to send, or nullopt if `datagram` isn't a challenge.
+[[nodiscard]] std::optional<std::vector<std::uint8_t>> answerAddressProof(const ServerIdentity& identity,
+                                                                          std::span<const std::uint8_t> datagram);
+// A challenge with this nonce (tests; the central service sends the real ones).
+[[nodiscard]] std::vector<std::uint8_t> addressProofChallenge(const std::array<std::uint8_t, 32>& nonce);
+// Whether `answer` proves `serverKey` answered the challenge with `nonce`.
+[[nodiscard]] bool checkAddressProof(std::span<const std::uint8_t> answer, const std::array<std::uint8_t, 32>& nonce,
+                                     const PublicKey& serverKey);
+
 // --- 3. Sealed packets --------------------------------------------------------
 
 inline constexpr std::size_t kSealOverhead = 8 + 16; // counter + authentication tag
@@ -131,6 +150,8 @@ public:
     ClientHandshake& operator=(const ClientHandshake&) = delete;
 
     [[nodiscard]] std::vector<std::uint8_t> hello() const;
+    // The exchange key: join tickets are bound to it.
+    [[nodiscard]] const PublicKey& publicKey() const { return m_public; }
     // Checks the server's answer: its signature must be valid for the
     // identity key it names, and if `expected` is given that key must be it.
     // The identity goes to *identity either way (for the error message).

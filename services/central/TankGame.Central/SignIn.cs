@@ -149,12 +149,8 @@ public static class AccountApi
     {
         var me = app.MapGroup("/me").AddEndpointFilter(async (context, next) =>
         {
-            var header = context.HttpContext.Request.Headers.Authorization.ToString();
-            const string bearer = "Bearer ";
-            if (!header.StartsWith(bearer, StringComparison.Ordinal) || header.Length > bearer.Length + 128)
-                return Unauthorized();
             var store = context.HttpContext.RequestServices.GetRequiredService<AccountStore>();
-            var account = await store.AuthenticateAsync(header[bearer.Length..], context.HttpContext.RequestAborted);
+            var account = await BearerAsync(context.HttpContext, store, context.HttpContext.RequestAborted);
             if (account is null)
                 return Unauthorized();
             context.HttpContext.Items[typeof(Account)] = account;
@@ -181,6 +177,16 @@ public static class AccountApi
         });
     }
 
-    private static IResult Unauthorized() =>
+    // The account an "Authorization: Bearer" access token belongs to, or null.
+    public static async Task<Account?> BearerAsync(HttpContext http, AccountStore store, CancellationToken cancel)
+    {
+        var header = http.Request.Headers.Authorization.ToString();
+        const string bearer = "Bearer ";
+        if (!header.StartsWith(bearer, StringComparison.Ordinal) || header.Length > bearer.Length + 128)
+            return null;
+        return await store.AuthenticateAsync(header[bearer.Length..], cancel);
+    }
+
+    public static IResult Unauthorized() =>
         Results.Json(new SignIn.ErrorResponse("invalid_token"), statusCode: 401);
 }

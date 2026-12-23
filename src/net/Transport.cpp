@@ -200,6 +200,21 @@ int EnetServerTransport::intercept()
     const ENetAddress from = m_host->receivedAddress;
     const double now = monotonicSeconds();
     if (data.size() >= kCookieMagic.size() && std::equal(kCookieMagic.begin(), kCookieMagic.end(), data.begin())) {
+        // The central service's address proof: answered, a few a second at most
+        // (each answer is a signature).
+        if (data.size() == kProofChallengeBytes && data[kCookieMagic.size()] == kProofChallenge) {
+            if (now - m_proofWindowStart >= 1.0) {
+                m_proofWindowStart = now;
+                m_proofAnswers = 0;
+            }
+            if (m_proofAnswers < kMaxProofAnswersPerSecond) {
+                if (const auto answer = answerAddressProof(m_identity, data)) {
+                    ++m_proofAnswers;
+                    sendDatagram(m_host, from, *answer);
+                }
+            }
+            return 1;
+        }
         // The address check: nothing is kept until a cookie comes back.
         const auto datagram = parseCookieDatagram(data);
         if (!datagram)
@@ -271,6 +286,11 @@ void EnetServerTransport::poll(std::vector<TransportEvent>& out, std::uint32_t w
             if (!peer.ready) {
                 std::string why;
                 auto accepted = ev.channelID == kChannelReliable ? acceptClient(m_identity, bytes, &why) : std::nullopt;
+                // The client's exchange key goes with Connected (join tickets name
+                // it): copied before the packet is freed.
+                std::vector<std::uint8_t> clientKey;
+                if (accepted)
+                    clientKey.assign(bytes.begin() + 4, bytes.begin() + 4 + 32);
                 enet_packet_destroy(ev.packet);
                 if (!accepted) {
                     drop(id, "bad key exchange");
@@ -279,7 +299,7 @@ void EnetServerTransport::poll(std::vector<TransportEvent>& out, std::uint32_t w
                 sendPacket(peer.peer, kChannelReliable, accepted->reply, true);
                 peer.channel = std::move(accepted->channel);
                 peer.ready = true;
-                deliverIncoming(m_incoming, out, {TransportEvent::Type::Connected, id, {}, {}}, true);
+                deliverIncoming(m_incoming, out, {TransportEvent::Type::Connected, id, std::move(clientKey), {}}, true);
                 break;
             }
             auto opened = peer.channel.open(ev.channelID, bytes);
@@ -406,7 +426,8 @@ bool EnetClientTransport::connect(const std::string& host, std::uint16_t port, c
     m_serverHost = address.host;
     m_serverPort = port;
     m_expected = expected;
-    m_handshake = std::make_unique<ClientHandshake>();
+    if (!m_handshake)
+        m_handshake = std::make_unique<ClientHandshake>(); // else the one prepareKey() made
     m_state = State::AddressCheck;
     m_startedAt = m_lastSent = monotonicSeconds();
     sendDatagram(m_host, address, cookieRequest());

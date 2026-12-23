@@ -111,10 +111,27 @@ TEST_CASE("Malformed messages are rejected")
     }
     SUBCASE("without a room (older clients): still read, so they hear the protocol is wrong")
     {
-        bytes.resize(bytes.size() - 5); // the room's length and its 4 bytes
+        bytes.resize(bytes.size() - 5 - 2); // the room's length and its 4 bytes, and the (empty) ticket's length
         const auto hello = decodeHello(bytes);
         REQUIRE(hello);
         CHECK(hello->room.empty());
+    }
+    SUBCASE("a ticket: kept as sent, and limited")
+    {
+        Hello withTicket{kProtocolVersion, "x", {"medium", "blaster", "", {}, ""}, "Main", std::vector<std::uint8_t>(300, 7)};
+        auto ticketed = encode(withTicket);
+        const auto back = decodeHello(ticketed);
+        REQUIRE(back);
+        CHECK(back->ticket == withTicket.ticket);
+        ticketed.pop_back();
+        CHECK_FALSE(decodeHello(ticketed));
+        // A length past the limit is refused even with the bytes there.
+        auto huge = encode(Hello{kProtocolVersion, "x", {"medium", "blaster", "", {}, ""}, "Main"});
+        huge.resize(huge.size() - 2);
+        huge.push_back(0x01);
+        huge.push_back(0x02); // 513
+        huge.resize(huge.size() + 513, 0);
+        CHECK_FALSE(decodeHello(huge));
     }
     SUBCASE("trailing bytes")
     {

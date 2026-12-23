@@ -423,7 +423,9 @@ void Game::openMainMenu(const std::string& status, bool bad)
     state.offlineMode = m_settings.offlineMode;
     state.status = status;
     state.statusBad = bad;
+    state.noAuth = m_options.noAuth;
     m_ui.showMainMenu(state);
+    m_serversAt = -1e9; // a fresh server list
 }
 
 void Game::startCentral()
@@ -450,6 +452,8 @@ void Game::startCentral()
     };
     m_central = std::make_unique<online::CentralClient>(std::move(config));
     m_central->start();
+    if (!m_options.claimServer.empty())
+        m_central->claimServer(m_options.claimServer); // after the saved sign-in is resumed
     m_account.enabled = true;
     m_account.note = "Connecting to " + *url + "...";
     m_ui.setAccount(m_account);
@@ -515,10 +519,77 @@ void Game::pollCentral()
             m_account.noteBad = true;
             TG_WARN("account service: {}", e.text);
             break;
+        case online::CentralEvent::Kind::Servers:
+            m_servers = std::move(e.servers);
+            m_account.servers.clear();
+            for (const online::ListedServer& s : m_servers) {
+                ui::ServerRow row;
+                row.name = s.name;
+                row.official = s.official;
+                row.detail = std::format("{} of {} players - {} room{} - {}:{}", s.players, s.maxPlayers,
+                                         s.rooms.size(), s.rooms.size() == 1 ? "" : "s", s.address, s.port);
+                m_account.servers.push_back(std::move(row));
+            }
+            m_account.serversNote = m_servers.empty() ? "No servers are listed right now" : "";
+            break;
+        case online::CentralEvent::Kind::Ticket:
+            m_ticket = std::move(e.ticket);
+            break;
+        case online::CentralEvent::Kind::JoinFailed:
+            m_joinFailure = e.text.empty() ? std::string("the account service gave no ticket") : e.text;
+            break;
+        case online::CentralEvent::Kind::Claimed:
+            m_account.note = e.text;
+            m_account.noteBad = false;
+            TG_INFO("account service: {}", e.text);
+            break;
         }
+    }
+    // The server list, while the main menu is up.
+    if (!inGame() && monotonicSeconds() - m_serversAt > 30.0) {
+        m_serversAt = monotonicSeconds();
+        m_central->listServers();
     }
     if (changed)
         m_ui.setAccount(m_account);
+}
+
+bool Game::fetchTicket(const net::PublicKey& connectionKey, std::string* error)
+{
+    if (!m_central) {
+        *error = "no account service is set (--central URL); to join a local server, choose \"Local server, no "
+                 "auth\" (or --no-auth)";
+        return false;
+    }
+    m_ticket.reset();
+    m_joinFailure.clear();
+    if (m_options.serverId != 0)
+        m_central->join(m_options.serverId, connectionKey);
+    else
+        m_central->join(std::format("{}:{}", m_options.connectHost,
+                                    m_options.port ? m_options.port : net::kDefaultPort),
+                        connectionKey);
+    const double deadline = monotonicSeconds() + kConnectTimeoutSeconds;
+    while (!m_ticket && m_joinFailure.empty()) {
+        if (monotonicSeconds() > deadline) {
+            *error = "the account service didn't answer in time";
+            return false;
+        }
+        SDL_PumpEvents();
+        pollCentral();
+        drawLoading("Asking the account service to let you in...", -1.0f);
+        SDL_Delay(10);
+    }
+    if (!m_ticket) {
+        *error = m_joinFailure;
+        return false;
+    }
+    // From here on, the server is where (and who) the account service says.
+    m_options.connectHost = m_ticket->address;
+    m_options.port = m_ticket->port;
+    TG_INFO("join ticket for {} (server {}) at {}:{}", m_ticket->name, m_ticket->serverId, m_ticket->address,
+            m_ticket->port);
+    return true;
 }
 
 void Game::saveSettings()
@@ -538,8 +609,19 @@ bool Game::connect(std::string* error)
         TG_WARN("link simulation: {} ms latency, {} ms jitter, {}% loss", m_options.link.latencyMs,
                 m_options.link.jitterMs, m_options.link.lossPercent);
     }
+    // Through the account service, the server must prove the key it gave,
+    // and the ticket (bound to this connection's key) says who we are. A
+    // local no-auth server takes us on our word.
+    std::optional<net::PublicKey> expected;
+    std::vector<std::uint8_t> ticket;
+    if (!m_options.noAuth) {
+        if (!fetchTicket(m_transport->prepareKey(), error))
+            return false;
+        expected = m_ticket->key;
+        ticket = std::move(m_ticket->ticket);
+    }
     const std::uint16_t port = m_options.port ? m_options.port : net::kDefaultPort;
-    if (!m_transport->connect(m_options.connectHost, port)) {
+    if (!m_transport->connect(m_options.connectHost, port, expected)) {
         *error = "cannot connect to " + m_options.connectHost;
         return false;
     }
@@ -551,6 +633,7 @@ bool Game::connect(std::string* error)
     hello.protocolVersion = net::kProtocolVersion;
     hello.playerName = m_options.playerName;
     hello.room = m_options.room;
+    hello.ticket = std::move(ticket);
     hello.loadout = game::toWire(*buildLoadout(error));
     m_session = std::make_unique<game::ClientSession>(m_defs, hello);
 
@@ -1575,6 +1658,8 @@ void Game::handleUiActions()
             m_options.connectHost = host;
             m_options.port = port;
             m_options.room.clear();
+            m_options.noAuth = a.noAuth;
+            m_options.serverId = 0;
             m_ui.hideMainMenu();
             std::string error;
             if (!startOnline(&error)) {
@@ -1587,6 +1672,30 @@ void Game::handleUiActions()
             saveSettings();
             break;
         }
+        case ui::UiAction::Kind::JoinListed: {
+            if (a.serverIndex >= m_servers.size())
+                break;
+            const online::ListedServer& server = m_servers[a.serverIndex];
+            if (!a.name.empty())
+                m_options.playerName = a.name.substr(0, net::kMaxPlayerNameLength);
+            m_options.connectHost = server.address;
+            m_options.port = server.port;
+            m_options.room.clear();
+            m_options.noAuth = false;
+            m_options.serverId = server.id;
+            m_ui.hideMainMenu();
+            std::string error;
+            if (!startOnline(&error)) {
+                TG_WARN("{}", error);
+                openMainMenu(error, true);
+                break;
+            }
+            m_serverAddress = server.name;
+            break;
+        }
+        case ui::UiAction::Kind::RefreshServers:
+            m_serversAt = -1e9; // asked again at the next frame
+            break;
         case ui::UiAction::Kind::SignIn:
             if (m_central && m_providerIds.contains(a.provider)) {
                 m_account.note = "Opening your web browser...";

@@ -1,12 +1,13 @@
 # Central service
 
-Accounts and signing in for TankGame (Phase 9; the design is in
+Accounts, signing in, game servers and join tickets for TankGame (Phase 9; the design is in
 `docs/CENTRAL_SERVICES.md`). C# / ASP.NET Core on .NET 10 with PostgreSQL,
 through Npgsql and plain SQL.
 
 | Path | What |
 |---|---|
 | `TankGame.Central/` | The service. `Migrations/*.sql` are applied in order at start-up |
+| `TankGame.Central.Admin/` | `tankgame-admin`, the admin tool: straight to the database, never on the internet |
 | `TankGame.Central.Tests/` | xUnit tests against a real PostgreSQL |
 | `Dockerfile`, `compose.yaml`, `Caddyfile` | How it runs on its server |
 
@@ -21,6 +22,18 @@ through Npgsql and plain SQL.
 | `POST /auth/sign-out` | `refresh_token`: ends that session |
 | `GET /auth/providers` | The providers this service offers |
 | `GET /me`, `PUT /me/name` | The signed-in account (`Authorization: Bearer ACCESS_TOKEN`) |
+| `GET /servers` | The server list: approved servers, address proved, heard from in the last 90 s |
+| `POST /join` | Bearer. JSON `{"server_id": N}` or `{"address": "host[:port]"}`, and `"client_key"` (hex): a join ticket, and the server's address and key |
+| `GET /tickets/keys` | The ticket-signing public keys game servers check tickets with |
+| `POST /servers/apply` | Signed by the server: name, host, port. A new key gets a claim code |
+| `POST /servers/claim` | Bearer. `{"code": "..."}`: the account owns that server |
+| `POST /servers/heartbeat` | Signed by the server: rooms and players. Proves the address first if needed |
+
+A game server signs its requests with its Ed25519 identity key: headers
+`X-TankGame-Key` (hex), `X-TankGame-Time` (milliseconds) and
+`X-TankGame-Signature`, over `TankGame server request v1`, the method, path,
+time and the body's SHA-256, one per line. Times must be within 2 minutes and
+rise from one request to the next.
 
 Access tokens last 15 minutes; refresh tokens 30 days, and each is good
 once: a used one coming back revokes its whole session.
@@ -54,6 +67,33 @@ The Development profile listens on `http://127.0.0.1:5080` and turns on the
 neither development nor the tests need real GitHub or Google apps. It is
 refused outside the Development and Testing environments. Point the client at
 it with `client --central http://127.0.0.1:5080`.
+
+In Development, a claimed server is approved at once, and loopback and LAN
+addresses can be listed (`Central:AutoApproveServers`,
+`Central:AllowPrivateAddresses`; both refused outside Development and
+Testing), so a local server shows up in the list:
+
+```
+server --central http://127.0.0.1:5080 --server-name "My Server"
+```
+
+then, signed in, `client --central http://127.0.0.1:5080 --claim-server CODE`
+with the code the server prints.
+
+## The admin tool
+
+```
+dotnet run --project TankGame.Central.Admin -- --db "Host=127.0.0.1;Database=tankgame;Username=tankgame" COMMAND
+```
+
+(or set `TANKGAME_ADMIN_DB` instead of `--db`).
+
+| Command | What |
+|---|---|
+| `servers [STATUS]` | Servers, or those `unclaimed`, `pending`, `approved`, `refused` or `revoked` |
+| `approve ID`, `refuse ID`, `revoke ID` | Decide on a claimed server; revoking delists it and stops its tickets |
+| `official ID on\|off` | Mark an official server |
+| `rotate-ticket-key` | A new ticket-signing key; the old one stays published for 10 minutes |
 
 ## Tests
 

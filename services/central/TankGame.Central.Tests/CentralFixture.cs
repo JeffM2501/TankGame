@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
 
@@ -25,6 +26,9 @@ public sealed class CentralFixture : IAsyncLifetime
 
     public WebApplicationFactory<Program> Factory { get; private set; } = null!;
     public string ConnectionString { get; private set; } = "";
+    // The service's own stores, for what the admin tool does.
+    public ServerStore Servers => Factory.Services.GetRequiredService<ServerStore>();
+    public Database Db => Factory.Services.GetRequiredService<Database>();
 
     public async ValueTask InitializeAsync()
     {
@@ -57,6 +61,10 @@ public sealed class CentralFixture : IAsyncLifetime
             web.UseSetting("Central:FakeProvider", "true");
             web.UseSetting("Central:FilterFile", filter);
             web.UseSetting("Central:SignInPerMinute", "100000");
+            web.UseSetting("Central:ServerRequestsPerMinute", "100000");
+            web.UseSetting("Central:JoinsPerMinute", "100000");
+            web.UseSetting("Central:TicketKeyReloadSeconds", "1");
+            web.UseSetting("Central:AllowPrivateAddresses", "true"); // the test game servers are on 127.0.0.1
         });
         _ = Factory.Server; // start it (and run the migrations)
     }

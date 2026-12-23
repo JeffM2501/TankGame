@@ -53,6 +53,10 @@ bool parseOptions(int argc, char** argv, Options& opt)
             opt.game.room = argv[++i];
         } else if (arg == "--central" && hasValue) {
             opt.game.centralUrl = argv[++i];
+        } else if (arg == "--no-auth") {
+            opt.game.noAuth = true;
+        } else if (arg == "--claim-server" && hasValue) {
+            opt.game.claimServer = argv[++i];
         } else if (arg == "--sim-latency" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.game.link.latencyMs))
                 return false;
@@ -137,6 +141,8 @@ int main(int argc, char** argv)
                    "              [--reticle hit|fixed|fixed:METRES]\n"
                    "              [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]\n"
                    "              [--central URL]   (the account service for signing in; kept in the settings)\n"
+                   "              [--no-auth]   (--connect to a local server that checks no tickets)\n"
+                   "              [--claim-server CODE]   (claim the game server that printed CODE for your account)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",
                    stderr);
         return 2;

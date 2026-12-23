@@ -33,8 +33,8 @@ struct TransportEvent {
     enum class Type { Connected, Disconnected, Packet };
     Type type = Type::Packet;
     std::uint32_t peerId = 0;
-    std::vector<std::uint8_t> bytes;
-    std::string reason; // Disconnected: why, when the transport knows
+    std::vector<std::uint8_t> bytes; // Packet: the message; Connected (server): the client's exchange key
+    std::string reason;              // Disconnected: why, when the transport knows
 };
 
 // Delays (and maybe drops) packets according to a LinkSimulation.
@@ -109,6 +109,9 @@ private:
     void sendNow(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable);
     void drop(std::uint32_t peerId, const char* why); // ends a connection that broke the rules
     [[nodiscard]] bool verified(std::uint64_t address, double now);
+    static constexpr int kMaxProofAnswersPerSecond = 20;
+    double m_proofWindowStart = 0.0;
+    int m_proofAnswers = 0;
 
     _ENetHost* m_host = nullptr;
     ServerIdentity m_identity;
@@ -133,6 +136,14 @@ public:
     // Starts connecting. With `expected`, the server must prove it holds that
     // identity key; without it any key is taken (a server named by address).
     bool connect(const std::string& host, std::uint16_t port, const std::optional<PublicKey>& expected = std::nullopt);
+    // Makes the exchange key the next connect() uses, so a join ticket can
+    // name it first.
+    const PublicKey& prepareKey()
+    {
+        if (!m_handshake)
+            m_handshake = std::make_unique<ClientHandshake>();
+        return m_handshake->publicKey();
+    }
     void setLinkSimulation(const LinkSimulation& sim);
     void poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0);
     void send(std::span<const std::uint8_t> bytes, bool reliable);

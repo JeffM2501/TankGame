@@ -4,6 +4,7 @@
 #include "core/Log.h"
 #include "game/Content.h"
 #include "game/Protocol.h"
+#include "net/Net.h"
 #include "net/Messages.h"
 #include "script/Program.h"
 #include "sim/RoomScripts.h"
@@ -391,9 +392,26 @@ std::size_t RoomManager::playerCount() const
     return n;
 }
 
-void RoomManager::onConnect(std::uint32_t clientId)
+void RoomManager::onConnect(std::uint32_t clientId, const net::PublicKey& connectionKey)
 {
-    m_clients[clientId] = Client{};
+    Client client;
+    client.connectionKey = connectionKey;
+    m_clients[clientId] = std::move(client);
+}
+
+void RoomManager::requireTickets(net::TicketChecker* checker, std::function<std::int64_t()> now)
+{
+    m_tickets = checker;
+    m_now = now ? std::move(now) : [] {
+        return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    };
+}
+
+std::int64_t RoomManager::accountOf(std::uint32_t clientId) const
+{
+    const auto it = m_clients.find(clientId);
+    return it == m_clients.end() ? 0 : it->second.accountId;
 }
 
 void RoomManager::onDisconnect(std::uint32_t clientId)
@@ -654,7 +672,38 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
     if (net::peekType(bytes) != net::MessageType::Hello)
         return;
     std::size_t index = m_landing;
-    const auto hello = net::decodeHello(bytes);
+    auto hello = net::decodeHello(bytes);
+
+    // On a server that checks tickets, who the player is comes from the
+    // ticket alone; one that fails ends the connection.
+    std::optional<net::Ticket> ticket;
+    if (m_tickets && hello && hello->protocolVersion == net::kProtocolVersion) {
+        net::Ticket checked;
+        const auto result = m_tickets->check(hello->ticket, client.connectionKey, m_now(), &checked);
+        if (result != net::TicketChecker::Result::Ok) {
+            if (result == net::TicketChecker::Result::UnknownKey)
+                m_keysWanted = true;
+            TG_WARN("client {} rejected: {}", clientId, net::TicketChecker::describe(result));
+            const std::string why =
+                hello->ticket.empty() ? "this server needs you to sign in (it checks join tickets)"
+                : result == net::TicketChecker::Result::UnknownKey
+                    ? "the server is catching up with the account service's keys; try again in a moment"
+                    : std::string("refused ") + net::TicketChecker::describe(result) + "; try joining again";
+            m_outgoing.push_back({clientId, net::encode(net::Reject{why}), true, true});
+            return;
+        }
+        ticket = std::move(checked);
+        // One connection per account: an older one (a dropped game coming back) goes.
+        for (auto& [otherId, other] : m_clients) {
+            if (otherId != clientId && other.accountId == ticket->accountId) {
+                m_outgoing.push_back(
+                    {otherId, net::encode(net::Reject{"you joined this server again from somewhere else"}), true, true});
+                other.accountId = 0;
+            }
+        }
+        client.accountId = ticket->accountId;
+        hello->playerName = ticket->name;
+    }
     if (hello && !hello->room.empty()) {
         const auto found = std::find_if(m_rooms.begin(), m_rooms.end(),
                                         [&](const auto& r) { return r->name() == hello->room; });
@@ -674,7 +723,11 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
         return;
     }
     client.hello = *hello;
-    client.hello.playerName = chooseName(clientId, hello->playerName);
+    client.hello.ticket.clear();
+    // Account names were checked by the account service; they are unique
+    // there, so here too (no-auth players can't be on this server).
+    client.hello.playerName = ticket ? cleanText(ticket->name, net::kMaxPlayerNameLength, net::kMaxPlayerNameLength)
+                                     : chooseName(clientId, hello->playerName);
     room.onPacket(clientId, net::encode(client.hello));
     const auto members = room.members();
     if (std::any_of(members.begin(), members.end(), [&](const auto& m) { return m.clientId == clientId; }))

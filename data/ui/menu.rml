@@ -24,6 +24,18 @@
         #account { position: absolute; right: 22dp; top: 20dp; text-align: right; max-width: 420dp; }
         #account .btn { margin-left: 6dp; }
         #account .note { font-size: 13dp; margin-top: 4dp; }
+        .check-row { margin-top: 8dp; font-size: 14dp; }
+        .check-row input { width: 16dp; height: 16dp; padding: 0; vertical-align: middle; }
+        .check-row input:checked { background-color: #4f9cff; }
+        #servers { max-height: 220dp; overflow-y: auto; }
+        .server { padding: 6dp 8dp; margin-top: 4dp; background-color: #ffffff10; border-radius: 4dp; cursor: pointer; }
+        .server:hover { background-color: #ffffff22; }
+        .server .detail { font-size: 13dp; }
+        .tag { font-size: 11dp; padding: 1dp 5dp; border-radius: 3dp; margin-right: 6dp; }
+        .tag.official { background-color: #3a7bd5; color: #ffffff; }
+        .tag.community { background-color: #ffffff22; }
+        .btn.small { font-size: 12dp; padding: 1dp 8dp; margin-left: 8dp; }
+        .note { font-size: 13dp; margin-top: 4dp; }
     </style>
 </head>
 <body data-model="menu">
@@ -54,8 +66,23 @@
                 <input type="text" maxlength="128" data-value="address"/>
                 <div class="btn primary" data-class-disabled="busy || address == ''" data-event-click="connect()">Connect</div>
             </div>
+            <div class="check-row">
+                <input type="checkbox" data-checked="no_auth"/>
+                <span class="dim"> Local server, no auth (join by address without signing in)</span>
+            </div>
             <div class="field-label" data-if="recent.size > 0">Recent servers</div>
             <div data-for="r : recent" class="recent" data-event-click="pick_recent(r)">{{ r }}</div>
+            <div data-if="account_enabled">
+                <div class="field-label">Servers <span class="btn small" data-event-click="refresh_servers()">Refresh</span></div>
+                <div id="servers">
+                    <div data-for="s : servers" class="server" data-class-disabled="busy" data-event-click="join_listed(s.index)">
+                        <span class="tag official" data-if="s.official">Official</span><span class="tag community" data-if="!s.official">Community</span>
+                        <span>{{ s.name }}</span>
+                        <div class="dim detail">{{ s.detail }}</div>
+                    </div>
+                </div>
+                <div class="dim note">{{ servers_note }}</div>
+            </div>
         </div>
         <div class="col">
             <h2>Play offline</h2>

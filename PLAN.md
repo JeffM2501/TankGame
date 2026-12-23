@@ -1041,6 +1041,40 @@ to fit the ticket design above). Game traffic is encrypted with
    tickets for another server, revoked servers refused, heartbeats with bad
    signatures, address proof, and a full sign-in, list, ticket and join run
    against a local central service.
+   *Done:* a server's access key is its identity key from milestone 2, so
+   the key the service registers is the one players' clients check in the
+   handshake. Ed25519 in the service is NSec over libsodium (.NET 10 has
+   none built in). A server started with `--central URL` signs every
+   request (method, path, time and body hash; times must rise, so
+   requests can't be replayed) and applies at each start; a new key gets
+   an 8-character claim code, which the owner claims from their account
+   (`client --claim-server CODE`), and the admin tool (`tankgame-admin`,
+   straight to the database) approves, refuses, revokes, marks official
+   and rotates the ticket key. Before listing, the service sends a UDP
+   challenge to the server's game port, answered with a signature by the
+   key (smaller than the challenge; at most 20 answers a second); only
+   public IPv4 addresses are listed. Heartbeats every 30 s carry rooms and
+   players, and a server drops off the list 90 s after its last. Join
+   tickets (`TGT1`: key id, ticket id, account, display name, server key,
+   connection key, expiry 60 s, Ed25519 signature) are signed by the
+   newest ticket key in the database; a rotated key stays published for
+   10 minutes, and servers fetch the key list every 5 minutes or when a
+   ticket names a key they lack. The game server checks the five things
+   (30 s clock skew allowed; used ids remembered until they expire), takes
+   the id and name from the ticket, and lets one connection per account
+   (a newer one replaces the older). The client gets its connection key
+   before connecting, asks the service for a ticket (by listed server, or
+   by address), and then insists on the key the service gave. A server
+   needs exactly one of `--central` and `--no-auth`. The main menu lists
+   servers (official or community, players, rooms) and has a "Local
+   server, no auth" choice. Tests: every ticket check, each byte altered,
+   reuse, skew, wrong server and connection, unknown keys, the address
+   proof (and a real server answering it), rooms with tickets, request
+   signing matching the service, and in the service: revoked, refused and
+   unclaimed servers, claim codes, bad signatures, replays, address
+   proofs, port moves, nonsense heartbeats, join refusals and key
+   rotation. A full run (sign in, claim, listing, ticket, join) against a
+   local service runs when `TG_CENTRAL_URL` is set.
 5. **Friends and chat across rooms and servers**: friend requests,
    presence (online, which server and room) and friends chat over a WSS
    connection from the client to the central service, which enforces

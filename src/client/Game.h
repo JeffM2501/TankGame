@@ -10,6 +10,7 @@
 #include "game/ClientSettings.h"
 #include "game/Content.h"
 #include "net/Transport.h"
+#include "online/CentralClient.h"
 #include "render/Model.h"
 #include "render/Renderer.h"
 #include "sim/Defs.h"
@@ -31,10 +32,6 @@
 
 union SDL_Event;
 struct SDL_Window;
-
-namespace tg::online {
-class CentralClient;
-}
 
 namespace tg::client {
 
@@ -65,6 +62,9 @@ struct GameOptions {
     std::string playerName = "player";
     std::string room;                // online: the room to join by name; empty = where the server puts newcomers
     std::string centralUrl;          // --central: the account service (kept in the settings); empty = the settings'
+    bool noAuth = false;             // join connectHost directly, without a ticket (a local no-auth server)
+    std::int64_t serverId = 0;       // join this listed server (from the account service) instead of connectHost
+    std::string claimServer;         // --claim-server CODE: claim a game server for the signed-in account
     std::filesystem::path cacheDir; // downloaded maps and models; empty = the user's app data folder
     net::LinkSimulation link;
 };
@@ -212,6 +212,14 @@ private:
     std::unique_ptr<online::CentralClient> m_central;
     ui::AccountState m_account;
     std::map<std::string, std::string> m_providerIds; // button label -> provider
+    std::vector<online::ListedServer> m_servers; // the menu's server list
+    double m_serversAt = -1e9;                    // when it was last asked for
+    std::optional<online::JoinTicket> m_ticket;   // join(): what the account service sent
+    std::string m_joinFailure;                    // join(): why it sent none
+    bool m_joinWaiting = false;
+    // Asks the account service for a ticket to the server named by
+    // m_options (serverId, or connectHost:port), waiting for the answer.
+    bool fetchTicket(const net::PublicKey& connectionKey, std::string* error);
     std::mutex m_openUrlMutex;
     std::vector<std::string> m_openUrls; // from the central client's thread: opened on this one
     std::filesystem::path m_settingsFile;

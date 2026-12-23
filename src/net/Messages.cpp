@@ -72,6 +72,9 @@ std::vector<std::uint8_t> encode(const Hello& msg)
     out.writeString(msg.playerName);
     writeLoadout(out, msg.loadout);
     out.writeString(msg.room.substr(0, kMaxRoomNameLength));
+    const std::size_t ticketBytes = std::min(msg.ticket.size(), kMaxHelloTicketBytes);
+    out.writeU16(static_cast<std::uint16_t>(ticketBytes));
+    out.writeBytes(std::span(msg.ticket).first(ticketBytes));
     return out.data();
 }
 
@@ -530,6 +533,13 @@ std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet)
     // Older clients send no room; they still learn the protocol doesn't match.
     if (!in.atEnd())
         msg.room = in.readString(kMaxRoomNameLength);
+    if (!in.atEnd()) {
+        const std::size_t ticketBytes = in.readU16();
+        if (ticketBytes > kMaxHelloTicketBytes || ticketBytes > in.remaining())
+            return std::nullopt;
+        msg.ticket.resize(ticketBytes);
+        in.readBytes(msg.ticket);
+    }
     return finish(in, std::move(msg));
 }
 

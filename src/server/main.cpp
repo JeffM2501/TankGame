@@ -10,13 +10,17 @@
 #include "game/RoomManager.h"
 #include "game/ServerRoom.h"
 #include "net/Net.h"
+#include "net/Ticket.h"
 #include "net/Transport.h"
+#include "online/Pkce.h"
+#include "online/ServerCentral.h"
 #include "script/Program.h"
 #include "sim/RoomScripts.h"
 #include "sim/SimConfig.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <charconv>
 #include <format>
 #include <csignal>
@@ -75,6 +79,10 @@ struct Options {
     std::string lobbyMap = "proving_ground";
     tg::net::LinkSimulation link;
     int workers = -1;                // threads ticking rooms beside the network thread; -1 = one per core, less one
+    std::string central;             // the account service; players need join tickets from it
+    bool noAuth = false;             // no account service: anyone joins under any name
+    std::string serverName = "TankGame Server"; // as listed
+    std::string publicHost;          // where players reach this server; empty: the address the service sees
     bool verbose = false;
 };
 
@@ -130,6 +138,14 @@ bool parseOptions(int argc, char** argv, Options& opt)
                 return false;
         } else if (arg == "--config" && hasValue) {
             opt.config = argv[++i];
+        } else if (arg == "--central" && hasValue) {
+            opt.central = argv[++i];
+        } else if (arg == "--no-auth") {
+            opt.noAuth = true;
+        } else if (arg == "--server-name" && hasValue) {
+            opt.serverName = argv[++i];
+        } else if (arg == "--public-host" && hasValue) {
+            opt.publicHost = argv[++i];
         } else if (arg == "--identity" && hasValue) {
             opt.identity = argv[++i];
         } else if (arg == "--room-name" && hasValue) {
@@ -163,8 +179,17 @@ bool parseOptions(int argc, char** argv, Options& opt)
 int main(int argc, char** argv)
 {
     Options opt;
-    if (!parseOptions(argc, argv, opt)) {
-        std::fputs("usage: server [--port N] [--workers N] [--config FILE]   (rooms from a config file; see game/RoomManager.h)\n"
+    const bool parsed = parseOptions(argc, argv, opt);
+    if (parsed && opt.central.empty() == !opt.noAuth) {
+        std::fputs(opt.noAuth ? "server: --central and --no-auth don't go together\n"
+                              : "server: say how players sign in: --central URL (the account service checks them) or\n"
+                                "        --no-auth (a local server: anyone joins under any name, and it isn't listed)\n",
+                   stderr);
+        return 2;
+    }
+    if (!parsed) {
+        std::fputs("usage: server --central URL [--server-name NAME] [--public-host HOST] | --no-auth\n"
+                   "       server [--port N] [--workers N] [--config FILE]   (rooms from a config file; see game/RoomManager.h)\n"
                    "       server [--port N] [--room-name NAME] [--lobby-map NAME|FILE] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]\n"
                    "              [--score-limit N] [--time-limit MINUTES]   (0 = no limit)\n"
                    "              [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]\n"
@@ -280,6 +305,33 @@ int main(int argc, char** argv)
     TG_INFO("listening on UDP port {} at {} ticks/s; rooms tick on {} worker thread{} beside this one", opt.port,
             tg::sim::kTickRate, rooms.workerCount(), rooms.workerCount() == 1 ? "" : "s");
 
+    // Who may join: players with a join ticket from the account service, or
+    // (--no-auth) anyone, under any name.
+    tg::net::TicketChecker tickets(identity->publicKey);
+    std::unique_ptr<tg::online::ServerCentral> central;
+    if (opt.noAuth) {
+        TG_WARN("no-auth: anyone may join under any name; not listed, and players must choose \"local server, no "
+                "auth\" to join");
+    } else {
+        std::string why;
+        const auto url = tg::online::checkServiceUrl(opt.central, &why);
+        if (!url) {
+            TG_ERROR("--central {}: {}", opt.central, why);
+            return 2;
+        }
+        tg::online::ServerCentral::Config cc;
+        cc.serviceUrl = *url;
+        cc.identity = *identity;
+        cc.name = opt.serverName;
+        cc.host = opt.publicHost;
+        cc.port = opt.port;
+        central = std::make_unique<tg::online::ServerCentral>(std::move(cc));
+        central->start();
+        rooms.requireTickets(&tickets);
+        TG_INFO("players sign in through the account service at {}", *url);
+    }
+    double lastFigures = -1e9;
+
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 
@@ -299,9 +351,13 @@ int main(int argc, char** argv)
         transport.poll(events, waitMs > 1.0 ? static_cast<std::uint32_t>(waitMs) : 0);
         for (auto& ev : events) {
             switch (ev.type) {
-            case tg::net::TransportEvent::Type::Connected:
-                rooms.onConnect(ev.peerId);
+            case tg::net::TransportEvent::Type::Connected: {
+                tg::net::PublicKey key{};
+                if (ev.bytes.size() == key.size())
+                    std::copy(ev.bytes.begin(), ev.bytes.end(), key.begin());
+                rooms.onConnect(ev.peerId, key);
                 break;
+            }
             case tg::net::TransportEvent::Type::Disconnected:
                 rooms.onDisconnect(ev.peerId);
                 break;
@@ -332,6 +388,30 @@ int main(int argc, char** argv)
         for (int i = 0; i < ticks; ++i)
             rooms.tick();
 
+        if (central) {
+            if (auto keys = central->takeKeys())
+                tickets.setKeys(std::move(*keys));
+            if (rooms.takeKeysWanted())
+                central->wantKeys();
+            if (now - lastFigures >= 5.0) { // the heartbeat's figures, kept fresh
+                lastFigures = now;
+                tg::online::ServerFigures figures;
+                for (std::size_t i = 0; i < rooms.roomCount(); ++i) {
+                    const tg::game::HostedRoom& r = rooms.room(i);
+                    tg::online::RoomFigures room;
+                    room.name = r.name();
+                    room.map = r.config().mapName;
+                    room.mode = tg::sim::modeId(r.config().mode);
+                    room.players = static_cast<int>(r.room().playerCount());
+                    room.maxPlayers = static_cast<int>(tg::sim::kMaxPlayersPerRoom);
+                    figures.players += room.players;
+                    figures.rooms.push_back(std::move(room));
+                }
+                figures.maxPlayers = static_cast<int>(peers);
+                central->setFigures(std::move(figures));
+            }
+        }
+
         for (const auto& packet : rooms.takeOutgoing()) {
             transport.send(packet.clientId, packet.bytes, packet.reliable);
             if (packet.disconnectAfter)
@@ -350,6 +430,7 @@ int main(int argc, char** argv)
     }
 
     TG_INFO("shutting down after {} ticks", clock.tickCount());
+    central.reset();
     transport.shutdown();
     return 0;
 }

@@ -44,6 +44,7 @@ Extra options go through environment variables, e.g. `set SERVER_ARGS=--time-lim
 
 ## Run
 ```
+server --no-auth | --central URL [--server-name NAME] [--public-host HOST]   # one of these, always
 server [--port 27650] [--workers N] --config FILE   # the lobby and rooms from a config file
 server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]
@@ -55,7 +56,7 @@ client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
        [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
        [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]
-       [--central URL]
+       [--central URL] [--no-auth] [--claim-server CODE]
 
 # both accept a network-condition simulator (applied in each direction):
        [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]
@@ -77,13 +78,17 @@ offline game are kept in `settings.json` in the user's app data folder (on Windo
 `--offline`, `--map` or `--mode` straight into an offline game. To play over the
 network from the command line:
 ```
-server --bots 3
-client --connect 127.0.0.1 --preset sniper
+server --no-auth --bots 3
+client --connect 127.0.0.1 --no-auth --preset sniper
 
-server --map twin_bases --mode ctf --bots 7     # capture the flag
-server --config data/server.json                # a lobby and three rooms
-client --connect 127.0.0.1 --room "Gatehouse TDM"
+server --no-auth --map twin_bases --mode ctf --bots 7     # capture the flag
+server --no-auth --config data/server.json                # a lobby and three rooms
+client --connect 127.0.0.1 --no-auth --room "Gatehouse TDM"
 ```
+A server either lets in only players the central service vouches for
+(`--central URL`) or anyone who chooses "local server, no auth" (`--no-auth`,
+for local play, bots and tests); it won't start without one of the two. On the
+main menu, tick "Local server, no auth" to join such a server by address.
 A server hosts several rooms on one port, each with its own map, rules, scripts,
 bots and match clock, and always a **lobby**: a room on `proving_ground` (or
 `--lobby-map`) in the `lobby` mode, where nobody is harmed, nothing scores and the
@@ -135,7 +140,18 @@ the game never sees a password. It stays signed in between runs with a token kep
 in Windows Credential Manager or the Linux Secret Service, and Sign out revokes it.
 For development, `dotnet run` in `services/central` starts a local service with a
 test provider that signs you in as any name: `client --central http://127.0.0.1:5080`.
-Accounts aren't used for joining game servers yet (Phase 9 milestone 4).
+
+Signed in, the main menu lists the servers the service knows (official ones
+marked), and joining one, or typing an address, goes through the service: it
+gives the client a join ticket, good for 60 seconds and for this one
+connection, and the server's key, which the client then insists on. The server
+takes your account and name from the ticket. To list a server, run it with
+`--central URL` (and `--server-name NAME`; `--public-host HOST` if players reach
+it by a name rather than the address it calls from). It prints a claim code;
+its owner runs `client --central URL --claim-server CODE` signed in, and the
+service's admin approves it (`services/central/README.md`). It is listed once
+the service has checked it answers at its address, and stays listed while its
+heartbeats come in.
 Without `--preset`, the client uses the chosen chassis' starter build, with any
 `--main/--alt/--active/--passive` overrides; the build must pass the slot rules
 (ids are the keys in `data/defs/weapons.json` and `accessories.json`). Bots cycle

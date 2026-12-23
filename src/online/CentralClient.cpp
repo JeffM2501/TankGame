@@ -1,21 +1,20 @@
 #include "online/CentralClient.h"
 
 #include "core/Log.h"
+#include "online/Http.h"
 #include "online/Pkce.h"
 
 #include <ixwebsocket/IXHttpClient.h>
 #include <ixwebsocket/IXHttpServer.h>
 #include <ixwebsocket/IXNetSystem.h>
 #include <nlohmann/json.hpp>
+#include <sodium.h>
 
 #include <chrono>
-#include <filesystem>
 
 namespace tg::online {
 
 namespace {
-
-constexpr int kRequestTimeoutSeconds = 20;
 
 const char* const kCallbackPage =
     "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>TankGame</title></head>"
@@ -30,59 +29,12 @@ std::string page(const std::string& title, const std::string& text)
     return out;
 }
 
-// Where Linux keeps the trusted certificates (mbedTLS can't ask the system there).
-std::string systemCaFile()
-{
-#ifdef _WIN32
-    return "SYSTEM";
-#else
-    for (const char* path : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-                             "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"}) {
-        std::error_code ec;
-        if (std::filesystem::exists(path, ec))
-            return path;
-    }
-    return "SYSTEM";
-#endif
-}
-
 } // namespace
-
-struct CentralClient::Http {
-    ix::HttpClient client{false};
-
-    explicit Http(const std::string& caFile)
-    {
-        ix::SocketTLSOptions tls;
-        tls.caFile = caFile.empty() ? systemCaFile() : caFile;
-        client.setTLSOptions(tls);
-    }
-
-    ix::HttpRequestArgsPtr args(const std::string& bearer = {})
-    {
-        auto a = client.createRequest();
-        a->connectTimeout = kRequestTimeoutSeconds;
-        a->transferTimeout = kRequestTimeoutSeconds;
-        a->followRedirects = false; // the service never redirects its API
-        a->compress = false;
-        if (!bearer.empty())
-            a->extraHeaders["Authorization"] = "Bearer " + bearer;
-        return a;
-    }
-
-    ix::HttpResponsePtr postForm(const std::string& url, const std::map<std::string, std::string>& fields)
-    {
-        auto a = args();
-        a->extraHeaders["Content-Type"] = "application/x-www-form-urlencoded";
-        return client.post(url, formBody(fields), a);
-    }
-};
 
 CentralClient::CentralClient(Config config)
     : m_config(std::move(config)), m_store("TankGame:" + m_config.serviceUrl)
 {
-    ix::initNetSystem();
-    m_http = std::make_unique<Http>(m_config.caFile);
+    m_http = std::make_unique<ServiceHttp>(m_config.caFile);
     m_thread = std::thread([this] { run(); });
 }
 
@@ -152,6 +104,26 @@ void CentralClient::signIn(const std::string& provider)
     post([this, provider] { doSignIn(provider); });
 }
 
+void CentralClient::listServers()
+{
+    post([this] { doListServers(); });
+}
+
+void CentralClient::join(std::int64_t serverId, const net::PublicKey& connectionKey)
+{
+    post([this, serverId, connectionKey] { doJoin(serverId, {}, connectionKey); });
+}
+
+void CentralClient::join(const std::string& address, const net::PublicKey& connectionKey)
+{
+    post([this, address, connectionKey] { doJoin(0, address, connectionKey); });
+}
+
+void CentralClient::claimServer(const std::string& code)
+{
+    post([this, code] { doClaim(code); });
+}
+
 void CentralClient::cancelSignIn()
 {
     m_cancel = true;
@@ -167,7 +139,7 @@ void CentralClient::signOut()
 
 void CentralClient::doProviders()
 {
-    const auto response = m_http->client.get(m_config.serviceUrl + "/auth/providers", m_http->args());
+    const auto response = m_http->client().get(m_config.serviceUrl + "/auth/providers", m_http->args());
     if (response->statusCode != 200) {
         emit({CentralEvent::Kind::Failed,
               "The account service at " + m_config.serviceUrl + " can't be reached" +
@@ -333,7 +305,7 @@ bool CentralClient::takeTokens(const std::string& body, std::string* error)
 
 bool CentralClient::fetchAccount(std::string* error)
 {
-    const auto response = m_http->client.get(m_config.serviceUrl + "/me", m_http->args(m_accessToken));
+    const auto response = m_http->client().get(m_config.serviceUrl + "/me", m_http->args(m_accessToken));
     if (response->statusCode != 200) {
         *error = "The account service didn't recognise the sign-in";
         return false;
@@ -350,6 +322,179 @@ bool CentralClient::fetchAccount(std::string* error)
     m_signedIn = true;
     emit({CentralEvent::Kind::SignedIn, {}, {}, account});
     return true;
+}
+
+namespace {
+
+std::optional<net::PublicKey> keyFromHex(const std::string& text)
+{
+    net::PublicKey key{};
+    std::size_t length = 0;
+    if (text.size() != 64 ||
+        sodium_hex2bin(key.data(), key.size(), text.data(), text.size(), nullptr, &length, nullptr) != 0 ||
+        length != key.size())
+        return std::nullopt;
+    return key;
+}
+
+std::string hexOf(const net::PublicKey& key)
+{
+    std::string out(key.size() * 2 + 1, '\0');
+    sodium_bin2hex(out.data(), out.size(), key.data(), key.size());
+    out.pop_back();
+    return out;
+}
+
+std::string serviceError(const ix::HttpResponsePtr& response)
+{
+    try {
+        return nlohmann::json::parse(response->body).at("error").get<std::string>();
+    } catch (const nlohmann::json::exception&) {
+        return {};
+    }
+}
+
+} // namespace
+
+ix::HttpResponsePtr CentralClient::postAuthorized(const std::string& path, const std::string& body)
+{
+    auto response = m_http->postJson(m_config.serviceUrl + path, body, m_accessToken);
+    if (response->statusCode != 401 || m_refreshToken.empty())
+        return response;
+    // The access token lasts minutes: renew it with the refresh token and try again.
+    const auto renewed = m_http->postForm(m_config.serviceUrl + "/auth/token",
+                                          {{"grant_type", "refresh_token"}, {"refresh_token", m_refreshToken}});
+    std::string why;
+    if (renewed->statusCode == 400) {
+        forget();
+        emit({CentralEvent::Kind::SignedOut, "Your sign-in has expired. Sign in again.", {}, {}});
+        return response;
+    }
+    if (renewed->statusCode != 200 || !takeTokens(renewed->body, &why))
+        return response;
+    return m_http->postJson(m_config.serviceUrl + path, body, m_accessToken);
+}
+
+void CentralClient::doListServers()
+{
+    const auto response = m_http->get(m_config.serviceUrl + "/servers");
+    if (response->statusCode != 200) {
+        emit({CentralEvent::Kind::Failed, "Can't get the server list from the account service", {}, {}});
+        return;
+    }
+    CentralEvent event{CentralEvent::Kind::Servers, {}, {}, {}};
+    try {
+        const auto json = nlohmann::json::parse(response->body);
+        for (const auto& s : json.at("servers")) {
+            ListedServer server;
+            server.id = s.at("id").get<std::int64_t>();
+            server.name = s.at("name").get<std::string>();
+            server.address = s.at("address").get<std::string>();
+            server.port = s.at("port").get<std::uint16_t>();
+            const auto key = keyFromHex(s.at("public_key").get<std::string>());
+            if (!key)
+                continue;
+            server.key = *key;
+            server.official = s.value("official", false);
+            server.players = s.value("players", 0);
+            server.maxPlayers = s.value("max_players", 0);
+            for (const auto& r : s.value("rooms", nlohmann::json::array()))
+                server.rooms.push_back({r.value("name", ""), r.value("map", ""), r.value("mode", ""),
+                                        r.value("players", 0), r.value("max_players", 0)});
+            event.servers.push_back(std::move(server));
+        }
+    } catch (const nlohmann::json::exception&) {
+        emit({CentralEvent::Kind::Failed, "The account service sent something unexpected", {}, {}});
+        return;
+    }
+    emit(std::move(event));
+}
+
+void CentralClient::doJoin(std::int64_t serverId, const std::string& address, const net::PublicKey& connectionKey)
+{
+    const auto fail = [&](std::string why) {
+        CentralEvent e{CentralEvent::Kind::JoinFailed, std::move(why), {}, {}};
+        emit(std::move(e));
+    };
+    if (!m_signedIn) {
+        fail("Sign in to join servers, or join a local server with no auth");
+        return;
+    }
+    nlohmann::json body = {{"client_key", hexOf(connectionKey)}};
+    if (serverId != 0)
+        body["server_id"] = serverId;
+    else
+        body["address"] = address;
+    const auto response = postAuthorized("/join", body.dump());
+    if (response->statusCode == 404) {
+        fail(serverId != 0 ? "That server isn't joinable now"
+                           : "The account service doesn't know a server at " + address +
+                                 " (it isn't registered, approved, or proved). For a local server, choose no auth.");
+        return;
+    }
+    if (response->statusCode == 401) {
+        fail("Sign in again to join servers");
+        return;
+    }
+    if (response->statusCode != 200) {
+        const auto code = serviceError(response);
+        fail(response->statusCode == 0 ? "The account service can't be reached"
+                                       : "The account service refused (" + (code.empty() ? std::to_string(response->statusCode) : code) + ")");
+        return;
+    }
+    CentralEvent event{CentralEvent::Kind::Ticket, {}, {}, {}};
+    try {
+        const auto json = nlohmann::json::parse(response->body);
+        JoinTicket& t = event.ticket;
+        t.serverId = json.at("server_id").get<std::int64_t>();
+        t.name = json.at("name").get<std::string>();
+        t.address = json.at("address").get<std::string>();
+        t.port = json.at("port").get<std::uint16_t>();
+        const auto key = keyFromHex(json.at("public_key").get<std::string>());
+        const auto ticket = json.at("ticket").get<std::string>();
+        t.ticket.resize(ticket.size());
+        std::size_t length = 0;
+        if (!key || sodium_base642bin(t.ticket.data(), t.ticket.size(), ticket.data(), ticket.size(), nullptr, &length,
+                                      nullptr, sodium_base64_VARIANT_ORIGINAL) != 0) {
+            fail("The account service sent a ticket this game can't read");
+            return;
+        }
+        t.ticket.resize(length);
+        t.key = *key;
+    } catch (const nlohmann::json::exception&) {
+        fail("The account service sent something unexpected");
+        return;
+    }
+    emit(std::move(event));
+}
+
+void CentralClient::doClaim(const std::string& code)
+{
+    if (!m_signedIn) {
+        emit({CentralEvent::Kind::Failed, "Sign in first (from the main menu), then claim the server", {}, {}});
+        return;
+    }
+    const auto response = postAuthorized("/servers/claim", nlohmann::json{{"code", code}}.dump());
+    if (response->statusCode == 404) {
+        emit({CentralEvent::Kind::Failed, "That claim code isn't known, was used, or has expired", {}, {}});
+        return;
+    }
+    if (response->statusCode != 200) {
+        emit({CentralEvent::Kind::Failed, "Claiming the server failed", {}, {}});
+        return;
+    }
+    try {
+        const auto json = nlohmann::json::parse(response->body);
+        const auto status = json.at("status").get<std::string>();
+        emit({CentralEvent::Kind::Claimed,
+              "Claimed " + json.at("name").get<std::string>() + " (server " +
+                  std::to_string(json.at("server_id").get<long long>()) + "): " +
+                  (status == "approved" ? "approved; it is listed once its address checks out"
+                                        : "waiting for an admin to approve it"),
+              {}, {}});
+    } catch (const nlohmann::json::exception&) {
+        emit({CentralEvent::Kind::Failed, "The account service sent something unexpected", {}, {}});
+    }
 }
 
 void CentralClient::forget()

@@ -4,8 +4,9 @@ How accounts, the server list, friends and seasons work, and how a player
 signs in and joins a game server.
 
 **Status:** Phase 9 work, partly built. Encrypted game traffic (milestone 2)
-and accounts with signing in (milestone 3, `services/central`) are done; the
-server list, join tickets, friends and seasons are still design.
+accounts with signing in (milestone 3, `services/central`), and game servers,
+the server list and join tickets (milestone 4) are done; friends and seasons
+are still design.
 `PLAN.md` holds the decisions and the full security requirements; if the two
 disagree, the plan wins. Steps marked *(proposed)* fill in details the plan
 leaves open.
@@ -154,9 +155,24 @@ sequenceDiagram
 The steps from `Hello` to `Joined` are how the game connects today. Phase 9
 puts the ticket and the encryption in front of them.
 
-**What a ticket holds** *(proposed)*: a ticket id, the player's account id and
-display name, the server it is for, the client's public connection key, and
-its expiry time, all signed by the central service.
+**What a ticket holds**: a ticket id, the player's account id and display
+name, the server it is for, the client's public connection key, and its expiry
+time, all signed by the central service. As bytes (little-endian):
+
+| Field | Bytes |
+|---|---|
+| `TGT1` | 4 |
+| Ticket-signing key id | 4 |
+| Ticket id | 16 |
+| Account id | 8 |
+| Server's public key | 32 |
+| Client's connection key (its X25519 exchange key) | 32 |
+| Expiry, Unix seconds (60 s after issue) | 8 |
+| Name length, name (UTF-8) | 1 + up to 32 |
+| Ed25519 signature over everything before it | 64 |
+
+The ticket goes in `Hello` (the client's first message once the connection is
+encrypted), so in the diagram "Join ticket" and "Hello" are one message.
 
 **What the game server checks**, using only the central service's public key:
 
@@ -197,10 +213,21 @@ flowchart LR
     L -- key revoked --> X
 ```
 
-The server's private key is made on the server and never leaves it.
-*(proposed)* Without an approved key, a server isn't listed, gets no join
-tickets and can't report results. The server list marks which servers are
-official and which are community-run.
+The server's private key is made on the server and never leaves it: it is
+the identity key the server already proves in the handshake. Without an
+approved key, a server isn't listed, gets no join tickets and can't report
+results. The server list marks which servers are official and which are
+community-run.
+
+How it runs: a server started with `--central URL` applies at each start
+with a signed request; a key the service hasn't seen gets a claim code,
+printed in the server's log, which its owner claims from their account
+(`client --claim-server CODE`) within 30 minutes. That makes the
+application; an admin then approves it with the admin tool. Its first
+heartbeat after that has the service send a challenge to the game port by
+UDP, answered with a signature by the server's key: that proves the address.
+Only public IPv4 addresses are listed. A server that moves to another
+address or port proves it again.
 
 ### While running
 

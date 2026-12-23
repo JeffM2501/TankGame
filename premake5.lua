@@ -336,6 +336,7 @@ project "server"
     warnings "Extra"
     files { "src/server/**.h", "src/server/**.cpp" }
     links { "game", "net", "sim", "script" }
+    useOnline()
     useEnet()
     useCore()
 

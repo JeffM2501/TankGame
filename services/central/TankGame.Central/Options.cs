@@ -31,6 +31,19 @@ public sealed class CentralOptions
 
     // Sign-in requests per minute from one address.
     public int SignInPerMinute { get; set; } = 30;
+
+    // Game servers (Phase 9 milestone 4).
+    public int TicketSeconds { get; set; } = 60;        // a join ticket's life
+    public int TicketKeyReloadSeconds { get; set; } = 60; // how soon a rotated ticket key is used
+    public int ClaimMinutes { get; set; } = 30;         // a server's claim code's life
+    public int ListedSeconds { get; set; } = 90;        // listed this long after a heartbeat
+    public int ServerRequestsPerMinute { get; set; } = 120; // signed server requests from one address
+    public int JoinsPerMinute { get; set; } = 60;       // join requests from one address
+    // Development and tests only (refused elsewhere, like FakeProvider):
+    // approve servers as soon as they are claimed, and let them be on
+    // private or loopback addresses.
+    public bool AutoApproveServers { get; set; }
+    public bool AllowPrivateAddresses { get; set; }
 }
 
 public sealed class ProviderOptions

@@ -53,6 +53,11 @@ struct ScoreRow {
     bool carrier = false;
     bool alive = true;
 };
+struct ServerRowModel {
+    int index = 0;
+    Rml::String name, detail;
+    bool official = false;
+};
 struct RoomRowModel {
     int id = 0;
     Rml::String name, detail, players;
@@ -153,7 +158,9 @@ struct Ui::Impl {
     Rml::DataModelHandle menuModel;
     Rml::String menuName, menuAddress, offlineMap, offlineMode, menuStatus;
     std::vector<Rml::String> recent, menuMaps;
-    bool menuStatusBad = false, menuBusy = false;
+    bool menuStatusBad = false, menuBusy = false, menuNoAuth = false;
+    std::vector<ServerRowModel> menuServers;
+    Rml::String serversNote;
     // The account strip.
     bool accountEnabled = false, accountNoteBad = false, accountWaiting = false;
     Rml::String accountName, accountNote;
@@ -371,6 +378,7 @@ struct Ui::Impl {
         a.kind = UiAction::Kind::Connect;
         a.name = menuName;
         a.address = menuAddress;
+        a.noAuth = menuNoAuth;
         actions.push_back(std::move(a));
     }
 
@@ -380,6 +388,28 @@ struct Ui::Impl {
         if (!c)
             return false;
         c.RegisterArray<std::vector<Rml::String>>();
+        if (auto s = c.RegisterStruct<ServerRowModel>()) {
+            s.RegisterMember("index", &ServerRowModel::index);
+            s.RegisterMember("name", &ServerRowModel::name);
+            s.RegisterMember("detail", &ServerRowModel::detail);
+            s.RegisterMember("official", &ServerRowModel::official);
+        }
+        c.RegisterArray<std::vector<ServerRowModel>>();
+        c.Bind("servers", &menuServers);
+        c.Bind("servers_note", &serversNote);
+        c.Bind("no_auth", &menuNoAuth);
+        c.BindEventCallback("join_listed", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
+            if (menuBusy || args.empty())
+                return;
+            UiAction a;
+            a.kind = UiAction::Kind::JoinListed;
+            a.name = menuName;
+            a.serverIndex = static_cast<std::size_t>(args[0].Get<int>());
+            actions.push_back(std::move(a));
+        });
+        c.BindEventCallback("refresh_servers", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+            act(UiAction::Kind::RefreshServers);
+        });
         c.Bind("name", &menuName);
         c.Bind("address", &menuAddress);
         c.Bind("recent", &recent);
@@ -871,6 +901,7 @@ void Ui::showMainMenu(const MainMenuState& s)
     m->menuStatus = s.status;
     m->menuStatusBad = s.statusBad;
     m->menuBusy = s.busy;
+    m->menuNoAuth = s.noAuth;
     m->menuModel.DirtyAllVariables();
     m->menuDoc->Show();
 }
@@ -891,6 +922,10 @@ void Ui::setAccount(const AccountState& a)
     m->accountNote = a.note;
     m->accountNoteBad = a.noteBad;
     m->accountWaiting = a.waiting;
+    m->menuServers.clear();
+    for (std::size_t i = 0; i < a.servers.size(); ++i)
+        m->menuServers.push_back({static_cast<int>(i), a.servers[i].name, a.servers[i].detail, a.servers[i].official});
+    m->serversNote = a.serversNote;
     m->menuModel.DirtyAllVariables();
 }
 

@@ -53,7 +53,12 @@ struct Hello {
     std::string playerName;
     WireLoadout loadout;
     std::string room = {}; // the room to join by name; empty: wherever the server puts newcomers
+    // The join ticket from the central service (net/Ticket.h); empty on a
+    // no-auth server. On a server that checks tickets, the player's name
+    // comes from the ticket, not playerName.
+    std::vector<std::uint8_t> ticket = {};
 };
+inline constexpr std::size_t kMaxHelloTicketBytes = 512;
 
 struct LoadoutRequest {
     WireLoadout loadout;

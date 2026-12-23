@@ -94,6 +94,14 @@ struct MainMenuState {
     std::string status;
     bool statusBad = false;
     bool busy = false;               // connecting: the buttons wait
+    bool noAuth = false;             // join by address without the account service (a local server)
+};
+
+// A row of the main menu's server list (from the central service).
+struct ServerRow {
+    std::string name;
+    std::string detail; // "12 of 64 players - 3 rooms - 203.0.113.7:27650"
+    bool official = false;
 };
 
 // The account strip on the main menu (only with a central service).
@@ -104,6 +112,8 @@ struct AccountState {
     std::string note;                   // "Finish signing in in your browser", errors
     bool noteBad = false;
     bool waiting = false;               // the browser is open: Cancel instead of the buttons
+    std::vector<ServerRow> servers;     // the server list
+    std::string serversNote;            // "No servers are listed right now", errors
 };
 
 // Room browser.
@@ -158,10 +168,14 @@ struct UiAction {
         SignIn,      // provider
         SignOut,
         CancelSignIn,
+        JoinListed,  // name, serverIndex: a server from the list
+        RefreshServers,
     };
     Kind kind = Kind::Resume;
     std::string name, address, map, mode, provider;
     std::uint32_t roomId = 0;
+    std::size_t serverIndex = 0;
+    bool noAuth = false; // Connect: without the account service
     CreateRoomForm form;
 };
 

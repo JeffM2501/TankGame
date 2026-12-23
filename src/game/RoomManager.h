@@ -46,6 +46,7 @@
 
 #include "game/Chat.h"
 #include "game/ServerRoom.h"
+#include "net/Ticket.h"
 #include "sim/Defs.h"
 #include "sim/MapBinary.h"
 
@@ -53,12 +54,14 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tg::game {
@@ -162,8 +165,22 @@ public:
     // Where clients whose Hello names no room go (by name; must exist).
     bool setLanding(const std::string& name);
 
-    void onConnect(std::uint32_t clientId);
+    // connectionKey: the client's exchange key (the transport's Connected
+    // event carries it); join tickets must name it.
+    void onConnect(std::uint32_t clientId, const net::PublicKey& connectionKey = {});
     void onDisconnect(std::uint32_t clientId);
+
+    // Join tickets (Phase 9): with a checker, every Hello needs a good ticket,
+    // and the player's account and name come from it; without one (no-auth),
+    // anyone joins under the name they ask for. The checker is the caller's
+    // (it refreshes the signing keys); `now` gives unix seconds.
+    void requireTickets(net::TicketChecker* checker, std::function<std::int64_t()> now = {});
+    [[nodiscard]] bool checksTickets() const { return m_tickets != nullptr; }
+    // True once since a ticket named a signing key the checker didn't know:
+    // time to fetch the keys again.
+    [[nodiscard]] bool takeKeysWanted() { return std::exchange(m_keysWanted, false); }
+    // The account a client signed in as (0: none, on a no-auth server).
+    [[nodiscard]] std::int64_t accountOf(std::uint32_t clientId) const;
     void onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes);
 
     // Advances every room one tick, in parallel; first opens player rooms
@@ -200,6 +217,8 @@ private:
     struct Client {
         std::size_t room = kNoRoom; // index into m_rooms; kNoRoom until its Hello
         net::Hello hello;           // as it first said it (the build is refreshed on each move)
+        net::PublicKey connectionKey{};
+        std::int64_t accountId = 0; // from its join ticket
         bool subscribed = false;    // to room list changes
         std::optional<net::RoomList> lastList;
         RateLimiter chat;                // messages per second, kept across rooms
@@ -245,6 +264,10 @@ private:
         std::future<std::pair<std::unique_ptr<HostedRoom>, std::string>> result; // the room, or why not
     };
     std::vector<PendingRoom> m_pending;
+
+    net::TicketChecker* m_tickets = nullptr;
+    std::function<std::int64_t()> m_now;
+    bool m_keysWanted = false;
 };
 
 } // namespace tg::game

@@ -1,0 +1,101 @@
+#pragma once
+
+// A game server's link to the central service (Phase 9 milestone 4): it
+// applies with its key at every start (printing a claim code for its owner
+// the first time), sends signed heartbeats that keep it in the server list,
+// and fetches the keys join tickets are signed with. docs/CENTRAL_SERVICES.md,
+// "Game servers", has the flow; services/central has the other side.
+//
+// Everything runs on one worker thread (the TLS build has no threading);
+// the game loop hands it the latest figures and takes the keys.
+
+#include "net/Secure.h"
+
+#include <array>
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace tg::online {
+
+class ServiceHttp;
+
+struct RoomFigures {
+    std::string name, map, mode;
+    int players = 0, maxPlayers = 0;
+};
+struct ServerFigures {
+    int players = 0, maxPlayers = 0;
+    std::vector<RoomFigures> rooms;
+};
+
+class ServerCentral {
+public:
+    struct Config {
+        std::string serviceUrl;  // checked with checkServiceUrl()
+        std::string caFile;      // empty: the system's
+        net::ServerIdentity identity;
+        std::string name;        // as listed
+        std::string host;        // where players reach it; empty: the address the service sees
+        std::uint16_t port = 0;
+        double heartbeatSeconds = 30.0;
+        double keysSeconds = 300.0;
+    };
+
+    explicit ServerCentral(Config config);
+    ~ServerCentral();
+    ServerCentral(const ServerCentral&) = delete;
+    ServerCentral& operator=(const ServerCentral&) = delete;
+
+    void start();
+    // The latest figures for the next heartbeat (game loop).
+    void setFigures(ServerFigures figures);
+    // Fetch the ticket keys soon (a ticket named one we don't have).
+    void wantKeys();
+    // New ticket keys, when they changed since the last call.
+    [[nodiscard]] std::optional<std::map<std::uint32_t, net::PublicKey>> takeKeys();
+    // Whether the service lists this server (approved, address proved, heard from).
+    [[nodiscard]] bool listed() const { return m_listed; }
+    // The claim code from the last application, if the service gave one.
+    [[nodiscard]] std::string claimCode()
+    {
+        const std::lock_guard lock(m_mutex);
+        return m_claimCode;
+    }
+
+    // Signs a request as Servers.cs checks it (exposed for tests).
+    [[nodiscard]] static std::string signRequest(const net::ServerIdentity& identity, const std::string& method,
+                                                 const std::string& path, long long timeMs, const std::string& body);
+
+private:
+    void run();
+    bool apply();
+    void heartbeat();
+    void fetchKeys();
+    long long nextTime();
+
+    Config m_config;
+    std::string m_keyHex;
+    std::unique_ptr<ServiceHttp> m_http;
+    std::thread m_thread;
+    std::mutex m_mutex;
+    std::condition_variable m_wake;
+    bool m_quit = false;
+    bool m_keysWanted = true;
+    ServerFigures m_figures;
+    std::optional<std::map<std::uint32_t, net::PublicKey>> m_newKeys;
+    std::map<std::uint32_t, net::PublicKey> m_keys; // worker thread
+    std::string m_lastStatus;                        // worker thread: logged when it changes
+    std::string m_claimCode;
+    long long m_lastTime = 0;
+    std::atomic<bool> m_listed{false};
+};
+
+} // namespace tg::online

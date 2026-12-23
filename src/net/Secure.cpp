@@ -193,6 +193,57 @@ std::vector<std::uint8_t> cookieMessage(std::uint8_t kind, std::span<const std::
     return out;
 }
 
+namespace {
+
+constexpr std::string_view kProofContext = "TankGame address proof v1";
+
+std::vector<std::uint8_t> proofText(std::span<const std::uint8_t> nonce, const PublicKey& serverKey)
+{
+    std::vector<std::uint8_t> text(kProofContext.begin(), kProofContext.end());
+    text.insert(text.end(), nonce.begin(), nonce.end());
+    text.insert(text.end(), serverKey.begin(), serverKey.end());
+    return text;
+}
+
+} // namespace
+
+std::optional<std::vector<std::uint8_t>> answerAddressProof(const ServerIdentity& identity,
+                                                            std::span<const std::uint8_t> datagram)
+{
+    if (datagram.size() != kProofChallengeBytes ||
+        !std::equal(kCookieMagic.begin(), kCookieMagic.end(), datagram.begin()) ||
+        datagram[kCookieMagic.size()] != kProofChallenge)
+        return std::nullopt;
+    cryptoInit();
+    const auto text = proofText(datagram.subspan(5, 32), identity.publicKey);
+    std::vector<std::uint8_t> answer(kCookieMagic.begin(), kCookieMagic.end());
+    answer.push_back(kProofAnswer);
+    std::array<std::uint8_t, 64> signature{};
+    crypto_sign_detached(signature.data(), nullptr, text.data(), text.size(), identity.secretKey.data());
+    answer.insert(answer.end(), signature.begin(), signature.end());
+    return answer;
+}
+
+std::vector<std::uint8_t> addressProofChallenge(const std::array<std::uint8_t, 32>& nonce)
+{
+    std::vector<std::uint8_t> challenge(kProofChallengeBytes, 0);
+    std::copy(kCookieMagic.begin(), kCookieMagic.end(), challenge.begin());
+    challenge[4] = kProofChallenge;
+    std::copy(nonce.begin(), nonce.end(), challenge.begin() + 5);
+    return challenge;
+}
+
+bool checkAddressProof(std::span<const std::uint8_t> answer, const std::array<std::uint8_t, 32>& nonce,
+                       const PublicKey& serverKey)
+{
+    if (answer.size() != kProofAnswerBytes || !std::equal(kCookieMagic.begin(), kCookieMagic.end(), answer.begin()) ||
+        answer[4] != kProofAnswer)
+        return false;
+    cryptoInit();
+    const auto text = proofText(nonce, serverKey);
+    return crypto_sign_verify_detached(answer.data() + 5, text.data(), text.size(), serverKey.data()) == 0;
+}
+
 std::optional<CookieDatagram> parseCookieDatagram(std::span<const std::uint8_t> datagram)
 {
     if (datagram.size() < kCookieMagic.size() + 1 ||

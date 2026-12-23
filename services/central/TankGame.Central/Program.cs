@@ -5,7 +5,8 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
 using TankGame.Central;
 
-// The TankGame central service (Phase 9): accounts and signing in so far.
+// The TankGame central service (Phase 9): accounts and signing in, game
+// servers, the server list and join tickets so far.
 // docs/CENTRAL_SERVICES.md describes the whole design.
 
 var builder = WebApplication.CreateBuilder(args);
@@ -26,6 +27,10 @@ var fakeAllowed = builder.Environment.IsDevelopment() || builder.Environment.IsE
 if (options.FakeProvider && !fakeAllowed)
     throw new InvalidOperationException(
         "Central:FakeProvider is for tests and development; it is refused in " + builder.Environment.EnvironmentName);
+if ((options.AutoApproveServers || options.AllowPrivateAddresses) && !fakeAllowed)
+    throw new InvalidOperationException(
+        "Central:AutoApproveServers and Central:AllowPrivateAddresses are for tests and development; they are " +
+        "refused in " + builder.Environment.EnvironmentName);
 
 var connectionString = builder.Configuration.GetConnectionString("Central")
     ?? throw new InvalidOperationException("ConnectionStrings:Central is not set");
@@ -35,6 +40,8 @@ builder.Services.AddSingleton(_ => new Database(connectionString));
 builder.Services.AddSingleton(sp =>
     DisplayNames.FromFile(options.FilterFile, sp.GetRequiredService<ILogger<DisplayNames>>()));
 builder.Services.AddSingleton<AccountStore>();
+builder.Services.AddSingleton<ServerStore>();
+builder.Services.AddSingleton<TicketKeys>();
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton(sp =>
 {
@@ -86,6 +93,22 @@ builder.Services.AddRateLimiter(o =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0,
         }));
+    o.AddPolicy("servers", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = options.ServerRequestsPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+        }));
+    o.AddPolicy("joins", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = options.JoinsPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+        }));
 });
 
 var app = builder.Build();
@@ -103,6 +126,7 @@ app.MapGet("/health", async (Database db, CancellationToken cancel) =>
 
 SignIn.Map(app, fakeAllowed && options.FakeProvider);
 AccountApi.Map(app);
+ServerApi.Map(app);
 
 app.Run();
 
