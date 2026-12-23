@@ -171,3 +171,48 @@ TEST_CASE("ENet handshake over loopback")
     enet_host_destroy(client);
     enet_host_destroy(server);
 }
+
+TEST_CASE("Room messages round-trip")
+{
+    RoomList list;
+    list.yourRoom = 3;
+    RoomInfo lobby;
+    lobby.id = 1;
+    lobby.name = "Lobby";
+    lobby.mapName = "proving_ground";
+    lobby.mode = 3;
+    lobby.players = 4;
+    RoomInfo ctf;
+    ctf.id = 3;
+    ctf.name = "Twin Bases CTF";
+    ctf.mapName = "twin_bases";
+    ctf.mode = 2;
+    ctf.teams = 2;
+    ctf.players = 7;
+    ctf.bots = 5;
+    ctf.maxPlayers = 32;
+    ctf.scoreLimit = 3;
+    ctf.timeLimit = 900.0f;
+    ctf.elapsed = 61.0f;
+    ctf.intermission = true;
+    ctf.permanent = false;
+    ctf.scores = {2, -1};
+    list.rooms = {lobby, ctf};
+    const auto bytes = encode(list);
+    const auto back = decodeRoomList(bytes);
+    REQUIRE(back);
+    CHECK(*back == list);
+    CHECK_FALSE(decodeRoomList(std::span(bytes).first(bytes.size() - 1)));
+
+    CHECK(decodeRoomListRequest(encode(RoomListRequest{true}))->subscribe);
+    CHECK(decodeJoinRoom(encode(JoinRoom{42}))->roomId == 42);
+    CHECK(decodeLeaveRoom(encode(LeaveRoom{})));
+    const auto refused = decodeRoomResult(encode(RoomResult{RoomResult::Status::Refused, 9, "Full is full"}));
+    REQUIRE(refused);
+    CHECK(refused->status == RoomResult::Status::Refused);
+    CHECK(refused->roomId == 9);
+    CHECK(refused->reason == "Full is full");
+    auto bad = encode(RoomResult{});
+    bad[1] = 7; // no such status
+    CHECK_FALSE(decodeRoomResult(bad));
+}

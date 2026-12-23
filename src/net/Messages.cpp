@@ -197,6 +197,141 @@ std::optional<HudMessage> decodeHudMessage(std::span<const std::uint8_t> packet)
     return finish(in, std::move(msg));
 }
 
+std::vector<std::uint8_t> encode(const RoomListRequest& msg)
+{
+    BinaryWriter out = begin(MessageType::RoomListRequest);
+    out.writeBool(msg.subscribe);
+    return out.data();
+}
+
+std::optional<RoomListRequest> decodeRoomListRequest(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::RoomListRequest))
+        return std::nullopt;
+    RoomListRequest msg;
+    msg.subscribe = in.readBool();
+    return finish(in, std::move(msg));
+}
+
+std::vector<std::uint8_t> encode(const RoomList& msg)
+{
+    BinaryWriter out = begin(MessageType::RoomList);
+    out.writeU32(msg.yourRoom);
+    const std::size_t count = std::min(msg.rooms.size(), kMaxRooms);
+    out.writeVarU64(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const RoomInfo& r = msg.rooms[i];
+        out.writeU32(r.id);
+        out.writeString(r.name.substr(0, kMaxRoomNameLength));
+        out.writeString(r.mapName.substr(0, kMaxRoomNameLength * 2));
+        out.writeU8(r.mode);
+        out.writeU8(r.teams);
+        out.writeU8(r.players);
+        out.writeU8(r.bots);
+        out.writeU8(r.maxPlayers);
+        out.writeU16(r.scoreLimit);
+        out.writeF32(r.timeLimit);
+        out.writeF32(r.elapsed);
+        out.writeU8(static_cast<std::uint8_t>((r.intermission ? 1 : 0) | (r.permanent ? 2 : 0)));
+        const std::size_t scores = std::min<std::size_t>(r.scores.size(), 4);
+        out.writeU8(static_cast<std::uint8_t>(scores));
+        for (std::size_t s = 0; s < scores; ++s)
+            out.writeVarI64(r.scores[s]);
+    }
+    return out.data();
+}
+
+std::optional<RoomList> decodeRoomList(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::RoomList))
+        return std::nullopt;
+    RoomList msg;
+    msg.yourRoom = in.readU32();
+    const std::uint64_t count = in.readVarU64();
+    if (count > kMaxRooms)
+        return std::nullopt;
+    for (std::uint64_t i = 0; i < count && in.ok(); ++i) {
+        RoomInfo r;
+        r.id = in.readU32();
+        r.name = in.readString(kMaxRoomNameLength);
+        r.mapName = in.readString(kMaxRoomNameLength * 2);
+        r.mode = in.readU8();
+        r.teams = in.readU8();
+        r.players = in.readU8();
+        r.bots = in.readU8();
+        r.maxPlayers = in.readU8();
+        r.scoreLimit = in.readU16();
+        r.timeLimit = in.readF32();
+        r.elapsed = in.readF32();
+        const std::uint8_t flags = in.readU8();
+        r.intermission = (flags & 1) != 0;
+        r.permanent = (flags & 2) != 0;
+        const std::uint8_t scores = in.readU8();
+        if (scores > 4)
+            return std::nullopt;
+        for (std::uint8_t s = 0; s < scores; ++s)
+            r.scores.push_back(static_cast<std::int32_t>(in.readVarI64()));
+        msg.rooms.push_back(std::move(r));
+    }
+    return finish(in, std::move(msg));
+}
+
+std::vector<std::uint8_t> encode(const JoinRoom& msg)
+{
+    BinaryWriter out = begin(MessageType::JoinRoom);
+    out.writeU32(msg.roomId);
+    return out.data();
+}
+
+std::optional<JoinRoom> decodeJoinRoom(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::JoinRoom))
+        return std::nullopt;
+    JoinRoom msg;
+    msg.roomId = in.readU32();
+    return finish(in, std::move(msg));
+}
+
+std::vector<std::uint8_t> encode(const LeaveRoom&)
+{
+    return begin(MessageType::LeaveRoom).data();
+}
+
+std::optional<LeaveRoom> decodeLeaveRoom(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::LeaveRoom))
+        return std::nullopt;
+    return finish(in, LeaveRoom{});
+}
+
+std::vector<std::uint8_t> encode(const RoomResult& msg)
+{
+    BinaryWriter out = begin(MessageType::RoomResult);
+    out.writeU8(static_cast<std::uint8_t>(msg.status));
+    out.writeU32(msg.roomId);
+    out.writeString(msg.reason.substr(0, kMaxHudMessageLength));
+    return out.data();
+}
+
+std::optional<RoomResult> decodeRoomResult(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::RoomResult))
+        return std::nullopt;
+    RoomResult msg;
+    const std::uint8_t status = in.readU8();
+    if (status > 1)
+        return std::nullopt;
+    msg.status = static_cast<RoomResult::Status>(status);
+    msg.roomId = in.readU32();
+    msg.reason = in.readString(kMaxHudMessageLength);
+    return finish(in, std::move(msg));
+}
+
 std::vector<std::uint8_t> encode(const Reject& msg)
 {
     BinaryWriter out = begin(MessageType::Reject);

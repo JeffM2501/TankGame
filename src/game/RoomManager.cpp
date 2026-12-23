@@ -10,6 +10,7 @@
 #include "sim/SimConfig.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <stdexcept>
 
@@ -237,6 +238,7 @@ bool RoomManager::addRoom(const RoomSpec& spec, std::string* error)
     auto hosted = HostedRoom::build(m_defs, m_dataDir, spec, m_contentBytesPerSecond, error);
     if (!hosted)
         return false;
+    hosted->m_id = m_nextRoomId++;
     m_rooms.push_back(std::move(hosted));
     return true;
 }
@@ -259,10 +261,61 @@ HostedRoom* RoomManager::findRoom(std::string_view name)
     return nullptr;
 }
 
+HostedRoom* RoomManager::findRoom(std::uint32_t id)
+{
+    const std::size_t index = indexOf(id);
+    return index == kNoRoom ? nullptr : m_rooms[index].get();
+}
+
+std::size_t RoomManager::indexOf(std::uint32_t roomId) const
+{
+    for (std::size_t i = 0; i < m_rooms.size(); ++i)
+        if (m_rooms[i]->id() == roomId)
+            return i;
+    return kNoRoom;
+}
+
 const HostedRoom* RoomManager::roomOf(std::uint32_t clientId) const
 {
     const auto it = m_clients.find(clientId);
-    return it == m_clients.end() || it->second == kNoRoom ? nullptr : m_rooms[it->second].get();
+    return it == m_clients.end() || it->second.room == kNoRoom ? nullptr : m_rooms[it->second.room].get();
+}
+
+net::RoomList RoomManager::roomList(std::uint32_t clientId) const
+{
+    net::RoomList list;
+    if (const HostedRoom* mine = roomOf(clientId))
+        list.yourRoom = mine->id();
+    for (const auto& r : m_rooms) {
+        const ServerRoom& room = r->room();
+        const sim::World& world = room.world();
+        net::RoomInfo info;
+        info.id = r->id();
+        info.name = r->name();
+        info.mapName = room.config().mapName;
+        info.mode = static_cast<std::uint8_t>(room.config().mode);
+        info.teams = static_cast<std::uint8_t>(std::clamp(room.config().teams, 1, 255));
+        info.players = static_cast<std::uint8_t>(std::min<std::size_t>(room.playerCount(), 255));
+        info.bots = static_cast<std::uint8_t>(std::min<std::size_t>(room.botCount(), 255));
+        info.maxPlayers = static_cast<std::uint8_t>(sim::kMaxPlayersPerRoom);
+        info.scoreLimit = static_cast<std::uint16_t>(std::clamp(room.config().scoreLimit, 0, 65535));
+        info.timeLimit = room.config().timeLimit;
+        info.elapsed = std::floor(world.match().elapsed); // whole seconds: the list changes at most once a second
+        info.intermission = world.match().phase == sim::MatchPhase::Intermission;
+        info.permanent = true;
+        if (room.config().mode == sim::GameMode::Lobby) {
+        } else if (room.config().teams > 1) {
+            for (int t = 0; t < room.config().teams; ++t)
+                info.scores.push_back(world.match().teamScores[static_cast<std::size_t>(t)]);
+        } else {
+            int best = 0;
+            for (const sim::Tank& t : world.tanks())
+                best = std::max(best, t.score);
+            info.scores.push_back(best);
+        }
+        list.rooms.push_back(std::move(info));
+    }
+    return list;
 }
 
 std::size_t RoomManager::playerCount() const
@@ -275,7 +328,7 @@ std::size_t RoomManager::playerCount() const
 
 void RoomManager::onConnect(std::uint32_t clientId)
 {
-    m_clients[clientId] = kNoRoom;
+    m_clients[clientId] = Client{};
 }
 
 void RoomManager::onDisconnect(std::uint32_t clientId)
@@ -283,9 +336,76 @@ void RoomManager::onDisconnect(std::uint32_t clientId)
     const auto it = m_clients.find(clientId);
     if (it == m_clients.end())
         return;
-    if (it->second != kNoRoom)
-        m_rooms[it->second]->room().onDisconnect(clientId);
+    if (it->second.room != kNoRoom)
+        m_rooms[it->second.room]->room().onDisconnect(clientId);
     m_clients.erase(it);
+}
+
+void RoomManager::refuse(std::uint32_t clientId, std::uint32_t roomId, const std::string& reason)
+{
+    net::RoomResult result;
+    result.status = net::RoomResult::Status::Refused;
+    result.roomId = roomId;
+    result.reason = reason;
+    m_outgoing.push_back({clientId, net::encode(result), true, false});
+}
+
+void RoomManager::sendList(std::uint32_t clientId, Client& client, bool onlyIfChanged)
+{
+    net::RoomList list = roomList(clientId);
+    if (onlyIfChanged && client.lastList && *client.lastList == list)
+        return;
+    m_outgoing.push_back({clientId, net::encode(list), true, false});
+    client.lastList = std::move(list);
+}
+
+void RoomManager::handleRoomPacket(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes)
+{
+    switch (net::peekType(bytes).value_or(net::MessageType{})) {
+    case net::MessageType::RoomListRequest:
+        if (const auto request = net::decodeRoomListRequest(bytes)) {
+            client.subscribed = request->subscribe;
+            sendList(clientId, client, false);
+        }
+        break;
+    case net::MessageType::JoinRoom:
+        if (const auto join = net::decodeJoinRoom(bytes)) {
+            const std::size_t to = indexOf(join->roomId);
+            if (to == kNoRoom)
+                refuse(clientId, join->roomId, "that room is gone");
+            else
+                moveClient(clientId, client, to);
+        }
+        break;
+    case net::MessageType::LeaveRoom:
+        if (net::decodeLeaveRoom(bytes))
+            moveClient(clientId, client, 0);
+        break;
+    default:
+        break;
+    }
+}
+
+void RoomManager::moveClient(std::uint32_t clientId, Client& client, std::size_t to)
+{
+    HostedRoom& target = *m_rooms[to];
+    if (to == client.room)
+        return refuse(clientId, target.id(), "you are already in " + target.name());
+    if (!target.room().hasRoom())
+        return refuse(clientId, target.id(), target.name() + " is full");
+    HostedRoom& from = *m_rooms[client.room];
+    if (const auto loadout = from.room().loadoutOf(clientId))
+        client.hello.loadout = toWire(*loadout);
+    TG_INFO("[{}] '{}' moving to '{}' (client {})", from.name(), client.hello.playerName, target.name(), clientId);
+    net::RoomResult result;
+    result.status = net::RoomResult::Status::Moving;
+    result.roomId = target.id();
+    m_outgoing.push_back({clientId, net::encode(result), true, false});
+    from.room().onDisconnect(clientId);
+    // From here on it is as if the client had just connected to the new room.
+    client.room = to;
+    target.room().onConnect(clientId);
+    target.room().onPacket(clientId, net::encode(client.hello));
 }
 
 void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes)
@@ -293,15 +413,26 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
     const auto it = m_clients.find(clientId);
     if (it == m_clients.end() || m_rooms.empty())
         return;
-    if (it->second != kNoRoom) {
-        m_rooms[it->second]->room().onPacket(clientId, bytes);
+    Client& client = it->second;
+    if (client.room != kNoRoom) {
+        switch (net::peekType(bytes).value_or(net::MessageType{})) {
+        case net::MessageType::RoomListRequest:
+        case net::MessageType::JoinRoom:
+        case net::MessageType::LeaveRoom:
+            handleRoomPacket(clientId, client, bytes);
+            break;
+        default:
+            m_rooms[client.room]->room().onPacket(clientId, bytes);
+            break;
+        }
         return;
     }
     // Not in a room yet: the Hello says which. Anything else waits for it.
     if (net::peekType(bytes) != net::MessageType::Hello)
         return;
     std::size_t index = m_landing;
-    if (const auto hello = net::decodeHello(bytes); hello && !hello->room.empty()) {
+    const auto hello = net::decodeHello(bytes);
+    if (hello && !hello->room.empty()) {
         const auto found = std::find_if(m_rooms.begin(), m_rooms.end(),
                                         [&](const auto& r) { return r->name() == hello->room; });
         if (found == m_rooms.end()) {
@@ -312,7 +443,9 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
         index = static_cast<std::size_t>(found - m_rooms.begin());
     }
     // A malformed Hello goes to the landing room too, which refuses it.
-    it->second = index;
+    client.room = index;
+    if (hello)
+        client.hello = *hello;
     ServerRoom& room = m_rooms[index]->room();
     room.onConnect(clientId);
     room.onPacket(clientId, bytes);
@@ -323,6 +456,10 @@ void RoomManager::tick()
     for (auto& r : m_rooms)
         r->room().tick();
     ++m_ticks;
+    if (m_ticks % static_cast<std::uint64_t>(sim::kTickRate) == 0)
+        for (auto& [id, client] : m_clients)
+            if (client.subscribed)
+                sendList(id, client, true);
 }
 
 std::vector<OutgoingPacket> RoomManager::takeOutgoing()

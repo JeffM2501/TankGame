@@ -142,6 +142,21 @@ std::size_t ServerRoom::playerCount() const
                                                   [](const auto& kv) { return kv.second.joined || kv.second.welcomed; }));
 }
 
+bool ServerRoom::hasRoom() const
+{
+    return playerCount() + m_bots.size() < static_cast<std::size_t>(sim::kMaxPlayersPerRoom);
+}
+
+std::optional<sim::Loadout> ServerRoom::loadoutOf(std::uint32_t clientId) const
+{
+    const auto it = m_clients.find(clientId);
+    if (it == m_clients.end())
+        return std::nullopt;
+    if (const sim::Tank* t = m_world.findTank(it->second.tankId))
+        return t->pendingLoadout.value_or(t->loadout);
+    return it->second.loadout;
+}
+
 std::uint32_t ServerRoom::tankOf(std::uint32_t clientId) const
 {
     const auto it = m_clients.find(clientId);
@@ -239,7 +254,7 @@ void ServerRoom::handleHello(Client& client, std::span<const std::uint8_t> bytes
     const sim::Loadout loadout = fromWire(hello->loadout);
     if (const std::string why = sim::validateLoadout(m_defs, loadout); !why.empty())
         return reject(client, "invalid loadout: " + why);
-    if (playerCount() + m_bots.size() >= static_cast<std::size_t>(sim::kMaxPlayersPerRoom))
+    if (!hasRoom())
         return reject(client, "room is full");
 
     client.welcomed = true;

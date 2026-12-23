@@ -27,6 +27,11 @@ enum class MessageType : std::uint8_t {
     Ready = 11,         // client -> server, reliable: content loaded, put me in the game
     Joined = 12,        // server -> client, reliable: your tank
     HudMessage = 13,    // server -> client, reliable: a message a script shows on screen
+    RoomListRequest = 14, // client -> server, reliable: send the room list (and keep sending it while subscribed)
+    RoomList = 15,        // server -> client, reliable: the server's rooms
+    JoinRoom = 16,        // client -> server, reliable: move me to this room
+    LeaveRoom = 17,       // client -> server, reliable: back to the lobby
+    RoomResult = 18,      // server -> client, reliable: moving (a Welcome follows) or refused
 };
 
 // A tank build as part ids (validated by the server against the game data).
@@ -118,6 +123,51 @@ struct HudMessage {
 };
 inline constexpr std::size_t kMaxHudMessageLength = 512; // bytes of UTF-8
 
+// Rooms. Ids are the server's and stay the same while a room exists.
+struct RoomListRequest {
+    bool subscribe = false; // keep sending the list when it changes (at most once a second)
+};
+
+struct RoomInfo {
+    std::uint32_t id = 0;
+    std::string name;
+    std::string mapName;
+    std::uint8_t mode = 0;  // sim::GameMode
+    std::uint8_t teams = 1;
+    std::uint8_t players = 0;
+    std::uint8_t bots = 0;
+    std::uint8_t maxPlayers = 0; // players and bots together
+    std::uint16_t scoreLimit = 0;
+    float timeLimit = 0.0f; // seconds, 0 = none
+    float elapsed = 0.0f;   // seconds into the current match
+    bool intermission = false;
+    bool permanent = true;  // from the server config (player rooms close when empty)
+    std::vector<std::int32_t> scores; // per team; free-for-all: the leading tank's score
+
+    bool operator==(const RoomInfo&) const = default;
+};
+inline constexpr std::size_t kMaxRooms = 256;
+
+struct RoomList {
+    std::uint32_t yourRoom = 0;
+    std::vector<RoomInfo> rooms;
+
+    bool operator==(const RoomList&) const = default;
+};
+
+struct JoinRoom {
+    std::uint32_t roomId = 0;
+};
+
+struct LeaveRoom {};
+
+struct RoomResult {
+    enum class Status : std::uint8_t { Moving = 0, Refused = 1 };
+    Status status = Status::Moving;
+    std::uint32_t roomId = 0;
+    std::string reason; // refused: why
+};
+
 // One tank on a client's radar, quantized: position to kRadarUnit metres in
 // the ground plane, heading to 1/256 of a turn. Flags are sim::ContactFlags.
 struct RadarContact {
@@ -181,6 +231,11 @@ std::vector<std::uint8_t> encode(const ContentChunk& msg);
 std::vector<std::uint8_t> encode(const Ready& msg);
 std::vector<std::uint8_t> encode(const Joined& msg);
 std::vector<std::uint8_t> encode(const HudMessage& msg);
+std::vector<std::uint8_t> encode(const RoomListRequest& msg);
+std::vector<std::uint8_t> encode(const RoomList& msg);
+std::vector<std::uint8_t> encode(const JoinRoom& msg);
+std::vector<std::uint8_t> encode(const LeaveRoom& msg);
+std::vector<std::uint8_t> encode(const RoomResult& msg);
 
 // Return nullopt if the packet is the wrong type, truncated, or has trailing bytes.
 std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet);
@@ -195,5 +250,10 @@ std::optional<ContentChunk> decodeContentChunk(std::span<const std::uint8_t> pac
 std::optional<Ready> decodeReady(std::span<const std::uint8_t> packet);
 std::optional<Joined> decodeJoined(std::span<const std::uint8_t> packet);
 std::optional<HudMessage> decodeHudMessage(std::span<const std::uint8_t> packet);
+std::optional<RoomListRequest> decodeRoomListRequest(std::span<const std::uint8_t> packet);
+std::optional<RoomList> decodeRoomList(std::span<const std::uint8_t> packet);
+std::optional<JoinRoom> decodeJoinRoom(std::span<const std::uint8_t> packet);
+std::optional<LeaveRoom> decodeLeaveRoom(std::span<const std::uint8_t> packet);
+std::optional<RoomResult> decodeRoomResult(std::span<const std::uint8_t> packet);
 
 } // namespace tg::net

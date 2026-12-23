@@ -2,11 +2,13 @@
 // to the room their Hello names.
 
 #include "core/Paths.h"
+#include "game/ClientSession.h"
 #include "game/Protocol.h"
 #include "game/RoomManager.h"
 #include "net/Messages.h"
 #include "net/Net.h"
 #include "sim/Defs.h"
+#include "sim/SimConfig.h"
 
 #include <doctest/doctest.h>
 
@@ -249,4 +251,176 @@ TEST_CASE("Connections go to the room their Hello names")
     REQUIRE(rooms.setLanding("Free for all"));
     join(6, hello("Fay"));
     CHECK(rooms.roomOf(6) == &ffa);
+}
+
+namespace {
+
+// A player on a RoomManager: a ClientSession whose packets go straight to the manager.
+struct Player {
+    RoomManager& rooms;
+    std::uint32_t id;
+    ClientSession session;
+    bool autoReady = true; // answer each Welcome with Ready, as the client does once content is in
+
+    Player(RoomManager& r, std::uint32_t clientId, const net::Hello& h) : rooms(r), id(clientId), session(defs(), h)
+    {
+        rooms.onConnect(id);
+        rooms.onPacket(id, session.helloPacket());
+    }
+    void send(const std::vector<std::uint8_t>& bytes) { rooms.onPacket(id, bytes); }
+};
+
+// Delivers what the manager sent, and readies players that got a Welcome.
+void pump(RoomManager& rooms, std::vector<Player*> players, int ticks = 1)
+{
+    for (int i = 0; i < ticks; ++i) {
+        rooms.tick();
+        for (int pass = 0; pass < 2; ++pass) {
+            for (const auto& p : rooms.takeOutgoing())
+                for (Player* player : players)
+                    if (player->id == p.clientId)
+                        player->session.onPacket(p.bytes);
+            for (Player* player : players)
+                if (player->autoReady && player->session.state() == ClientSession::State::Welcomed)
+                    player->send(player->session.start(rooms.roomOf(player->id)->map()));
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("Players move between rooms over one connection")
+{
+    std::string error;
+    ServerConfig config = twoRooms();
+    RoomSpec full;
+    full.name = "Full";
+    full.mode = sim::GameMode::FreeForAll;
+    full.bots = sim::kMaxPlayersPerRoom;
+    config.rooms.push_back(full);
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(config, &error), error);
+    HostedRoom& lobby = rooms.room(0);
+    HostedRoom& ctf = *rooms.findRoom("Twin Bases CTF");
+
+    Player ann(rooms, 1, hello("Ann"));
+    Player bo(rooms, 2, hello("Bo"));
+    pump(rooms, {&ann, &bo});
+    REQUIRE(ann.session.state() == ClientSession::State::Playing);
+    CHECK(lobby.room().world().tanks().size() == 2);
+
+    // The list, from Ann's point of view.
+    ann.send(ann.session.roomListRequest(false));
+    pump(rooms, {&ann, &bo});
+    REQUIRE(ann.session.roomList());
+    const net::RoomList& list = *ann.session.roomList();
+    REQUIRE(list.rooms.size() == 4);
+    CHECK(list.yourRoom == lobby.id());
+    CHECK(list.rooms[0].name == kLobbyName);
+    CHECK(list.rooms[0].players == 2);
+    CHECK(list.rooms[0].mode == static_cast<std::uint8_t>(sim::GameMode::Lobby));
+    CHECK(list.rooms[1].name == "Twin Bases CTF");
+    CHECK(list.rooms[1].bots == 2);
+    CHECK(list.rooms[1].scores == std::vector<std::int32_t>{0, 0});
+    CHECK(list.rooms[1].timeLimit == doctest::Approx(900.0f));
+    CHECK(list.rooms[2].scores.size() == 1); // free-for-all: the leader's score
+    CHECK(list.rooms[3].bots == sim::kMaxPlayersPerRoom);
+
+    // Ann picks a sniper build in the lobby, then moves: it goes with her.
+    const sim::Loadout sniper = defs().presets.at("sniper").loadout;
+    ann.send(ann.session.loadoutRequest(sniper));
+    pump(rooms, {&ann, &bo});
+    ann.send(ann.session.joinRoom(ctf.id()));
+    pump(rooms, {&ann, &bo}, 3);
+    CHECK(ann.session.roomChanges() == 1);
+    REQUIRE(ann.session.state() == ClientSession::State::Playing);
+    CHECK(ann.session.welcome().mapName == "twin_bases");
+    CHECK(rooms.roomOf(1) == &ctf);
+    CHECK(lobby.room().world().tanks().size() == 1);
+    REQUIRE(ctf.room().world().findTank(ann.session.localTankId()));
+    const sim::Tank& annTank = *ctf.room().world().findTank(ann.session.localTankId());
+    CHECK(annTank.name == "Ann");
+    CHECK(annTank.loadout == sniper);
+    CHECK(ann.session.world()->map().name == ctf.map().name);
+    // She plays there: snapshots come in.
+    pump(rooms, {&ann, &bo}, 30);
+    CHECK(ann.session.stats().snapshotsReceived > 0);
+
+    // Refusals leave her where she is.
+    ann.send(ann.session.joinRoom(ctf.id()));
+    pump(rooms, {&ann, &bo});
+    auto result = ann.session.takeRoomResult();
+    REQUIRE(result);
+    CHECK(result->status == net::RoomResult::Status::Refused);
+    CHECK(result->reason.find("already") != std::string::npos);
+    ann.send(ann.session.joinRoom(rooms.findRoom("Full")->id()));
+    pump(rooms, {&ann, &bo});
+    result = ann.session.takeRoomResult();
+    REQUIRE(result);
+    CHECK(result->reason == "Full is full");
+    ann.send(ann.session.joinRoom(9999));
+    pump(rooms, {&ann, &bo});
+    result = ann.session.takeRoomResult();
+    REQUIRE(result);
+    CHECK(result->reason == "that room is gone");
+    CHECK(rooms.roomOf(1) == &ctf);
+    CHECK(ann.session.roomChanges() == 1);
+
+    // Back to the lobby.
+    ann.send(ann.session.leaveRoom());
+    pump(rooms, {&ann, &bo}, 3);
+    CHECK(ann.session.roomChanges() == 2);
+    CHECK(ann.session.state() == ClientSession::State::Playing);
+    CHECK(rooms.roomOf(1) == &lobby);
+    CHECK(lobby.room().world().tanks().size() == 2);
+    CHECK(ctf.room().world().tanks().size() == 2); // the bots
+    ann.send(ann.session.leaveRoom());
+    pump(rooms, {&ann, &bo});
+    result = ann.session.takeRoomResult();
+    REQUIRE(result);
+    CHECK(result->status == net::RoomResult::Status::Refused);
+
+    // Moving while still loading the room (before Ready) works too.
+    bo.autoReady = false;
+    bo.send(bo.session.joinRoom(ctf.id()));
+    pump(rooms, {&ann, &bo});
+    REQUIRE(bo.session.state() == ClientSession::State::Welcomed);
+    bo.send(bo.session.leaveRoom());
+    pump(rooms, {&ann, &bo});
+    bo.autoReady = true;
+    pump(rooms, {&ann, &bo}, 2);
+    CHECK(bo.session.roomChanges() == 2);
+    CHECK(bo.session.state() == ClientSession::State::Playing);
+    CHECK(rooms.roomOf(2) == &lobby);
+    CHECK(ctf.room().playerCount() == 0);
+    CHECK(lobby.room().world().tanks().size() == 2);
+}
+
+TEST_CASE("Subscribers get the room list when it changes")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(twoRooms(), &error), error);
+    Player ann(rooms, 1, hello("Ann"));
+    Player bo(rooms, 2, hello("Bo"));
+    pump(rooms, {&ann, &bo});
+    ann.send(ann.session.roomListRequest(true));
+    bo.send(bo.session.roomListRequest(false));
+    pump(rooms, {&ann, &bo});
+    CHECK(ann.session.roomListsReceived() == 1);
+    CHECK(bo.session.roomListsReceived() == 1);
+
+    // Match clocks tick, so the list changes every second: Ann hears, Bo (who asked once) doesn't.
+    pump(rooms, {&ann, &bo}, 3 * static_cast<int>(sim::kTickRate));
+    CHECK(ann.session.roomListsReceived() >= 3);
+    CHECK(ann.session.roomListsReceived() <= 4);
+    CHECK(bo.session.roomListsReceived() == 1);
+    CHECK(ann.session.roomList()->rooms[1].elapsed >= 2.0f);
+
+    // Unsubscribing stops it.
+    ann.send(ann.session.roomListRequest(false));
+    pump(rooms, {&ann, &bo});
+    const auto heard = ann.session.roomListsReceived();
+    pump(rooms, {&ann, &bo}, 2 * static_cast<int>(sim::kTickRate));
+    CHECK(ann.session.roomListsReceived() == heard);
 }

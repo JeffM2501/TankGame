@@ -322,14 +322,15 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
         m_prevProjectiles = m_world->projectiles();
     }
 
+    resetRoomView();
     const sim::Map& map = world().map();
-    m_ground = m_renderer.createMesh(render::makeGroundPlane(std::max(map.size.x, map.size.y) * 2.0f));
-    m_targetFlash.assign(world().targets().size(), 0.0f);
     TG_INFO("map '{}' by {}: {} solids, {} targets", map.name, map.author, world().solids().size(),
             world().targets().size());
     TG_INFO("controls: WASD drive, mouse aim, left/right click main/alternate weapon, space active accessory, "
             "Tab loadout screen, hold Q scoreboard, B score list, F1-F4 presets (scout, support, sniper, tank), "
             "F5-F7 light/medium/heavy, Esc release mouse");
+    if (m_session)
+        TG_INFO("rooms: F8 list, F9 next room, F10 lobby");
     if (!practice())
         TG_INFO("{} on '{}', {} team{}", sim::modeName(world().rules().mode), map.name, world().rules().teams,
                 world().rules().teams == 1 ? "" : "s");
@@ -377,8 +378,14 @@ bool Game::connect(std::string* error)
         *error = "server rejected us: " + m_session->rejectReason();
         return false;
     }
+    m_roomChangesSeen = m_session->roomChanges();
+    return enterRoom(error);
+}
 
+bool Game::enterRoom(std::string* error)
+{
     // Fetch what the manifest lists, then join.
+    m_content.reset();
     if (!fetchContent(error))
         return false;
     const net::Welcome& welcome = m_session->welcome();
@@ -656,6 +663,14 @@ void Game::handleEvent(const SDL_Event& event)
         } else if (!event.key.repeat && event.key.key >= SDLK_F5 && event.key.key <= SDLK_F7) {
             const char* chassis = kChassisKeys[event.key.key - SDLK_F5];
             requestLoadout(m_defs.defaultLoadout(chassis), std::string(chassis) + " starter");
+        } else if (!event.key.repeat && m_session && event.key.key == SDLK_F8) {
+            m_printRoomList = true;
+            m_transport->send(m_session->roomListRequest(false), true);
+        } else if (!event.key.repeat && m_session && event.key.key == SDLK_F9) {
+            m_joinNextRoom = true; // once we have a fresh list
+            m_transport->send(m_session->roomListRequest(false), true);
+        } else if (!event.key.repeat && m_session && event.key.key == SDLK_F10) {
+            m_transport->send(m_session->leaveRoom(), true);
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -1037,6 +1052,61 @@ void Game::drawRadar(const game::ClientView& view, const game::RadarView& radar,
     m_renderer.drawRect({hi.x - w, lo.y}, hi, frame);
 }
 
+void Game::resetRoomView()
+{
+    const sim::Map& map = world().map();
+    const int size = static_cast<int>(std::ceil(std::max(map.size.x, map.size.y) * 2.0f));
+    auto ground = m_groundMeshes.find(size);
+    if (ground == m_groundMeshes.end())
+        ground = m_groundMeshes.emplace(size, m_renderer.createMesh(render::makeGroundPlane(static_cast<float>(size))))
+                     .first;
+    m_ground = ground->second;
+    m_targetFlash.assign(world().targets().size(), 0.0f);
+    m_match = {};
+    m_flags.clear();
+    m_viewTanks.clear();
+    m_effects.clear();
+    m_hitMarker = 0.0f;
+    m_damageFlash = 0.0f;
+    m_aimInitialized = false;
+}
+
+void Game::showRoomList()
+{
+    const net::RoomList& list = *m_session->roomList();
+    notify(ui::MessageKind::Info, std::format("{} room{} (F9 next room, F10 lobby):", list.rooms.size(),
+                                              list.rooms.size() == 1 ? "" : "s"));
+    for (const net::RoomInfo& r : list.rooms) {
+        const auto mode = static_cast<sim::GameMode>(std::min<int>(r.mode, sim::kGameModeCount - 1));
+        std::string line = std::format("{} {} - {} on {}, {} player{}", r.id == list.yourRoom ? ">" : " ", r.name,
+                                       sim::modeName(mode), r.mapName, r.players, r.players == 1 ? "" : "s");
+        if (r.bots > 0)
+            line += std::format(" + {} bot{}", r.bots, r.bots == 1 ? "" : "s");
+        if (r.timeLimit > 0.0f && !r.intermission) {
+            const int left = static_cast<int>(std::max(0.0f, r.timeLimit - r.elapsed));
+            line += std::format(", {}:{:02} left", left / 60, left % 60);
+        }
+        if (r.intermission)
+            line += ", between matches";
+        notify(ui::MessageKind::Info, line);
+    }
+}
+
+void Game::joinNextRoom()
+{
+    const net::RoomList& list = *m_session->roomList();
+    if (list.rooms.size() < 2) {
+        notify(ui::MessageKind::Info, "This server has no other rooms");
+        return;
+    }
+    const auto mine = std::find_if(list.rooms.begin(), list.rooms.end(),
+                                   [&](const net::RoomInfo& r) { return r.id == list.yourRoom; });
+    const std::size_t at = mine == list.rooms.end() ? 0 : static_cast<std::size_t>(mine - list.rooms.begin());
+    const net::RoomInfo& next = list.rooms[(at + 1) % list.rooms.size()];
+    notify(ui::MessageKind::Info, "Moving to " + next.name + "...");
+    m_transport->send(m_session->joinRoom(next.id), true);
+}
+
 bool Game::stepOnline(double elapsedSeconds)
 {
     m_netEvents.clear();
@@ -1051,6 +1121,29 @@ bool Game::stepOnline(double elapsedSeconds)
     }
     for (const std::string& text : m_session->takeHudMessages())
         notify(ui::MessageKind::Info, text);
+    if (m_session->roomChanges() != m_roomChangesSeen) {
+        // A new room's Welcome: load it as we loaded the first one.
+        m_roomChangesSeen = m_session->roomChanges();
+        std::string error;
+        if (!enterRoom(&error)) {
+            TG_ERROR("{}", error);
+            return false;
+        }
+        resetRoomView();
+        TG_INFO("{} on '{}'", sim::modeName(world().rules().mode), world().map().name);
+        return true;
+    }
+    if (const auto result = m_session->takeRoomResult()) {
+        if (result->status == net::RoomResult::Status::Refused)
+            notify(ui::MessageKind::Bad, "Can't change rooms: " + result->reason);
+    }
+    if (m_session->roomListsReceived() != m_roomListsSeen && m_session->roomList()) {
+        m_roomListsSeen = m_session->roomListsReceived();
+        if (std::exchange(m_printRoomList, false))
+            showRoomList();
+        if (std::exchange(m_joinNextRoom, false))
+            joinNextRoom();
+    }
     if (const auto result = m_session->takeLoadoutResult()) {
         switch (result->status) {
         case net::LoadoutResult::Status::Applied:

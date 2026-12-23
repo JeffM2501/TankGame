@@ -86,7 +86,12 @@ public:
     // Who sees whom and radar contacts, refreshed at the snapshot rate.
     [[nodiscard]] const sim::Visibility& visibility() const { return m_visibility; }
     [[nodiscard]] std::size_t playerCount() const;
+    [[nodiscard]] std::size_t botCount() const { return m_bots.size(); }
+    // Whether another player fits (players and bots share kMaxPlayersPerRoom).
+    [[nodiscard]] bool hasRoom() const;
     [[nodiscard]] std::uint32_t tankOf(std::uint32_t clientId) const;
+    // A client's build: the one its next spawn uses (for taking it to another room).
+    [[nodiscard]] std::optional<sim::Loadout> loadoutOf(std::uint32_t clientId) const;
 
 private:
     struct Client {

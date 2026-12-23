@@ -690,11 +690,29 @@ screen and a way back to the lobby.
    refusing rooms, routing by name (and the landing room), rejections, and
    disconnects; and a harmless, endless lobby in
    `tests/test_world_scripts.cpp`.
-2. **Moving between rooms**: protocol 10 (`RoomList`, `JoinRoom`,
+2. ✅ **Moving between rooms**: protocol 10 (`RoomList`, `JoinRoom`,
    `LeaveRoom`, `RoomResult`); the client switching rooms over one
    connection, content fetched per room; command-line or key shortcuts to
    join a room by name until the UI lands. Tests move players back and
    forth, including mid-download and during intermission.
+   *Done:* protocol 11 (milestone 1 took 10 for the Hello's room name) adds
+   `RoomListRequest` (once, or subscribed), `RoomList` (id, name, map,
+   mode, teams, players, bots, limits, clock in whole seconds, intermission,
+   scores), `JoinRoom`, `LeaveRoom` and `RoomResult`. The `RoomManager`
+   answers them itself: a move is refused if the room is gone, full or
+   yours already; otherwise the old room lets the client go and the new one
+   gets the client's Hello again, with its current build, so the usual
+   Welcome, download, Ready and Joined follow. Subscribers get the list
+   again whenever it changes, checked once a second. The `ClientSession`
+   takes a second Welcome as a new room: it drops the old world,
+   snapshots, radar, prediction and events, and the client fetches the new
+   room's content and joins it as it joined the first; ground meshes are
+   kept per map size. Until the room browser: F8 lists the rooms in the
+   message feed, F9 moves to the next one and F10 back to the lobby. Tests
+   move a player to a room and back with their build, play there, get each
+   refusal, move while still loading, and check the subscription and the
+   messages' encoding. The intermission case is left to the playtest
+   (nothing about a move depends on the match phase).
 3. **Player-created rooms**: `CreateRoom` within what the config allows,
    caps and refusals, temporary rooms closing when empty (bots don't count).
    Tests for every refusal and for closing.

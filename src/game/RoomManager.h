@@ -4,7 +4,11 @@
 // connection host. Transport-agnostic like ServerRoom: the owner feeds in
 // connection events and packets, calls tick() at the simulation rate and
 // sends what takeOutgoing() returns. Each connection belongs to one room; its
-// Hello says which (an empty room name means the landing room).
+// Hello says which (an empty room name means the landing room). Later it can
+// move: JoinRoom / LeaveRoom (to the lobby) are answered with a RoomResult,
+// then the new room's Welcome, as if the client had connected there; its name
+// and build go with it. RoomListRequest gets the room list (and, subscribed,
+// a new one whenever it changes, checked once a second).
 //
 // Server config (server --config FILE; JSON, comments allowed):
 //
@@ -79,6 +83,7 @@ public:
                                              std::string* error);
 
     [[nodiscard]] const std::string& name() const { return m_name; }
+    [[nodiscard]] std::uint32_t id() const { return m_id; }
     [[nodiscard]] ServerRoom& room() { return *m_room; }
     [[nodiscard]] const ServerRoom& room() const { return *m_room; }
     [[nodiscard]] const RoomConfig& config() const { return m_room->config(); }
@@ -88,7 +93,9 @@ public:
 
 private:
     HostedRoom() = default;
+    friend class RoomManager;
 
+    std::uint32_t m_id = 0; // set by the RoomManager
     std::string m_name;
     sim::CompiledMap m_compiled;
     std::unique_ptr<ServerRoom> m_room;
@@ -119,6 +126,9 @@ public:
     [[nodiscard]] HostedRoom& room(std::size_t index) { return *m_rooms[index]; }
     [[nodiscard]] const HostedRoom& room(std::size_t index) const { return *m_rooms[index]; }
     [[nodiscard]] HostedRoom* findRoom(std::string_view name);
+    [[nodiscard]] HostedRoom* findRoom(std::uint32_t id);
+    // The rooms as clients see them, from this client's point of view.
+    [[nodiscard]] net::RoomList roomList(std::uint32_t clientId) const;
     // The room a client is in, or nullptr (not yet said Hello, or gone).
     [[nodiscard]] const HostedRoom* roomOf(std::uint32_t clientId) const;
     [[nodiscard]] std::size_t playerCount() const;
@@ -126,13 +136,26 @@ public:
 
 private:
     static constexpr std::size_t kNoRoom = static_cast<std::size_t>(-1);
+    struct Client {
+        std::size_t room = kNoRoom; // index into m_rooms; kNoRoom until its Hello
+        net::Hello hello;           // as it first said it (the build is refreshed on each move)
+        bool subscribed = false;    // to room list changes
+        std::optional<net::RoomList> lastList;
+    };
+
+    void handleRoomPacket(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes);
+    void moveClient(std::uint32_t clientId, Client& client, std::size_t to);
+    void refuse(std::uint32_t clientId, std::uint32_t roomId, const std::string& reason);
+    void sendList(std::uint32_t clientId, Client& client, bool onlyIfChanged);
+    [[nodiscard]] std::size_t indexOf(std::uint32_t roomId) const;
 
     const sim::Defs& m_defs;
     std::filesystem::path m_dataDir;
     std::uint32_t m_contentBytesPerSecond = 256 * 1024;
     std::vector<std::unique_ptr<HostedRoom>> m_rooms;
     std::size_t m_landing = 0;
-    std::map<std::uint32_t, std::size_t> m_clients; // client -> room index (kNoRoom until its Hello)
+    std::map<std::uint32_t, Client> m_clients;
+    std::uint32_t m_nextRoomId = 1;
     std::vector<OutgoingPacket> m_outgoing;          // the manager's own (rejections)
     std::uint64_t m_ticks = 0;
 };

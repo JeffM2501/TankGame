@@ -85,6 +85,14 @@ private:
     };
 
     bool connect(std::string* error);
+    // After a Welcome (the first, or a new room's): fetch the room's content,
+    // check it, send Ready and wait for our tank.
+    bool enterRoom(std::string* error);
+    // Forgets what was drawn of the last room and sets up for the current one.
+    void resetRoomView();
+    // Rooms, online: the list in the message feed, the next room, the lobby.
+    void showRoomList();
+    void joinNextRoom();
     // Polls the network: content chunks go to the download, the rest to the
     // session. Returns false (with *error) if the server went away.
     bool pumpNetwork(std::uint32_t waitMs, std::string* error);
@@ -158,6 +166,11 @@ private:
     std::unique_ptr<game::ContentCache> m_cache;
     std::unique_ptr<game::ContentDownload> m_content; // what the server's manifest listed, online
     std::vector<net::TransportEvent> m_netEvents;
+    std::uint32_t m_roomChangesSeen = 0;
+    std::uint64_t m_roomListsSeen = 0;
+    bool m_printRoomList = false; // when the next list arrives
+    bool m_joinNextRoom = false;  // when the next list arrives
+    std::map<int, render::MeshId> m_groundMeshes; // by size, so revisiting a map reuses its ground
 
     // Match state as last drawn (online it comes from snapshots).
     sim::MatchState m_match;

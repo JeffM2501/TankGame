@@ -62,13 +62,27 @@ void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
 {
     switch (net::peekType(bytes).value_or(net::MessageType{})) {
     case net::MessageType::Welcome:
-        if (m_state == State::Connecting) {
+        if (m_state != State::Rejected) {
             if (const auto welcome = net::decodeWelcome(bytes)) {
+                if (m_state != State::Connecting) { // a new room
+                    forgetRoom();
+                    ++m_roomChanges;
+                }
                 m_welcome = *welcome;
                 m_dt = 1.0f / static_cast<float>(std::max<std::uint16_t>(welcome->tickRate, 1));
                 m_state = State::Welcomed;
             }
         }
+        break;
+    case net::MessageType::RoomList:
+        if (auto list = net::decodeRoomList(bytes)) {
+            m_roomList = std::move(*list);
+            ++m_roomListsReceived;
+        }
+        break;
+    case net::MessageType::RoomResult:
+        if (auto result = net::decodeRoomResult(bytes))
+            m_roomResult = std::move(*result);
         break;
     case net::MessageType::Joined:
         if (m_state == State::Joining) {
@@ -103,6 +117,41 @@ void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
     default:
         break;
     }
+}
+
+std::vector<std::uint8_t> ClientSession::roomListRequest(bool subscribe) const
+{
+    return net::encode(net::RoomListRequest{subscribe});
+}
+
+std::vector<std::uint8_t> ClientSession::joinRoom(std::uint32_t roomId) const
+{
+    return net::encode(net::JoinRoom{roomId});
+}
+
+std::vector<std::uint8_t> ClientSession::leaveRoom() const
+{
+    return net::encode(net::LeaveRoom{});
+}
+
+void ClientSession::forgetRoom()
+{
+    m_world.reset();
+    m_tankId = 0;
+    m_loadoutResult.reset();
+    m_snapshots.clear();
+    m_radar.clear();
+    m_serverTime = 0.0;
+    m_haveTime = false;
+    m_pendingInputs.clear();
+    m_predictTick = 0;
+    m_predicted = {};
+    m_prevPredicted = {};
+    m_hasPredicted = false;
+    m_correction = glm::vec3(0.0f);
+    m_lastCorrection = 0.0f;
+    m_eventQueue.clear();
+    m_readyEvents.clear();
 }
 
 std::vector<std::uint8_t> ClientSession::start(const sim::Map& map)

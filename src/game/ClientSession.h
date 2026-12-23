@@ -65,6 +65,10 @@ struct ClientStats {
 class ClientSession {
 public:
     // Connecting -> Welcomed (fetch the manifest's content) -> start() -> Joining -> Joined -> Playing.
+    // Moving to another room (joinRoom / leaveRoom, answered by a RoomResult)
+    // goes back to Welcomed with the new room's Welcome: the old room's world
+    // and everything learned about it are dropped, and the owner fetches the
+    // new room's content and calls start() again. roomChanges() counts the moves.
     enum class State { Connecting, Welcomed, Joining, Playing, Rejected };
 
     ClientSession(const sim::Defs& defs, net::Hello hello);
@@ -88,6 +92,16 @@ public:
     std::optional<net::LoadoutResult> takeLoadoutResult() { return std::exchange(m_loadoutResult, std::nullopt); }
     // Messages the room's scripts showed this player, oldest first.
     std::vector<std::string> takeHudMessages() { return std::exchange(m_hudMessages, {}); }
+
+    // Rooms (send reliably). The list arrives through roomList(); answers
+    // to a move through takeRoomResult().
+    [[nodiscard]] std::vector<std::uint8_t> roomListRequest(bool subscribe) const;
+    [[nodiscard]] std::vector<std::uint8_t> joinRoom(std::uint32_t roomId) const;
+    [[nodiscard]] std::vector<std::uint8_t> leaveRoom() const;
+    [[nodiscard]] const std::optional<net::RoomList>& roomList() const { return m_roomList; }
+    [[nodiscard]] std::uint64_t roomListsReceived() const { return m_roomListsReceived; }
+    std::optional<net::RoomResult> takeRoomResult() { return std::exchange(m_roomResult, std::nullopt); }
+    [[nodiscard]] std::uint32_t roomChanges() const { return m_roomChanges; }
 
     // One client simulation tick. Returns the Input packet to send (unreliable).
     std::vector<std::uint8_t> tick(const sim::TankInput& input);
@@ -116,6 +130,7 @@ public:
 
 private:
     void handleSnapshot(std::span<const std::uint8_t> bytes);
+    void forgetRoom(); // drops what belongs to the room we are leaving
     void handleRadar(std::span<const std::uint8_t> bytes);
     void reconcile(const WorldSnapshot& snapshot, std::uint32_t ackInputSeq);
     void predictShot(int slot);
@@ -130,6 +145,10 @@ private:
     std::string m_rejectReason;
     std::optional<net::LoadoutResult> m_loadoutResult;
     std::vector<std::string> m_hudMessages;
+    std::optional<net::RoomList> m_roomList;
+    std::uint64_t m_roomListsReceived = 0;
+    std::optional<net::RoomResult> m_roomResult;
+    std::uint32_t m_roomChanges = 0;
     std::unique_ptr<sim::World> m_world; // map geometry + targets, for prediction and raycasts
     float m_dt = 1.0f / 60.0f;
 
