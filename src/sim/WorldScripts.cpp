@@ -442,9 +442,8 @@ void WorldScripts::call(const script::NodeDecl& node, const Value* in, Value* ou
             out[1] = Value::boolean(f->state == Flag::State::Carried);
             out[2] = Value::boolean(f->state == Flag::State::Dropped);
             out[3] = Value::tank(f->state == Flag::State::Carried ? f->carrier : 0);
-            out[4] = Value::number(f->state == Flag::State::Dropped
-                                       ? std::max(0.0f, w.m_defs.match.flagReturnTime - f->returnTimer)
-                                       : 0.0f);
+            const auto index = static_cast<std::size_t>(f - flags.data());
+            out[4] = Value::number(f->state == Flag::State::Dropped ? w.m_flagDroppedFor[index] : 0.0f);
         }
         return;
     case Op::FlagPosition:
@@ -549,7 +548,9 @@ void WorldScripts::call(const script::NodeDecl& node, const Value* in, Value* ou
         f->carrier = 0;
         if (moved)
             f->position = glm::clamp(in[1].v, glm::vec3(-Map::kMaxCoordinate), glm::vec3(Map::kMaxCoordinate));
-        f->returnTimer = w.m_defs.match.flagReturnTime;
+        // The countdown players see; sending it home when it runs out is the script's job.
+        f->returnTimer = (given & 4u) != 0 ? std::clamp(in[2].f, 0.0f, 3600.0f) : 0.0f;
+        w.m_flagDroppedFor[static_cast<std::size_t>(f - flags.data())] = 0.0f;
         w.m_events.push_back(
             {SimEvent::Type::FlagDropped, carrier, 0, static_cast<std::size_t>(f->team), 0.0f, f->position});
         return;

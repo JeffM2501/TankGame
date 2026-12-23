@@ -10,14 +10,13 @@ namespace tg::sim {
 const char* layerName(RoomScript::Layer layer)
 {
     switch (layer) {
-    case RoomScript::Layer::Mode: return "mode";
     case RoomScript::Layer::Map: return "map";
     default: return "override";
     }
 }
 
 std::optional<std::vector<RoomScript>> loadRoomScripts(const std::filesystem::path& dataDir, const Map& map,
-                                                       const std::string& mapFileName, GameMode mode,
+                                                       const std::string& mapFileName,
                                                        const std::vector<std::string>& overrides, std::string* error)
 {
     std::unordered_map<std::string, int> entityIndex;
@@ -59,9 +58,6 @@ std::optional<std::vector<RoomScript>> loadRoomScripts(const std::filesystem::pa
         return true;
     };
     std::error_code ec;
-    const auto modeFile = script::scriptPath(dataDir, std::string("modes/") + modeId(mode));
-    if (std::filesystem::is_regular_file(modeFile, ec) && !add(RoomScript::Layer::Mode, modeFile))
-        return std::nullopt;
     if (script::isValidScriptName(mapFileName)) {
         const auto mapFile = script::scriptPath(dataDir, "maps/" + mapFileName);
         if (std::filesystem::is_regular_file(mapFile, ec) && !add(RoomScript::Layer::Map, mapFile))

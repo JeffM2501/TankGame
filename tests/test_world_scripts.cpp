@@ -149,16 +149,17 @@ struct Script {
     }
 };
 
+// `layer` counts the test's own scripts: the runtime's layer 0 is the mode's rules.
 int intVar(const World& w, const char* name, std::size_t layer = 0)
 {
     REQUIRE(w.scriptRuntime());
-    return w.scriptRuntime()->variable(layer, name).i;
+    return w.scriptRuntime()->variable(layer + 1, name).i;
 }
 
 script::Value valueVar(const World& w, const char* name, std::size_t layer = 0)
 {
     REQUIRE(w.scriptRuntime());
-    return w.scriptRuntime()->variable(layer, name);
+    return w.scriptRuntime()->variable(layer + 1, name);
 }
 
 void idle(World& w, int ticks)
@@ -681,18 +682,72 @@ TEST_CASE("Scripts use the world's random numbers")
     CHECK(a != 0);
 }
 
+TEST_CASE("The stock rules are the mode's script")
+{
+    for (int mode = 0; mode < kGameModeCount; ++mode)
+        REQUIRE(defs().modeScripts[static_cast<std::size_t>(mode)]);
+    CHECK(defs().modeScripts[static_cast<std::size_t>(GameMode::CaptureTheFlag)]->name == "Capture the flag");
+
+    // Red shoots blue until blue is destroyed; returns red's kills and red's team score.
+    auto duel = [](World& w) {
+        const std::uint32_t red = tank(w, 0);
+        const std::uint32_t blue = tank(w, 1);
+        for (int i = 0; i < 1200 && w.findTank(blue)->deaths == 0 && w.findTank(blue)->alive; ++i) {
+            w.setTankState(red, {0, 0, 0}, 0.0f);
+            w.setTankState(blue, {0, 0, 12}, 0.0f);
+            TankInput fire;
+            fire.fire = true;
+            w.setInput(red, fire);
+            w.step(kDt);
+        }
+        w.setInput(red, {});
+        idle(w, 1);
+        return std::pair{w.findTank(red)->kills, w.match().teamScores[0]};
+    };
+
+    // Every World runs its mode's rules from the start, under any scripts it is given.
+    World scored(defs(), arena(), rules(GameMode::TeamDeathmatch));
+    REQUIRE(scored.scriptRuntime());
+    CHECK(scored.scriptRuntime()->layers() == 1);
+    CHECK(duel(scored) == std::pair{1, 1});
+
+    // Without them (client prediction), nothing scores and nobody wins.
+    WorldRules bare = rules(GameMode::TeamDeathmatch);
+    bare.modeScript = false;
+    World unscored(defs(), arena(), bare);
+    CHECK_FALSE(unscored.scriptRuntime());
+    CHECK(duel(unscored) == std::pair{0, 0});
+
+    // The clock running out: the leading team wins, a level score is a draw.
+    World timed(defs(), arena(), rules(GameMode::TeamDeathmatch, 1.0f));
+    timed.setScripts({});
+    tank(timed, 0);
+    tank(timed, 1);
+    timed.setTeamScore(1, 2);
+    idle(timed, 70);
+    CHECK_FALSE(timed.playing());
+    CHECK(timed.match().winnerTeam == 1);
+    World level(defs(), arena(), rules(GameMode::CaptureTheFlag, 60.0f));
+    tank(level, 0);
+    tank(level, 1);
+    idle(level, 1);
+    level.endMatchNow();
+    CHECK_FALSE(level.playing());
+    CHECK(level.match().winnerTeam == -1);
+}
+
 TEST_CASE("Room scripts load in layers")
 {
     const auto dir = findDataDir();
     REQUIRE(dir);
     const Map map = arena();
     std::string error;
-    auto none = loadRoomScripts(*dir, map, "arena", GameMode::TeamDeathmatch, {}, &error);
+    auto none = loadRoomScripts(*dir, map, "arena", {}, &error);
     REQUIRE_MESSAGE(none, error);
-    const auto stock = none->size(); // mode scripts arrive in milestone 4
+    const auto stock = none->size(); // the arena has no map script
 
     auto withOverride =
-        loadRoomScripts(*dir, map, "arena", GameMode::TeamDeathmatch, {"examples/kill_streak"}, &error);
+        loadRoomScripts(*dir, map, "arena", {"examples/kill_streak"}, &error);
     REQUIRE_MESSAGE(withOverride, error);
     REQUIRE(withOverride->size() == stock + 1);
     CHECK(withOverride->back().layer == RoomScript::Layer::Override);
@@ -700,9 +755,9 @@ TEST_CASE("Room scripts load in layers")
     CHECK(withOverride->back().file.stem() == "kill_streak");
     CHECK(withOverride->back().program);
 
-    CHECK_FALSE(loadRoomScripts(*dir, map, "arena", GameMode::TeamDeathmatch, {"examples/nope"}, &error));
+    CHECK_FALSE(loadRoomScripts(*dir, map, "arena", {"examples/nope"}, &error));
     CHECK(error.find("no script") != std::string::npos);
-    CHECK_FALSE(loadRoomScripts(*dir, map, "arena", GameMode::TeamDeathmatch, {"../defs/modes"}, &error));
+    CHECK_FALSE(loadRoomScripts(*dir, map, "arena", {"../defs/modes"}, &error));
     CHECK(error.find("not a script name") != std::string::npos);
 }
 

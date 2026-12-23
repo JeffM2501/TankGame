@@ -113,6 +113,7 @@ std::vector<std::uint8_t> ClientSession::start(const sim::Map& map)
     rules.mode = static_cast<sim::GameMode>(std::min<int>(m_welcome.mode, sim::kGameModeCount - 1));
     rules.scoreLimit = m_welcome.scoreLimit;
     rules.timeLimit = m_welcome.timeLimit;
+    rules.modeScript = false; // the server runs the rules; this World only predicts
     m_world = std::make_unique<sim::World>(m_defs, map, rules);
     m_state = State::Joining;
     return net::encode(net::Ready{});

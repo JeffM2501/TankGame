@@ -434,7 +434,9 @@ std::vector<NodeDecl> buildRegistry()
     b.action("flag.attach", "Flags", "Give flag", "The tank picks up and carries the flag",
              {pin("flag", Flag), pin("tank", Tank)});
     b.action("flag.drop", "Flags", "Drop flag", "The flag is dropped where it is now (or at a position)",
-             {pin("flag", Flag), pin("position", Vec3, "Where; unset: where the flag is").opt()});
+             {pin("flag", Flag), pin("position", Vec3, "Where; unset: where the flag is").opt(),
+              pin("return_after", Float, "Seconds players see counting down until it goes home (the script "
+                                         "sends it); unset: no countdown").opt()});
     b.action("flag.send_home", "Flags", "Send flag home", "The flag goes back to its base",
              {pin("flag", Flag), pin("by", Tank, "Who returned it, or none").opt()});
     b.action("flag.captured", "Flags", "Announce capture", "Tells players the flag was captured (sounds, feed) "

@@ -569,11 +569,32 @@ editor, graphs are hand-written JSON checked by a command-line tool.
    loading, and messages reaching the right clients through a
    `ServerRoom`. The 32-player load test is unchanged (1.66 and 1.70 ms
    mean tick on Twin Bases and Gatehouse).
-4. **Stock modes in script**: `ffa`, `tdm` and `ctf` graphs replace the C++
+4. ✅ **Stock modes in script**: `ffa`, `tdm` and `ctf` graphs replace the C++
    scoring, flag rules and match end (the native code keeps the mechanics);
    `modes.json` values become script variables with the same defaults.
    Every existing test passes unchanged; bot CTF still takes and captures
    flags; the load test stays within budget.
+   *Done:* `data/scripts/modes/{ffa,tdm,ctf}.json` hold the rules: kills,
+   deaths and self or team-kill penalties (and team points in team
+   deathmatch); in capture the flag, taking an enemy flag, returning your
+   own dropped flag, capturing at your base while your flag is home,
+   dropping the flag when its carrier dies or leaves, and sending a dropped
+   flag home after `returnTime`; and in every mode, ending the match at the
+   score limit or, when the clock runs out, with the leader as winner (a
+   shared lead is a draw). The capture, return and drop tuning are the CTF
+   script's variables (`captureScore`, `returnScore`, `returnTime`);
+   `modes.json` keeps the limits, the intermission and `flagRadius` (what
+   counts as touching). `loadDefs` compiles the three scripts, and every
+   `World` runs its mode's script as the bottom layer under any map and
+   override scripts (`WorldRules::modeScript` turns it off for client
+   prediction). What stays native: flags following their carriers, the
+   time a flag has lain dropped (`flag.state`'s `dropped_for`), the
+   countdown players see (`flag.drop`'s new `return_after`), and a safety
+   net that drops a flag whose carrier is gone. The existing tests pass
+   with the CTF test reading the script's defaults; a new test checks the
+   rules run with no scripts given, are off for prediction, and pick the
+   winner when time runs out. The load test: 1.69 and 1.76 ms mean tick
+   on Twin Bases and Gatehouse (from 1.66 and 1.70).
 5. **Map and override scripts, and a playtest**: a map script (for example
    a Gatehouse vault or a king-of-the-hill plateau), a couple of override
    scripts (for example a different kill score, a sudden-death rule), docs

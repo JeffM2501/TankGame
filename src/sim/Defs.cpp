@@ -1,6 +1,7 @@
 #include "sim/Defs.h"
 
 #include "core/Json.h"
+#include "script/Program.h"
 
 #include <algorithm>
 #include <set>
@@ -19,6 +20,7 @@ Defs& Defs::operator=(const Defs& other)
         movement = other.movement;
         pickups = other.pickups;
         match = other.match;
+        modeScripts = other.modeScripts;
         reindex(); // the lists point into our own maps
     }
     return *this;
@@ -361,9 +363,6 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
         m.intermission = jsonGetOr(modesJson, "intermission", m.intermission);
         if (const auto c = modesJson.find("ctf"); c != modesJson.end()) {
             m.flagRadius = jsonGetOr(*c, "flagRadius", m.flagRadius);
-            m.flagReturnTime = jsonGetOr(*c, "flagReturnTime", m.flagReturnTime);
-            m.captureScore = jsonGetOr(*c, "captureScore", m.captureScore);
-            m.returnScore = jsonGetOr(*c, "returnScore", m.returnScore);
         }
         if (const auto l = modesJson.find("limits"); l != modesJson.end()) {
             for (const auto& [id, j] : l->items()) {
@@ -407,6 +406,18 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
     for (const auto& [id, a] : defs.accessories)
         if (a.effect == AccessoryEffect::Drone && !defs.findWeapon(a.weapon))
             return fail("accessory '" + id + "': unknown weapon '" + a.weapon + "'");
+    // The modes' rules, as scripts.
+    for (int mode = 0; mode < kGameModeCount; ++mode) {
+        const auto file = script::scriptPath(dataDir, std::string("modes/") + modeId(static_cast<GameMode>(mode)));
+        script::CompileResult compiled = script::compileFile(file);
+        if (!compiled.program) {
+            std::string why = "mode script " + file.generic_string() + ":";
+            for (std::size_t i = 0; i < compiled.diagnostics.size() && i < 10; ++i)
+                why += "\n  " + compiled.diagnostics[i].text();
+            return fail(why);
+        }
+        defs.modeScripts[static_cast<std::size_t>(mode)] = std::make_shared<const script::Program>(std::move(*compiled.program));
+    }
     return defs;
 }
 

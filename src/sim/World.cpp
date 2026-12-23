@@ -244,6 +244,9 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
         }
     }
     m_grid.build(shapes);
+    m_flagDroppedFor.assign(m_flags.size(), 0.0f);
+    if (m_rules.modeScript)
+        setScripts({});
 }
 
 World::~World() = default;
@@ -258,6 +261,9 @@ void World::setScripts(std::vector<std::shared_ptr<const script::Program>> layer
     if (m_scripts)
         sink = m_scripts->sink;
     m_scripts.reset();
+    const auto& stock = m_defs.modeScripts[static_cast<std::size_t>(m_rules.mode)];
+    if (m_rules.modeScript && stock)
+        layers.insert(layers.begin(), stock);
     if (layers.empty())
         return;
     m_scripts = std::make_unique<WorldScripts>(*this, std::move(layers));
@@ -969,6 +975,7 @@ void World::step(float dt)
     if (playing())
         stepMatch(dt);
     flushScripts();
+    dropOrphanedFlags();
     ++m_tick;
     recordHitboxHistory();
     m_inStep = false;
@@ -1673,8 +1680,6 @@ void World::killTank(Tank& victim, std::uint32_t attacker)
     m_events.push_back({SimEvent::Type::TankDestroyed, victim.id, attacker, 0, 0.0f, victim.position});
     if (m_scripts && m_scripts->wants(ScriptEvent::TankDestroyed))
         m_scripts->queue(ScriptEvent::TankDestroyed, {script::Value::tank(victim.id), script::Value::tank(attacker)});
-    dropFlag(victim);
-    scoreKill(victim, attacker);
 
     // Combat drops.
     const PickupRules& rules = m_defs.pickups;
@@ -1859,30 +1864,6 @@ void World::setTeamScore(int team, int score)
         m_match.teamScores[static_cast<std::size_t>(team)] = score;
 }
 
-void World::scoreKill(Tank& victim, std::uint32_t attacker)
-{
-    ++victim.deaths;
-    if (attacker == 0 || attacker == victim.id) {
-        --victim.score; // self-destruction
-        return;
-    }
-    Tank* killer = findTankMutable(attacker);
-    if (!killer)
-        return; // left the room (a drone outlived its owner)
-    const bool teamKills = m_rules.mode == GameMode::TeamDeathmatch;
-    int& teamScore = m_match.teamScores[static_cast<std::size_t>(std::clamp(killer->team, 0, kMaxTeams - 1))];
-    if (isEnemy(killer->team, killer->id, victim.team, victim.id)) {
-        ++killer->kills;
-        ++killer->score;
-        if (teamKills)
-            ++teamScore;
-    } else {
-        --killer->score; // friendly fire
-        if (teamKills)
-            --teamScore;
-    }
-}
-
 void World::returnFlag(Flag& flag, std::uint32_t by)
 {
     flag.state = Flag::State::Home;
@@ -1900,8 +1881,26 @@ void World::dropFlag(const Tank& tank)
         f.state = Flag::State::Dropped;
         f.carrier = 0;
         f.position = tank.position;
-        f.returnTimer = m_defs.match.flagReturnTime;
+        f.returnTimer = 0.0f; // no countdown: when it goes home is up to the scripts
+        m_flagDroppedFor[static_cast<std::size_t>(&f - m_flags.data())] = 0.0f;
         m_events.push_back({SimEvent::Type::FlagDropped, tank.id, 0, static_cast<std::size_t>(f.team), 0.0f, f.position});
+    }
+}
+
+void World::dropOrphanedFlags()
+{
+    for (std::size_t i = 0; i < m_flags.size(); ++i) {
+        Flag& f = m_flags[i];
+        if (f.state != Flag::State::Carried)
+            continue;
+        const Tank* carrier = findTank(f.carrier);
+        if (carrier && carrier->alive)
+            continue;
+        f.state = Flag::State::Dropped;
+        f.carrier = 0;
+        f.returnTimer = 0.0f;
+        m_flagDroppedFor[i] = 0.0f;
+        m_events.push_back({SimEvent::Type::FlagDropped, 0, 0, static_cast<std::size_t>(f.team), 0.0f, f.position});
     }
 }
 
@@ -1913,13 +1912,19 @@ void World::stepFlags(float dt)
         const float dy = t.position.y - p.y;
         return glm::dot(d, d) <= rules.flagRadius * rules.flagRadius && dy > -2.0f && dy < 4.0f;
     };
-    auto homeFlagOf = [&](int team) -> const Flag* {
-        for (const Flag& f : m_flags)
-            if (f.team == team)
-                return &f;
-        return nullptr;
-    };
-    // Scripts see every touch, each tick, before the stock rules act on them.
+    // The mechanics: carried flags go with their carriers, dropped ones count
+    // the time. Taking, returning and capturing are the scripts' (flag_touched,
+    // flag_base_touched).
+    for (std::size_t i = 0; i < m_flags.size(); ++i) {
+        Flag& f = m_flags[i];
+        if (f.state == Flag::State::Carried) {
+            if (const Tank* carrier = findTank(f.carrier); carrier && carrier->alive)
+                f.position = carrier->position;
+        } else if (f.state == Flag::State::Dropped) {
+            f.returnTimer = std::max(0.0f, f.returnTimer - dt);
+            m_flagDroppedFor[i] += dt;
+        }
+    }
     const bool wantsFlag = m_scripts && m_scripts->wants(ScriptEvent::FlagTouched);
     const bool wantsBase = m_scripts && m_scripts->wants(ScriptEvent::FlagBaseTouched);
     if (wantsFlag || wantsBase)
@@ -1935,54 +1940,6 @@ void World::stepFlags(float dt)
                     m_scripts->queue(ScriptEvent::FlagBaseTouched,
                                      {script::Value::tank(t.id), script::Value::team(f.team)});
             }
-
-    for (Flag& f : m_flags) {
-        if (f.state == Flag::State::Carried) {
-            Tank* carrier = findTankMutable(f.carrier);
-            if (!carrier || !carrier->alive) {
-                returnFlag(f, 0); // shouldn't happen: kills and departures drop the flag
-                continue;
-            }
-            f.position = carrier->position;
-            // Capture: bring it to your own base while your flag is at home.
-            const Flag* own = homeFlagOf(carrier->team);
-            if (own && own->state == Flag::State::Home && touching(*carrier, own->home)) {
-                ++carrier->captures;
-                carrier->score += rules.captureScore;
-                ++m_match.teamScores[static_cast<std::size_t>(std::clamp(carrier->team, 0, kMaxTeams - 1))];
-                m_events.push_back({SimEvent::Type::FlagCaptured, carrier->id, static_cast<std::uint32_t>(carrier->team),
-                                    static_cast<std::size_t>(f.team), 0.0f, own->home});
-                f.state = Flag::State::Home;
-                f.position = f.home;
-                f.carrier = 0;
-            }
-            continue;
-        }
-        if (f.state == Flag::State::Dropped) {
-            f.returnTimer -= dt;
-            if (f.returnTimer <= 0.0f) {
-                returnFlag(f, 0);
-                continue;
-            }
-        }
-        for (Tank& t : m_tanks) {
-            if (!t.alive || !touching(t, f.position))
-                continue;
-            if (t.team == f.team) {
-                if (f.state == Flag::State::Dropped) {
-                    t.score += rules.returnScore;
-                    returnFlag(f, t.id);
-                    break;
-                }
-            } else if (!carriedFlag(t.id)) {
-                f.state = Flag::State::Carried;
-                f.carrier = t.id;
-                f.position = t.position;
-                m_events.push_back({SimEvent::Type::FlagTaken, t.id, 0, static_cast<std::size_t>(f.team), 0.0f, f.position});
-                break;
-            }
-        }
-    }
 }
 
 void World::stepMatch(float dt)
@@ -1997,64 +1954,25 @@ void World::stepMatch(float dt)
     m_match.elapsed += dt;
     if (m_scripts && m_rules.timeLimit > 0.0f && before < m_rules.timeLimit && m_match.elapsed >= m_rules.timeLimit &&
         m_scripts->wants(ScriptEvent::TimeLimit)) {
-        m_scripts->queue(ScriptEvent::TimeLimit, {});
+        m_scripts->queue(ScriptEvent::TimeLimit, {}); // the mode's script ends the match (or doesn't)
         m_scripts->flush();
-        if (!playing())
-            return; // a script ended it
     }
-    checkMatchEnd();
-}
-
-void World::checkMatchEnd()
-{
-    const bool timeUp = m_rules.timeLimit > 0.0f && m_match.elapsed >= m_rules.timeLimit;
-    const int limit = m_rules.scoreLimit;
-    if (m_rules.teams <= 1) {
-        const Tank* best = nullptr;
-        bool tie = false;
-        for (const Tank& t : m_tanks) {
-            if (!best || t.score > best->score) {
-                best = &t;
-                tie = false;
-            } else if (t.score == best->score) {
-                tie = true;
-            }
-        }
-        const bool reached = limit > 0 && best && best->score >= limit;
-        if (!reached && !timeUp)
-            return;
-        m_match.winnerTeam = -1;
-        m_match.winnerTank = best && !tie ? best->id : 0;
-    } else {
-        int best = -1;
-        bool tie = false;
-        for (int team = 0; team < m_rules.teams; ++team) {
-            const int score = m_match.teamScores[static_cast<std::size_t>(team)];
-            if (best < 0 || score > m_match.teamScores[static_cast<std::size_t>(best)]) {
-                best = team;
-                tie = false;
-            } else if (score == m_match.teamScores[static_cast<std::size_t>(best)]) {
-                tie = true;
-            }
-        }
-        const bool reached = limit > 0 && best >= 0 && m_match.teamScores[static_cast<std::size_t>(best)] >= limit;
-        if (!reached && !timeUp)
-            return;
-        m_match.winnerTeam = tie ? -1 : best;
-        m_match.winnerTank = 0;
-    }
-    endMatch();
 }
 
 void World::endMatchNow()
 {
     if (!playing())
         return;
-    const float limit = m_rules.timeLimit;
-    m_rules.timeLimit = std::max(m_match.elapsed, 1e-3f);
-    m_match.elapsed = std::max(m_match.elapsed, m_rules.timeLimit);
-    checkMatchEnd();
-    m_rules.timeLimit = limit;
+    if (m_scripts && m_scripts->wants(ScriptEvent::TimeLimit)) {
+        m_scripts->queue(ScriptEvent::TimeLimit, {});
+        m_scripts->flush();
+    }
+    if (playing()) { // no script ended it
+        m_match.winnerTeam = -1;
+        m_match.winnerTank = 0;
+        endMatch();
+        flushScripts();
+    }
 }
 
 void World::endMatch()

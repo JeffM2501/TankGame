@@ -5,12 +5,18 @@
 
 #include <glm/vec3.hpp>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace tg::script {
+struct Program;
+}
 
 namespace tg::sim {
 
@@ -146,10 +152,7 @@ struct ModeLimits {
 // Match flow and capture-the-flag tuning (defs/modes.json).
 struct MatchRules {
     float intermission = 10.0f;   // seconds between matches
-    float flagRadius = 3.0f;      // how close a tank must get to take, return or capture a flag
-    float flagReturnTime = 30.0f; // a dropped flag goes home after this long
-    int captureScore = 5;         // personal score for a capture (kills are 1)
-    int returnScore = 1;          // personal score for returning your own flag
+    float flagRadius = 3.0f;      // how close a tank must get to touch a flag or a flag base
     ModeLimits limits[kGameModeCount] = {{20, 600.0f}, {50, 600.0f}, {3, 900.0f}};
 
     [[nodiscard]] const ModeLimits& defaultsFor(GameMode mode) const { return limits[static_cast<int>(mode)]; }
@@ -183,6 +186,8 @@ struct Defs {
     MovementDef movement;
     PickupRules pickups;
     MatchRules match;
+    // Each mode's rules: data/scripts/modes/<ffa|tdm|ctf>.json, compiled (see World::setScripts).
+    std::array<std::shared_ptr<const script::Program>, kGameModeCount> modeScripts{};
 
     Defs() = default;
     Defs(const Defs& other) { *this = other; }

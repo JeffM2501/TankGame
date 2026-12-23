@@ -307,9 +307,9 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
         }
         m_world = std::make_unique<sim::World>(m_defs, *map, rules);
         if (!practice()) {
-            // The mode's and the map's scripts, as a server would run them.
+            // The map's script, as a server would run it (over the mode's rules, which every World runs).
             const auto scripts = sim::loadRoomScripts(m_dataDir, *map, std::filesystem::path(options.map).stem().string(),
-                                                      rules.mode, {}, error);
+                                                      {}, error);
             if (!scripts)
                 return false;
             for (const sim::RoomScript& s : *scripts)

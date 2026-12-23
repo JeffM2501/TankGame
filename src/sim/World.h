@@ -57,6 +57,9 @@ struct WorldRules {
     GameMode mode = GameMode::TeamDeathmatch;
     int scoreLimit = 0;        // see ModeLimits; 0 = none
     float timeLimit = 0.0f;    // seconds; 0 = none
+    // Run the mode's rules (Defs::modeScripts) as the scripts' bottom layer.
+    // Off for worlds that never step on their own (client prediction).
+    bool modeScript = true;
 };
 
 enum class MatchPhase : std::uint8_t { Playing = 0, Intermission = 1 };
@@ -389,9 +392,11 @@ public:
     void setTankBot(std::uint32_t id, bool bot);
 
     // Scripts (server side): the room's rules as node-graph programs, run in
-    // layers (mode, map, overrides; see script/Runtime.h). Events they handle
-    // run at safe points in each step; hooks are asked on the spot. Replaces
-    // any scripts set before; the next step raises event.match_started.
+    // layers (see script/Runtime.h): the mode's script (Defs::modeScripts,
+    // unless WorldRules::modeScript is off), then `layers` (map, overrides).
+    // Events they handle run at safe points in each step; hooks are asked on
+    // the spot. Replaces any scripts set before; the next step raises
+    // event.match_started. A World runs its mode's script from the start.
     void setScripts(std::vector<std::shared_ptr<const script::Program>> layers);
     [[nodiscard]] bool scripted() const { return m_scripts != nullptr; }
     // Messages scripts showed to players since the last call.
@@ -445,7 +450,7 @@ public:
     // Test hooks.
     void setTankState(std::uint32_t id, const glm::vec3& position, float hullYaw);
     void setTeamScore(int team, int score);
-    void endMatchNow(); // as if the time limit ran out
+    void endMatchNow(); // as if the time limit ran out (the scripts pick the winner)
     void spawnPickup(PickupType type, const glm::vec3& position);
 
 private:
@@ -514,8 +519,8 @@ private:
     void stepFlags(float dt);
     void dropFlag(const Tank& tank);
     void returnFlag(Flag& flag, std::uint32_t by);
-    void scoreKill(Tank& victim, std::uint32_t attacker);
-    void checkMatchEnd();
+    // A flag can't stay with a carrier who died or left: dropped where it is.
+    void dropOrphanedFlags();
     void endMatch();
     void startMatch();
 
@@ -559,6 +564,7 @@ private:
     std::vector<SimEvent> m_events;
     MatchState m_match;
     std::vector<Flag> m_flags;
+    std::vector<float> m_flagDroppedFor; // seconds each flag has lain dropped (scripts decide when it goes home)
 
     // Tank hitboxes after each recent tick, newest last (key = tick count).
     std::vector<std::pair<std::uint64_t, std::vector<HitboxRecord>>> m_hitboxHistory;

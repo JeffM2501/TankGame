@@ -24,6 +24,11 @@ using namespace tg::sim;
 
 namespace {
 
+// The stock capture the flag script's defaults (data/scripts/modes/ctf.json).
+constexpr int kReturnScore = 1;
+constexpr int kCaptureScore = 5;
+constexpr float kFlagReturnTime = 30.0f;
+
 constexpr float kDt = 1.0f / 60.0f;
 
 const Defs& defs()
@@ -283,7 +288,7 @@ TEST_CASE("Capture the flag: take, drop, return, capture")
     run.step();
     CHECK(blueFlag->state == Flag::State::Home);
     CHECK(blueFlag->position == blueFlag->home);
-    CHECK(world.findTank(blue)->score == blueScore + defs().match.returnScore);
+    CHECK(world.findTank(blue)->score == blueScore + kReturnScore);
     const SimEvent* returned = run.last(SimEvent::Type::FlagReturned);
     REQUIRE(returned);
     CHECK(returned->a == blue);
@@ -308,7 +313,7 @@ TEST_CASE("Capture the flag: take, drop, return, capture")
     REQUIRE(run.count(SimEvent::Type::FlagCaptured) == 1);
     CHECK(world.match().teamScores[0] == 1);
     CHECK(world.findTank(red)->captures == 1);
-    CHECK(world.findTank(red)->score >= defs().match.captureScore);
+    CHECK(world.findTank(red)->score >= kCaptureScore);
     CHECK(blueFlag->state == Flag::State::Home);
     CHECK(redFlag->state == Flag::State::Home);
     const SimEvent* captured = run.last(SimEvent::Type::FlagCaptured);
@@ -334,7 +339,7 @@ TEST_CASE("Capture the flag: a dropped flag goes home on its own; reaching the l
     REQUIRE(run.kill(blue, red));
     REQUIRE(blueFlag.state == Flag::State::Dropped);
     world.setTankState(blue, {50.0f, 0.0f, 0.0f}, 0.0f); // nobody near the flag
-    run.step(static_cast<int>(defs().match.flagReturnTime * 60.0f) + 2);
+    run.step(static_cast<int>(kFlagReturnTime * 60.0f) + 2);
     CHECK(blueFlag.state == Flag::State::Home);
     const SimEvent* returned = run.last(SimEvent::Type::FlagReturned);
     REQUIRE(returned);

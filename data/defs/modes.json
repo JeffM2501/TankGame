@@ -9,10 +9,9 @@
     "ctf": { "score": 3,  "minutes": 15 }   // team captures
   },
 
+  // The rules themselves (scoring, flags, match end) are scripts:
+  // data/scripts/modes/<ffa|tdm|ctf>.json, with their tuning as script variables.
   "ctf": {
-    "flagRadius": 3,        // metres from a flag (or your base) to take, return or capture
-    "flagReturnTime": 30,   // seconds a dropped flag waits before going home
-    "captureScore": 5,      // personal score for a capture
-    "returnScore": 1        // personal score for returning your own flag
+    "flagRadius": 3         // metres from a flag (or a flag base) that count as touching it
   }
 }

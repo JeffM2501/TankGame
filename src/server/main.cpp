@@ -9,6 +9,7 @@
 #include "game/ServerRoom.h"
 #include "net/Net.h"
 #include "net/Transport.h"
+#include "script/Program.h"
 #include "sim/RoomScripts.h"
 #include "sim/SimConfig.h"
 
@@ -194,11 +195,12 @@ int main(int argc, char** argv)
     config.botSkill = opt.botSkill;
     config.scoreLimit = opt.scoreLimit >= 0 ? opt.scoreLimit : limits.scoreLimit;
     config.timeLimit = opt.timeLimitMinutes >= 0.0 ? static_cast<float>(opt.timeLimitMinutes * 60.0) : limits.timeLimit;
-    const auto scripts = tg::sim::loadRoomScripts(*dataDir, *map, mapPath.stem().string(), mode, opt.scripts, &error);
+    const auto scripts = tg::sim::loadRoomScripts(*dataDir, *map, mapPath.stem().string(), opt.scripts, &error);
     if (!scripts) {
         TG_ERROR("{}", error);
         return 1;
     }
+    TG_INFO("rules: '{}' script (mode)", defs->modeScripts[static_cast<std::size_t>(mode)]->name);
     for (const tg::sim::RoomScript& s : *scripts) {
         TG_INFO("script '{}' ({}): {}", s.name, tg::sim::layerName(s.layer), s.file.generic_string());
         for (const std::string& w : s.warnings)
