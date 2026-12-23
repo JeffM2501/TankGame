@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using NSec.Cryptography;
@@ -61,40 +62,51 @@ public static class TicketFormat
 
 // The signing keys, kept in the database (whoever can write there could
 // approve a server anyway) and rotated with the admin tool.
-public sealed class TicketKeys(Database db, CentralOptions options)
+//
+// Kept in memory and reloaded every TicketKeyReloadSeconds, so a rotation is
+// picked up. No lock is held across the reload: one load runs at a time, it
+// is bounded by LoadTimeout whoever waits on it, a caller's cancellation only
+// ends that caller's wait, and while a reload is slow or failing callers keep
+// signing with the key already loaded. (A reload that once never returned,
+// with a lock held across it, stalled every /join and /tickets/keys until the
+// service restarted.)
+public sealed class TicketKeys(Database db, CentralOptions options, ILogger<TicketKeys>? logger = null)
 {
     private static readonly SignatureAlgorithm Ed25519 = SignatureAlgorithm.Ed25519;
     // Retired keys stay published this long, so tickets made just before a
     // rotation still check out.
     public static readonly TimeSpan RetiredGrace = TimeSpan.FromMinutes(10);
 
-    private readonly SemaphoreSlim _lock = new(1, 1);
-    private (int Id, Key Key, DateTimeOffset LoadedAt)? _current;
+    // The longest a reload may take before it gives up (the next call tries again).
+    public TimeSpan LoadTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    // How long after a reload starts callers with a loaded key stop waiting
+    // for it and use that key.
+    public TimeSpan StaleWait { get; init; } = TimeSpan.FromSeconds(2);
 
     public sealed record PublishedKey(int Id, string PublicKey);
+
+    // What one load read: the key that signs now and the keys published.
+    private sealed record Loaded(int SigningId, Key SigningKey, IReadOnlyList<PublishedKey> Published,
+                                 DateTimeOffset LoadedAt);
+
+    private readonly Lock _lock = new();
+    private Loaded? _loaded;
+    private Task<Loaded>? _loading;
+    private long _loadingSince; // Stopwatch timestamp
 
     public async Task<byte[]> IssueAsync(long accountId, string name, byte[] serverKey, byte[] clientKey,
                                          CancellationToken cancel)
     {
-        var (keyId, key) = await CurrentAsync(cancel);
-        var ticket = new Ticket(keyId, RandomNumberGenerator.GetBytes(16), accountId, serverKey, clientKey,
-                                DateTimeOffset.UtcNow.AddSeconds(options.TicketSeconds), name);
+        var current = await CurrentAsync(cancel);
+        var ticket = new Ticket(current.SigningId, RandomNumberGenerator.GetBytes(16), accountId, serverKey,
+                                clientKey, DateTimeOffset.UtcNow.AddSeconds(options.TicketSeconds), name);
         var body = TicketFormat.Body(ticket);
-        return [.. body, .. Ed25519.Sign(key, body)];
+        return [.. body, .. Ed25519.Sign(current.SigningKey, body)];
     }
 
-    public async Task<List<PublishedKey>> PublishedAsync(CancellationToken cancel)
-    {
-        await CurrentAsync(cancel); // makes the first key if there is none
-        await using var cmd = db.Source.CreateCommand(
-            "SELECT id, public_key FROM ticket_keys WHERE retired_at IS NULL OR retired_at > now() - $1 ORDER BY id");
-        cmd.Parameters.AddWithValue(RetiredGrace);
-        var keys = new List<PublishedKey>();
-        await using var reader = await cmd.ExecuteReaderAsync(cancel);
-        while (await reader.ReadAsync(cancel))
-            keys.Add(new PublishedKey(reader.GetInt32(0), Convert.ToHexStringLower((byte[])reader[1])));
-        return keys;
-    }
+    // The signing key is always among them: both come from the same load.
+    public async Task<List<PublishedKey>> PublishedAsync(CancellationToken cancel) =>
+        [.. (await CurrentAsync(cancel)).Published];
 
     // A new key signs from now on; the old one is retired (still published
     // for RetiredGrace). Returns the new key's id.
@@ -116,34 +128,97 @@ public sealed class TicketKeys(Database db, CentralOptions options)
         return id;
     }
 
-    // The key that signs now, reloaded every so often so a rotation is picked up.
-    private async Task<(int, Key)> CurrentAsync(CancellationToken cancel)
+    private async Task<Loaded> CurrentAsync(CancellationToken cancel)
     {
-        await _lock.WaitAsync(cancel);
+        var current = Volatile.Read(ref _loaded);
+        if (current is not null &&
+            DateTimeOffset.UtcNow - current.LoadedAt < TimeSpan.FromSeconds(options.TicketKeyReloadSeconds))
+            return current;
+        var (loading, since) = StartLoad();
+        if (current is null)
+            return await loading.WaitAsync(cancel); // nothing to fall back on
+        var wait = StaleWait - Stopwatch.GetElapsedTime(since);
         try
         {
-            if (_current is { } c && DateTimeOffset.UtcNow - c.LoadedAt < TimeSpan.FromSeconds(options.TicketKeyReloadSeconds))
-                return (c.Id, c.Key);
+            return await loading.WaitAsync(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, cancel);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !cancel.IsCancellationRequested)
+        {
+            return current; // slow or failed (LoadAsync logs it): keep using the key we have
+        }
+    }
+
+    // The load in progress, or a new one.
+    private (Task<Loaded> Task, long Since) StartLoad()
+    {
+        lock (_lock)
+        {
+            if (_loading is { IsCompleted: false } running)
+                return (running, _loadingSince);
+            _loadingSince = Stopwatch.GetTimestamp();
+            var task = Task.Run(LoadAsync);
+            // Callers that stopped waiting don't observe a failure; LoadAsync logged it.
+            _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                                  TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            _loading = task;
+            return (task, _loadingSince);
+        }
+    }
+
+    private async Task<Loaded> LoadAsync()
+    {
+        using var timeout = new CancellationTokenSource(LoadTimeout);
+        try
+        {
             for (var attempt = 0; attempt < 2; ++attempt)
             {
-                await using var cmd = db.Source.CreateCommand(
-                    "SELECT id, secret_key FROM ticket_keys WHERE retired_at IS NULL ORDER BY id DESC LIMIT 1");
-                await using var reader = await cmd.ExecuteReaderAsync(cancel);
-                if (await reader.ReadAsync(cancel))
+                if (await ReadAsync(timeout.Token) is { } loaded)
                 {
-                    var key = Key.Import(Ed25519, (byte[])reader[1], KeyBlobFormat.RawPrivateKey);
-                    _current?.Key.Dispose();
-                    _current = (reader.GetInt32(0), key, DateTimeOffset.UtcNow);
-                    return (_current.Value.Id, key);
+                    Volatile.Write(ref _loaded, loaded);
+                    return loaded;
                 }
-                await reader.DisposeAsync();
-                await RotateAsync(db.Source, cancel); // the first key
+                await RotateAsync(db.Source, timeout.Token); // the first key
             }
             throw new InvalidOperationException("no ticket-signing key");
         }
-        finally
+        catch (Exception e)
         {
-            _lock.Release();
+            logger?.LogWarning(e, "Couldn't load the ticket-signing keys");
+            throw;
         }
+    }
+
+    private async Task<Loaded?> ReadAsync(CancellationToken cancel)
+    {
+        await using var cmd = db.Source.CreateCommand(
+            "SELECT id, public_key, CASE WHEN retired_at IS NULL THEN secret_key END FROM ticket_keys " +
+            "WHERE retired_at IS NULL OR retired_at > now() - $1 ORDER BY id");
+        cmd.CommandTimeout = (int)Math.Ceiling(LoadTimeout.TotalSeconds);
+        cmd.Parameters.AddWithValue(RetiredGrace);
+        var published = new List<PublishedKey>();
+        int? signingId = null;
+        byte[]? secret = null;
+        await using (var reader = await cmd.ExecuteReaderAsync(cancel))
+        {
+            while (await reader.ReadAsync(cancel))
+            {
+                var id = reader.GetInt32(0);
+                published.Add(new PublishedKey(id, Convert.ToHexStringLower((byte[])reader[1])));
+                if (!await reader.IsDBNullAsync(2, cancel))
+                {
+                    signingId = id; // the newest unretired key signs
+                    secret = (byte[])reader[2];
+                }
+            }
+        }
+        if (signingId is not { } signing)
+            return null;
+        // The same key as before keeps its Key. A replaced one isn't disposed:
+        // a ticket may be being signed with it; its handle frees it once unused.
+        var previous = Volatile.Read(ref _loaded);
+        var key = previous is not null && previous.SigningId == signing
+            ? previous.SigningKey
+            : Key.Import(Ed25519, secret, KeyBlobFormat.RawPrivateKey);
+        return new Loaded(signing, key, published, DateTimeOffset.UtcNow);
     }
 }

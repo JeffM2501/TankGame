@@ -2,6 +2,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Npgsql;
 
 namespace TankGame.Central;
 
@@ -121,18 +122,28 @@ public sealed class SocialHub(SocialStore store, ServerStore servers, CentralOpt
             _appearOffline[account.Id] = appearOffline;
         }
         logger.LogInformation("Account {Account} connected to the friends socket", account.Id);
+        // The socket's abort ends the wait for its next message, but not the
+        // database queries a message started: those are short and bounded by
+        // the command timeout, and when many clients drop at once, cancelling
+        // each one's queries means a burst of cancel requests to PostgreSQL
+        // (each a new connection to it) and Npgsql's cancel-versus-close races.
         var cancel = http.RequestAborted;
         try
         {
             // What the friends are doing now, then tell them we're here.
-            foreach (var friend in await store.FriendsAsync(account.Id, cancel))
+            foreach (var friend in await store.FriendsAsync(account.Id, CancellationToken.None))
                 await SendAsync(connection, Message("presence", PresenceOf(friend.AccountId)));
-            await AnnounceAsync(account.Id, cancel);
+            await AnnounceAsync(account.Id, CancellationToken.None);
             await ReadAsync(connection, cancel);
         }
         catch (Exception e) when (e is WebSocketException or OperationCanceledException)
         {
             // gone
+        }
+        catch (Exception e) when (e is NpgsqlException or TimeoutException)
+        {
+            logger.LogWarning(e, "Friends socket of account {Account} closed by a database error", account.Id);
+            await CloseAsync(connection, WebSocketCloseStatus.InternalServerError, "try again");
         }
         finally
         {
@@ -203,10 +214,10 @@ public sealed class SocialHub(SocialStore store, ServerStore servers, CentralOpt
             switch (Text(message, "type"))
             {
                 case "where":
-                    await OnWhereAsync(connection, message, cancel);
+                    await OnWhereAsync(connection, message, CancellationToken.None);
                     break;
                 case "chat":
-                    await OnChatAsync(connection, message, cancel);
+                    await OnChatAsync(connection, message, CancellationToken.None);
                     break;
             }
         }
