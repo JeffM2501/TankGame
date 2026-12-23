@@ -8,7 +8,10 @@
 // move: JoinRoom / LeaveRoom (to the lobby) are answered with a RoomResult,
 // then the new room's Welcome, as if the client had connected there; its name
 // and build go with it. RoomListRequest gets the room list (and, subscribed,
-// a new one whenever it changes, checked once a second).
+// a new one whenever it changes, checked once a second). CreateRoom opens a
+// player room within the config's playerRooms rules and moves its creator
+// there; a player room closes once nobody has been in it for closeAfter
+// seconds (bots don't count).
 //
 // Server config (server --config FILE; JSON, comments allowed):
 //
@@ -23,7 +26,16 @@
 //       "bots": 6, "botSkill": "normal",      // easy, normal, hard
 //       "botLoadout": "",                     // a preset or chassis id; empty = a mix
 //       "scripts": ["examples/sudden_death"] } // override scripts (see sim/RoomScripts.h)
-//   ]
+//   ],
+//   "playerRooms": {                          // or false: players can't open rooms
+//     "maps": ["twin_bases", "gatehouse"],    // default: every map in data/maps/
+//     "modes": ["ffa", "tdm", "ctf"],         // default: all three
+//     "scripts": ["examples/kill_points"],    // override scripts players may add (default: none)
+//     "maxBots": 8, "maxScoreLimit": 200, "maxTimeLimit": 30,   // minutes
+//     "maxRooms": 8,                          // player rooms open at once
+//     "perPlayer": 1,                         // rooms one player may have open
+//     "closeAfter": 60                        // seconds empty before a player room closes
+//   }
 // }
 
 #include "game/ServerRoom.h"
@@ -58,11 +70,27 @@ struct RoomSpec {
     std::vector<std::string> scripts;   // override scripts
 };
 
+// What players may open rooms with.
+struct PlayerRoomRules {
+    bool enabled = true;
+    std::vector<std::string> maps; // names under data/maps/; empty: all of them
+    std::vector<sim::GameMode> modes = {sim::GameMode::FreeForAll, sim::GameMode::TeamDeathmatch,
+                                        sim::GameMode::CaptureTheFlag};
+    std::vector<std::string> scripts; // override scripts players may add
+    int maxBots = 8;
+    int maxScoreLimit = 200;
+    float maxTimeLimit = 30.0f * 60.0f; // seconds
+    std::size_t maxRooms = 8;
+    std::size_t perPlayer = 1;
+    float closeAfter = 60.0f; // seconds
+};
+
 struct ServerConfig {
     RoomSpec lobby;                     // name and mode are set for you
     std::vector<RoomSpec> rooms;
     std::string landing;                // empty: the lobby
     std::uint32_t contentBytesPerSecond = 256 * 1024;
+    PlayerRoomRules playerRooms;
 };
 
 // 1 to 32 printable characters, not starting or ending with a space.
@@ -84,6 +112,9 @@ public:
 
     [[nodiscard]] const std::string& name() const { return m_name; }
     [[nodiscard]] std::uint32_t id() const { return m_id; }
+    // From the server config (false: a player opened it; it closes when empty).
+    [[nodiscard]] bool permanent() const { return m_owner == 0; }
+    [[nodiscard]] std::uint32_t owner() const { return m_owner; } // the client who opened it, or 0
     [[nodiscard]] ServerRoom& room() { return *m_room; }
     [[nodiscard]] const ServerRoom& room() const { return *m_room; }
     [[nodiscard]] const RoomConfig& config() const { return m_room->config(); }
@@ -95,7 +126,9 @@ private:
     HostedRoom() = default;
     friend class RoomManager;
 
-    std::uint32_t m_id = 0; // set by the RoomManager
+    std::uint32_t m_id = 0;    // set by the RoomManager
+    std::uint32_t m_owner = 0; // player rooms: who opened it
+    std::uint64_t m_emptyTicks = 0;
     std::string m_name;
     sim::CompiledMap m_compiled;
     std::unique_ptr<ServerRoom> m_room;
@@ -127,6 +160,7 @@ public:
     [[nodiscard]] const HostedRoom& room(std::size_t index) const { return *m_rooms[index]; }
     [[nodiscard]] HostedRoom* findRoom(std::string_view name);
     [[nodiscard]] HostedRoom* findRoom(std::uint32_t id);
+    [[nodiscard]] const PlayerRoomRules& playerRules() const { return m_playerRules; }
     // The rooms as clients see them, from this client's point of view.
     [[nodiscard]] net::RoomList roomList(std::uint32_t clientId) const;
     // The room a client is in, or nullptr (not yet said Hello, or gone).
@@ -144,6 +178,10 @@ private:
     };
 
     void handleRoomPacket(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes);
+    void createRoom(std::uint32_t clientId, Client& client, const net::CreateRoom& request);
+    // Why players may not open this room, or empty.
+    [[nodiscard]] std::string checkPlayerRoom(std::uint32_t clientId, const RoomSpec& spec) const;
+    void closeEmptyRooms();
     void moveClient(std::uint32_t clientId, Client& client, std::size_t to);
     void refuse(std::uint32_t clientId, std::uint32_t roomId, const std::string& reason);
     void sendList(std::uint32_t clientId, Client& client, bool onlyIfChanged);
@@ -155,6 +193,7 @@ private:
     std::vector<std::unique_ptr<HostedRoom>> m_rooms;
     std::size_t m_landing = 0;
     std::map<std::uint32_t, Client> m_clients;
+    PlayerRoomRules m_playerRules;
     std::uint32_t m_nextRoomId = 1;
     std::vector<OutgoingPacket> m_outgoing;          // the manager's own (rejections)
     std::uint64_t m_ticks = 0;

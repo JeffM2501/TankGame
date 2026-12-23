@@ -32,6 +32,7 @@ enum class MessageType : std::uint8_t {
     JoinRoom = 16,        // client -> server, reliable: move me to this room
     LeaveRoom = 17,       // client -> server, reliable: back to the lobby
     RoomResult = 18,      // server -> client, reliable: moving (a Welcome follows) or refused
+    CreateRoom = 19,      // client -> server, reliable: open a player room and move me there
 };
 
 // A tank build as part ids (validated by the server against the game data).
@@ -161,6 +162,24 @@ struct JoinRoom {
 
 struct LeaveRoom {};
 
+// A player room, within what the server allows.
+struct CreateRoom {
+    std::string name;
+    std::string map;        // a name the server offers
+    std::uint8_t mode = 0;  // sim::GameMode (not the lobby)
+    std::uint8_t teams = 0; // 0: the mode's usual
+    bool friendlyFire = false;
+    std::int32_t scoreLimit = -1; // -1: the mode's default; 0 = none
+    float timeLimit = -1.0f;      // seconds; -1: the mode's default; 0 = none
+    std::uint8_t bots = 0;
+    std::uint8_t botSkill = 1;    // game::BotSkill: easy, normal, hard
+    std::vector<std::string> scripts;
+
+    bool operator==(const CreateRoom&) const = default;
+};
+inline constexpr std::size_t kMaxRoomScripts = 8;
+inline constexpr std::size_t kMaxScriptNameLength = 64;
+
 struct RoomResult {
     enum class Status : std::uint8_t { Moving = 0, Refused = 1 };
     Status status = Status::Moving;
@@ -236,6 +255,7 @@ std::vector<std::uint8_t> encode(const RoomList& msg);
 std::vector<std::uint8_t> encode(const JoinRoom& msg);
 std::vector<std::uint8_t> encode(const LeaveRoom& msg);
 std::vector<std::uint8_t> encode(const RoomResult& msg);
+std::vector<std::uint8_t> encode(const CreateRoom& msg);
 
 // Return nullopt if the packet is the wrong type, truncated, or has trailing bytes.
 std::optional<Hello> decodeHello(std::span<const std::uint8_t> packet);
@@ -255,5 +275,6 @@ std::optional<RoomList> decodeRoomList(std::span<const std::uint8_t> packet);
 std::optional<JoinRoom> decodeJoinRoom(std::span<const std::uint8_t> packet);
 std::optional<LeaveRoom> decodeLeaveRoom(std::span<const std::uint8_t> packet);
 std::optional<RoomResult> decodeRoomResult(std::span<const std::uint8_t> packet);
+std::optional<CreateRoom> decodeCreateRoom(std::span<const std::uint8_t> packet);
 
 } // namespace tg::net

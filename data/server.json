@@ -9,5 +9,11 @@
       "scripts": ["examples/sudden_death"] },
     { "name": "Proving Ground FFA", "map": "proving_ground", "mode": "ffa", "bots": 3, "botSkill": "easy",
       "scripts": ["examples/kill_streak"] }
-  ]
+  ],
+  // Rooms players open themselves (or "playerRooms": false).
+  "playerRooms": {
+    "scripts": ["examples/kill_points", "examples/kill_streak", "examples/sudden_death"],
+    "maxBots": 8, "maxRooms": 8, "perPlayer": 1,
+    "closeAfter": 60                  // seconds empty before one closes
+  }
 }

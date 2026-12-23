@@ -89,6 +89,31 @@ std::optional<ServerConfig> loadServerConfig(const std::filesystem::path& file, 
                 where = "room " + std::to_string(i + 1);
                 config.rooms.push_back(parseRoomSpec(rooms->at(i)));
             }
+        if (const auto p = json->find("playerRooms"); p != json->end()) {
+            where = "playerRooms";
+            PlayerRoomRules& rules = config.playerRooms;
+            if (p->is_boolean()) {
+                rules.enabled = p->get<bool>();
+            } else {
+                rules.maps = jsonGetOr(*p, "maps", rules.maps);
+                if (const auto m = p->find("modes"); m != p->end()) {
+                    rules.modes.clear();
+                    for (const std::string& id : m->get<std::vector<std::string>>()) {
+                        const auto mode = sim::parseMode(id);
+                        if (!mode || *mode == sim::GameMode::Lobby)
+                            throw std::runtime_error("unknown mode '" + id + "' (ffa, tdm or ctf)");
+                        rules.modes.push_back(*mode);
+                    }
+                }
+                rules.scripts = jsonGetOr(*p, "scripts", rules.scripts);
+                rules.maxBots = std::clamp(jsonGetOr(*p, "maxBots", rules.maxBots), 0, sim::kMaxPlayersPerRoom - 1);
+                rules.maxScoreLimit = std::max(0, jsonGetOr(*p, "maxScoreLimit", rules.maxScoreLimit));
+                rules.maxTimeLimit = std::max(0.0f, jsonGetOr(*p, "maxTimeLimit", rules.maxTimeLimit / 60.0f)) * 60.0f;
+                rules.maxRooms = jsonGetOr(*p, "maxRooms", rules.maxRooms);
+                rules.perPlayer = jsonGetOr(*p, "perPlayer", rules.perPlayer);
+                rules.closeAfter = std::max(1.0f, jsonGetOr(*p, "closeAfter", rules.closeAfter));
+            }
+        }
     } catch (const std::exception& e) {
         if (error)
             *error = file.generic_string() + ": " + where + ": " + e.what();
@@ -168,6 +193,8 @@ std::unique_ptr<HostedRoom> HostedRoom::build(const sim::Defs& defs, const std::
     config.scripts = sim::programsOf(*scripts);
     hosted->m_room = std::make_unique<ServerRoom>(defs, map, std::move(config));
     ServerRoom& room = *hosted->m_room;
+    if (room.config().mode == sim::GameMode::CaptureTheFlag && room.world().flags().size() < 2)
+        return fail("map '" + map.name + "' has no team flags for capture the flag");
 
     // Bots cycle through the role presets and starter builds unless told otherwise.
     std::vector<std::string> builds;
@@ -205,6 +232,14 @@ RoomManager::RoomManager(const sim::Defs& defs, std::filesystem::path dataDir)
 bool RoomManager::configure(const ServerConfig& config, std::string* error)
 {
     m_contentBytesPerSecond = config.contentBytesPerSecond;
+    m_playerRules = config.playerRooms;
+    if (m_playerRules.maps.empty()) { // every map that ships
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(m_dataDir / "maps", ec))
+            if (entry.path().extension() == ".json")
+                m_playerRules.maps.push_back(entry.path().stem().string());
+        std::sort(m_playerRules.maps.begin(), m_playerRules.maps.end());
+    }
     RoomSpec lobby = config.lobby;
     lobby.name = kLobbyName;
     lobby.mode = sim::GameMode::Lobby;
@@ -302,7 +337,7 @@ net::RoomList RoomManager::roomList(std::uint32_t clientId) const
         info.timeLimit = room.config().timeLimit;
         info.elapsed = std::floor(world.match().elapsed); // whole seconds: the list changes at most once a second
         info.intermission = world.match().phase == sim::MatchPhase::Intermission;
-        info.permanent = true;
+        info.permanent = r->permanent();
         if (room.config().mode == sim::GameMode::Lobby) {
         } else if (room.config().teams > 1) {
             for (int t = 0; t < room.config().teams; ++t)
@@ -381,8 +416,112 @@ void RoomManager::handleRoomPacket(std::uint32_t clientId, Client& client, std::
         if (net::decodeLeaveRoom(bytes))
             moveClient(clientId, client, 0);
         break;
+    case net::MessageType::CreateRoom:
+        if (const auto request = net::decodeCreateRoom(bytes))
+            createRoom(clientId, client, *request);
+        break;
     default:
         break;
+    }
+}
+
+std::string RoomManager::checkPlayerRoom(std::uint32_t clientId, const RoomSpec& spec) const
+{
+    const PlayerRoomRules& rules = m_playerRules;
+    if (!rules.enabled)
+        return "this server doesn't let players open rooms";
+    if (!isValidRoomName(spec.name))
+        return "a room name is 1 to 32 printable characters, no space at either end";
+    for (const auto& r : m_rooms)
+        if (r->name() == spec.name)
+            return "there is already a room named " + spec.name;
+    std::size_t open = 0, mine = 0;
+    for (const auto& r : m_rooms)
+        if (!r->permanent()) {
+            ++open;
+            if (r->owner() == clientId)
+                ++mine;
+        }
+    if (open >= rules.maxRooms)
+        return "the server has as many player rooms as it allows";
+    if (mine >= rules.perPlayer)
+        return rules.perPlayer == 1 ? "you already have a room open" : "you have as many rooms open as you may";
+    if (std::find(rules.maps.begin(), rules.maps.end(), spec.map) == rules.maps.end())
+        return "map '" + spec.map + "' isn't offered here";
+    if (!spec.mode || std::find(rules.modes.begin(), rules.modes.end(), *spec.mode) == rules.modes.end())
+        return "that mode isn't offered here";
+    if (spec.teams < 0 || spec.teams > sim::kMaxTeams)
+        return std::format("teams: 0 to {}", sim::kMaxTeams);
+    if (spec.bots < 0 || spec.bots > rules.maxBots)
+        return std::format("at most {} bot{}", rules.maxBots, rules.maxBots == 1 ? "" : "s");
+    if (spec.scoreLimit && (*spec.scoreLimit < 0 || *spec.scoreLimit > rules.maxScoreLimit))
+        return std::format("score limit: 0 to {}", rules.maxScoreLimit);
+    if (spec.timeLimit && (*spec.timeLimit < 0.0f || *spec.timeLimit > rules.maxTimeLimit))
+        return std::format("time limit: up to {} minutes", static_cast<int>(rules.maxTimeLimit / 60.0f));
+    for (const std::string& s : spec.scripts)
+        if (std::find(rules.scripts.begin(), rules.scripts.end(), s) == rules.scripts.end())
+            return "script '" + s + "' isn't offered here";
+    return {};
+}
+
+void RoomManager::createRoom(std::uint32_t clientId, Client& client, const net::CreateRoom& request)
+{
+    RoomSpec spec;
+    spec.name = request.name;
+    spec.map = request.map;
+    if (request.mode < sim::kGameModeCount)
+        spec.mode = static_cast<sim::GameMode>(request.mode);
+    spec.teams = request.teams;
+    spec.friendlyFire = request.friendlyFire;
+    if (request.scoreLimit >= 0)
+        spec.scoreLimit = request.scoreLimit;
+    else if (request.scoreLimit < -1)
+        spec.scoreLimit = -1; // refused below
+    if (request.timeLimit >= 0.0f)
+        spec.timeLimit = request.timeLimit;
+    else if (!(request.timeLimit == -1.0f))
+        spec.timeLimit = -1.0f; // NaN and the like: refused below
+    spec.bots = request.bots;
+    spec.botSkill = static_cast<BotSkill>(std::min<int>(request.botSkill, static_cast<int>(BotSkill::Hard)));
+    spec.scripts = request.scripts;
+
+    if (const std::string why = checkPlayerRoom(clientId, spec); !why.empty())
+        return refuse(clientId, 0, why);
+    std::string error;
+    auto hosted = HostedRoom::build(m_defs, m_dataDir, spec, m_contentBytesPerSecond, &error);
+    if (!hosted) {
+        TG_WARN("'{}' could not open room '{}': {}", client.hello.playerName, spec.name, error);
+        return refuse(clientId, 0, error);
+    }
+    hosted->m_id = m_nextRoomId++;
+    hosted->m_owner = clientId;
+    TG_INFO("'{}' opened room '{}' (client {})", client.hello.playerName, spec.name, clientId);
+    for (const std::string& line : hosted->description())
+        TG_INFO("  {}", line);
+    m_rooms.push_back(std::move(hosted));
+    moveClient(clientId, client, m_rooms.size() - 1);
+}
+
+void RoomManager::closeEmptyRooms()
+{
+    const auto closeTicks = static_cast<std::uint64_t>(m_playerRules.closeAfter * sim::kTickRate);
+    for (std::size_t i = m_rooms.size(); i-- > 0;) {
+        HostedRoom& r = *m_rooms[i];
+        if (r.permanent())
+            continue;
+        bool occupied = false;
+        for (const auto& [id, client] : m_clients)
+            occupied = occupied || client.room == i;
+        r.m_emptyTicks = occupied ? 0 : r.m_emptyTicks + 1;
+        if (r.m_emptyTicks < closeTicks)
+            continue;
+        TG_INFO("[{}] closed: empty for {:.0f} s", r.name(), m_playerRules.closeAfter);
+        m_rooms.erase(m_rooms.begin() + static_cast<std::ptrdiff_t>(i));
+        for (auto& [id, client] : m_clients)
+            if (client.room != kNoRoom && client.room > i)
+                --client.room;
+        if (m_landing > i)
+            --m_landing;
     }
 }
 
@@ -419,6 +558,7 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
         case net::MessageType::RoomListRequest:
         case net::MessageType::JoinRoom:
         case net::MessageType::LeaveRoom:
+        case net::MessageType::CreateRoom:
             handleRoomPacket(clientId, client, bytes);
             break;
         default:
@@ -455,6 +595,7 @@ void RoomManager::tick()
 {
     for (auto& r : m_rooms)
         r->room().tick();
+    closeEmptyRooms();
     ++m_ticks;
     if (m_ticks % static_cast<std::uint64_t>(sim::kTickRate) == 0)
         for (auto& [id, client] : m_clients)

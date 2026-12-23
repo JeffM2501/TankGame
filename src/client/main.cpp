@@ -85,6 +85,22 @@ bool parseOptions(int argc, char** argv, Options& opt)
             opt.game.sound = false;
         } else if (arg == "--autopilot") {
             opt.game.autopilot = true;
+        } else if (arg == "--reticle" && hasValue) {
+            // hit, fixed, or fixed:METRES
+            const std::string_view v = argv[++i];
+            if (v == "hit") {
+                opt.game.reticleOnHit = true;
+            } else if (v == "fixed") {
+                opt.game.reticleOnHit = false;
+            } else if (v.starts_with("fixed:")) {
+                double metres = 0.0;
+                if (!parseNumber(v.substr(6), metres) || metres < 1.0 || metres > 1000.0)
+                    return false;
+                opt.game.reticleOnHit = false;
+                opt.game.reticleDistance = static_cast<float>(metres);
+            } else {
+                return false;
+            }
         } else if (arg == "--frames" && hasValue) {
             if (!parseNumber(std::string_view(argv[++i]), opt.maxFrames))
                 return false;
@@ -106,6 +122,7 @@ int main(int argc, char** argv)
         std::fputs("usage: client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]\n"
                    "              [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...\n"
                    "              [--map NAME|FILE] [--mode ffa|tdm|ctf|lobby] [--autopilot] [--loadout-screen] [--no-sound]\n"
+                   "              [--reticle hit|fixed|fixed:METRES]\n"
                    "              [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",
                    stderr);

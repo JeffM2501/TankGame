@@ -134,6 +134,11 @@ std::vector<std::uint8_t> ClientSession::leaveRoom() const
     return net::encode(net::LeaveRoom{});
 }
 
+std::vector<std::uint8_t> ClientSession::createRoom(const net::CreateRoom& room) const
+{
+    return net::encode(room);
+}
+
 void ClientSession::forgetRoom()
 {
     m_world.reset();

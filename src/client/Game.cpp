@@ -327,10 +327,10 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
     TG_INFO("map '{}' by {}: {} solids, {} targets", map.name, map.author, world().solids().size(),
             world().targets().size());
     TG_INFO("controls: WASD drive, mouse aim, left/right click main/alternate weapon, space active accessory, "
-            "Tab loadout screen, hold Q scoreboard, B score list, F1-F4 presets (scout, support, sniper, tank), "
+            "Tab loadout screen, hold Q scoreboard, B score list, R crosshair mode, F1-F4 presets (scout, support, sniper, tank), "
             "F5-F7 light/medium/heavy, Esc release mouse");
     if (m_session)
-        TG_INFO("rooms: F8 list, F9 next room, F10 lobby");
+        TG_INFO("rooms: F8 list, F9 next room, F10 lobby, F11 open a room of your own");
     if (!practice())
         TG_INFO("{} on '{}', {} team{}", sim::modeName(world().rules().mode), map.name, world().rules().teams,
                 world().rules().teams == 1 ? "" : "s");
@@ -656,6 +656,11 @@ void Game::handleEvent(const SDL_Event& event)
             setMouseCaptured(false);
         } else if (!event.key.repeat && event.key.key == SDLK_B) {
             m_sideList = !m_sideList;
+        } else if (!event.key.repeat && event.key.key == SDLK_R) {
+            m_options.reticleOnHit = !m_options.reticleOnHit;
+            notify(ui::MessageKind::Info, m_options.reticleOnHit
+                                              ? "Crosshair: on what the barrel hits"
+                                              : std::format("Crosshair: fixed at {:.0f} m", m_options.reticleDistance));
         } else if (!event.key.repeat && event.key.key >= SDLK_F1 && event.key.key <= SDLK_F4) {
             const auto it = m_defs.presets.find(kPresetKeys[event.key.key - SDLK_F1]);
             if (it != m_defs.presets.end())
@@ -671,6 +676,8 @@ void Game::handleEvent(const SDL_Event& event)
             m_transport->send(m_session->roomListRequest(false), true);
         } else if (!event.key.repeat && m_session && event.key.key == SDLK_F10) {
             m_transport->send(m_session->leaveRoom(), true);
+        } else if (!event.key.repeat && m_session && event.key.key == SDLK_F11) {
+            createOwnRoom();
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -1069,6 +1076,7 @@ void Game::resetRoomView()
     m_hitMarker = 0.0f;
     m_damageFlash = 0.0f;
     m_aimInitialized = false;
+    m_reticleInvDistance = 0.0f;
 }
 
 void Game::showRoomList()
@@ -1088,6 +1096,8 @@ void Game::showRoomList()
         }
         if (r.intermission)
             line += ", between matches";
+        if (!r.permanent)
+            line += " (player room)";
         notify(ui::MessageKind::Info, line);
     }
 }
@@ -1105,6 +1115,20 @@ void Game::joinNextRoom()
     const net::RoomInfo& next = list.rooms[(at + 1) % list.rooms.size()];
     notify(ui::MessageKind::Info, "Moving to " + next.name + "...");
     m_transport->send(m_session->joinRoom(next.id), true);
+}
+
+void Game::createOwnRoom()
+{
+    // This map, in this mode (free-for-all from the lobby), with a few easy bots.
+    net::CreateRoom room;
+    room.name = (m_options.playerName + "'s room").substr(0, net::kMaxRoomNameLength);
+    room.map = m_session->welcome().mapName;
+    const sim::GameMode mode = world().rules().mode;
+    room.mode = static_cast<std::uint8_t>(mode == sim::GameMode::Lobby ? sim::GameMode::FreeForAll : mode);
+    room.bots = 3;
+    room.botSkill = static_cast<std::uint8_t>(game::BotSkill::Easy);
+    notify(ui::MessageKind::Info, "Opening " + room.name + "...");
+    m_transport->send(m_session->createRoom(room), true);
 }
 
 bool Game::stepOnline(double elapsedSeconds)
@@ -1477,7 +1501,15 @@ void Game::draw(const game::ClientView& view)
         if (const auto hit = sim::sweepSphereBox(muzzle, muzzle + aimDir * aimDistance, 0.0f, t.hitbox()))
             aimDistance *= *hit;
     }
-    drawHud(view, player, muzzle + aimDir * aimDistance);
+    if (!m_options.reticleOnHit)
+        aimDistance = m_options.reticleDistance;
+    const float target = 1.0f / std::max(aimDistance, 0.5f);
+    const float since = std::clamp(m_time - std::exchange(m_reticleTime, m_time), 0.0f, 0.25f);
+    if (m_reticleInvDistance <= 0.0f || !player.alive || !m_options.reticleOnHit)
+        m_reticleInvDistance = target;
+    else // most of the way there in about a tenth of a second
+        m_reticleInvDistance += (target - m_reticleInvDistance) * (1.0f - std::exp(-since * 25.0f));
+    drawHud(view, player, muzzle + aimDir / m_reticleInvDistance);
 }
 
 void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::vec3 aimPoint)

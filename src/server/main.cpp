@@ -209,10 +209,18 @@ int main(int argc, char** argv)
             TG_INFO("  {}", line);
     }
     TG_INFO("newcomers go to '{}'", config.landing.empty() ? tg::game::kLobbyName : config.landing);
+    const tg::game::PlayerRoomRules& playerRules = rooms.playerRules();
+    if (playerRules.enabled)
+        TG_INFO("players may open up to {} rooms ({} each) on {} map{}, up to {} bots; empty ones close after {:.0f} s",
+                playerRules.maxRooms, playerRules.perPlayer, playerRules.maps.size(),
+                playerRules.maps.size() == 1 ? "" : "s", playerRules.maxBots, playerRules.closeAfter);
+    else
+        TG_INFO("players may not open rooms");
 
     tg::net::EnetLibrary enet;
     tg::net::EnetServerTransport transport;
-    const auto peers = std::min<std::size_t>(4095, rooms.roomCount() * tg::sim::kMaxPlayersPerRoom);
+    const std::size_t maxRooms = rooms.roomCount() + (playerRules.enabled ? playerRules.maxRooms : 0);
+    const auto peers = std::min<std::size_t>(4095, maxRooms * tg::sim::kMaxPlayersPerRoom);
     if (!enet.ok() || !transport.listen(opt.port, peers)) {
         TG_ERROR("failed to listen on UDP port {}", opt.port);
         return 1;

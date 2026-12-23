@@ -713,9 +713,24 @@ screen and a way back to the lobby.
    refusal, move while still loading, and check the subscription and the
    messages' encoding. The intermission case is left to the playtest
    (nothing about a move depends on the match phase).
-3. **Player-created rooms**: `CreateRoom` within what the config allows,
+3. ✅ **Player-created rooms**: `CreateRoom` within what the config allows,
    caps and refusals, temporary rooms closing when empty (bots don't count).
    Tests for every refusal and for closing.
+   *Done:* protocol 12 adds `CreateRoom` (name, map, mode, teams, friendly
+   fire, limits, bots and their skill, override scripts). The config's
+   `playerRooms` (or `false`) says which maps (default: every map that
+   ships), modes and scripts players may use, the most bots and the longest
+   limits, how many player rooms may be open and how many per player, and
+   how long one may stay empty (60 s). Requests are checked against those
+   rules and the room is built like a config room, so a map that can't host
+   the mode is refused too (capture the flag now needs two flags, for config
+   rooms as well); the creator then moves in. The room list marks player
+   rooms. Until the room browser, F11 opens "NAME's room" on the current map
+   and mode (free-for-all from the lobby) with three easy bots. Tests cover
+   the config, every refusal, others joining, closing after the empty time
+   (a client leaving the server counts) and the rooms after it keeping their
+   players. Building a room still happens on the network thread; it is quick
+   for the shipped maps, and milestone 4's workers can take it over.
 4. **Rooms in parallel**: the worker pool, the network thread handing work
    to rooms and collecting what they send. A load test with 4 rooms of 16
    players each (half bots) stays within budget on every room, and a room

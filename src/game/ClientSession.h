@@ -98,6 +98,7 @@ public:
     [[nodiscard]] std::vector<std::uint8_t> roomListRequest(bool subscribe) const;
     [[nodiscard]] std::vector<std::uint8_t> joinRoom(std::uint32_t roomId) const;
     [[nodiscard]] std::vector<std::uint8_t> leaveRoom() const;
+    [[nodiscard]] std::vector<std::uint8_t> createRoom(const net::CreateRoom& room) const;
     [[nodiscard]] const std::optional<net::RoomList>& roomList() const { return m_roomList; }
     [[nodiscard]] std::uint64_t roomListsReceived() const { return m_roomListsReceived; }
     std::optional<net::RoomResult> takeRoomResult() { return std::exchange(m_roomResult, std::nullopt); }

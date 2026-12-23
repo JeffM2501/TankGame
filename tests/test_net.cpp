@@ -216,3 +216,24 @@ TEST_CASE("Room messages round-trip")
     bad[1] = 7; // no such status
     CHECK_FALSE(decodeRoomResult(bad));
 }
+
+TEST_CASE("CreateRoom round-trips")
+{
+    CreateRoom room;
+    room.name = "Ann's room";
+    room.map = "twin_bases";
+    room.mode = 2;
+    room.teams = 2;
+    room.friendlyFire = true;
+    room.scoreLimit = 5;
+    room.timeLimit = 600.0f;
+    room.bots = 4;
+    room.botSkill = 0;
+    room.scripts = {"examples/kill_points", "examples/sudden_death"};
+    const auto bytes = encode(room);
+    const auto back = decodeCreateRoom(bytes);
+    REQUIRE(back);
+    CHECK(*back == room);
+    CHECK_FALSE(decodeCreateRoom(std::span(bytes).first(bytes.size() - 1)));
+    CHECK(decodeCreateRoom(encode(CreateRoom{}))->scoreLimit == -1);
+}

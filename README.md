@@ -52,7 +52,7 @@ server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--script NAME|FILE]... [--content-rate KB/S] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
-       [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound]
+       [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
        [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]
 
 # both accept a network-condition simulator (applied in each direction):
@@ -86,8 +86,12 @@ lobby; without it, the flags describe one room (named `Main`, or `--room-name`)
 beside the lobby, and newcomers land there. `client --room NAME` joins a room by
 name. Once connected, F8 lists the server's rooms in the message feed, F9 moves you
 to the next room and F10 back to the lobby (until the room browser arrives); your
-name and build go with you, and the new room's map is fetched if you lack it. Log
-lines from a room start with its name.
+name and build go with you, and the new room's map is fetched if you lack it. F11
+opens a room of your own on the current map and mode (free-for-all from the
+lobby) with three easy bots; others can join it, and it closes once it has been
+empty for a minute. The config's `playerRooms` says what players may open (see
+`src/game/RoomManager.h`), or `"playerRooms": false` turns it off. Log lines from
+a room start with its name.
 `--map` takes a name in `data/maps/`, a `.json` map (compiled at start-up) or a
 `.tgmap` compiled by `mapc`. Clients don't need the server's map or props: on
 joining they get a manifest (the compiled map and its models, by hash), use
@@ -154,9 +158,11 @@ snapshot stats and the size of the last prediction correction.
 | Tab | Loadout screen (Esc or Cancel closes it, Deploy applies) |
 | Q (hold) | Scoreboard |
 | B | Show or hide the score list (top right) |
+| R | Crosshair: on what the barrel hits, or fixed at a distance along it (`--reticle hit\|fixed\|fixed:METRES` picks the start; fixed is 50 m unless given) |
 | F1–F4 | Switch to the Scout, Support, Sniper or Tank preset |
 | F5–F7 | Switch to the Light, Medium or Heavy starter build |
 | F8 / F9 / F10 | Online: list the rooms / move to the next room / back to the lobby |
+| F11 | Online: open a room of your own and move there |
 | Esc | Release the mouse (click to recapture) |
 
 A loadout change applies at once inside your spawn zone, otherwise at your next

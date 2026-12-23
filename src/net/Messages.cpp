@@ -332,6 +332,48 @@ std::optional<RoomResult> decodeRoomResult(std::span<const std::uint8_t> packet)
     return finish(in, std::move(msg));
 }
 
+std::vector<std::uint8_t> encode(const CreateRoom& msg)
+{
+    BinaryWriter out = begin(MessageType::CreateRoom);
+    out.writeString(msg.name.substr(0, kMaxRoomNameLength));
+    out.writeString(msg.map.substr(0, kMaxScriptNameLength));
+    out.writeU8(msg.mode);
+    out.writeU8(msg.teams);
+    out.writeBool(msg.friendlyFire);
+    out.writeI32(msg.scoreLimit);
+    out.writeF32(msg.timeLimit);
+    out.writeU8(msg.bots);
+    out.writeU8(msg.botSkill);
+    const std::size_t scripts = std::min(msg.scripts.size(), kMaxRoomScripts);
+    out.writeU8(static_cast<std::uint8_t>(scripts));
+    for (std::size_t i = 0; i < scripts; ++i)
+        out.writeString(msg.scripts[i].substr(0, kMaxScriptNameLength));
+    return out.data();
+}
+
+std::optional<CreateRoom> decodeCreateRoom(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::CreateRoom))
+        return std::nullopt;
+    CreateRoom msg;
+    msg.name = in.readString(kMaxRoomNameLength);
+    msg.map = in.readString(kMaxScriptNameLength);
+    msg.mode = in.readU8();
+    msg.teams = in.readU8();
+    msg.friendlyFire = in.readBool();
+    msg.scoreLimit = in.readI32();
+    msg.timeLimit = in.readF32();
+    msg.bots = in.readU8();
+    msg.botSkill = in.readU8();
+    const std::uint8_t scripts = in.readU8();
+    if (scripts > kMaxRoomScripts)
+        return std::nullopt;
+    for (std::uint8_t i = 0; i < scripts; ++i)
+        msg.scripts.push_back(in.readString(kMaxScriptNameLength));
+    return finish(in, std::move(msg));
+}
+
 std::vector<std::uint8_t> encode(const Reject& msg)
 {
     BinaryWriter out = begin(MessageType::Reject);

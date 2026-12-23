@@ -45,6 +45,10 @@ struct GameOptions {
     bool sound = true;
     bool autopilot = false;             // drives and fires on its own (smoke tests, demos)
     bool openLoadoutScreen = false;     // show the loadout screen once spawned (UI work)
+    // The crosshair: on what the barrel's line hits (eased between near and
+    // far hits), or at a fixed distance along it, so it only moves with the aim.
+    bool reticleOnHit = true;
+    float reticleDistance = 50.0f;      // metres, for the fixed reticle
 
     std::string connectHost; // empty = offline
     std::uint16_t port = 0;
@@ -93,6 +97,7 @@ private:
     // Rooms, online: the list in the message feed, the next room, the lobby.
     void showRoomList();
     void joinNextRoom();
+    void createOwnRoom(); // a quick room of our own, until the room browser
     // Polls the network: content chunks go to the download, the rest to the
     // session. Returns false (with *error) if the server went away.
     bool pumpNetwork(std::uint32_t waitMs, std::string* error);
@@ -187,6 +192,11 @@ private:
     bool m_quit = false;
     bool m_sideList = true; // B toggles the compact score list
     float m_hitMarker = 0.0f;
+    // The crosshair's distance along the barrel's line, eased (as 1/distance,
+    // which is roughly how it moves on screen) so it glides instead of
+    // snapping when the line goes from a near hit to a far one. 0: not yet.
+    float m_reticleInvDistance = 0.0f;
+    float m_reticleTime = 0.0f;
     float m_damageFlash = 0.0f;
     std::vector<float> m_targetFlash; // per target, seconds remaining
     std::vector<Effect> m_effects;

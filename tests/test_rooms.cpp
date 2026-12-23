@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -110,6 +111,7 @@ TEST_CASE("Server config files")
         CHECK(duel.scripts == std::vector<std::string>{"examples/kill_points"});
         CHECK_FALSE(config->rooms[1].scoreLimit); // the mode's default
         CHECK(config->rooms[1].friendlyFire);
+        CHECK(config->playerRooms.enabled); // on by default
 
         RoomManager rooms(defs(), dataDir());
         REQUIRE_MESSAGE(rooms.configure(*config, &error), error);
@@ -133,6 +135,8 @@ TEST_CASE("Server config files")
         CHECK_FALSE(loadServerConfig(writeTemp("tg_bad3.json", R"({ "rooms": [ { "name": "A", "mode": "lobby" } ] })"),
                                      &error));
         CHECK_FALSE(loadServerConfig(writeTemp("tg_bad4.json", "{ not json"), &error));
+        CHECK_FALSE(loadServerConfig(writeTemp("tg_bad5.json", R"({ "playerRooms": { "modes": ["lobby"] } })"), &error));
+        CHECK(error.find("playerRooms") != std::string::npos);
         CHECK_FALSE(loadServerConfig(std::filesystem::temp_directory_path() / "tg_no_such_config.json", &error));
     }
 }
@@ -423,4 +427,200 @@ TEST_CASE("Subscribers get the room list when it changes")
     const auto heard = ann.session.roomListsReceived();
     pump(rooms, {&ann, &bo}, 2 * static_cast<int>(sim::kTickRate));
     CHECK(ann.session.roomListsReceived() == heard);
+}
+
+TEST_CASE("Player rooms config")
+{
+    std::string error;
+    const auto config = loadServerConfig(writeTemp("tg_player_rooms.json", R"({
+      "playerRooms": { "maps": ["twin_bases"], "modes": ["ctf", "tdm"], "scripts": ["examples/kill_points"],
+                       "maxBots": 4, "maxScoreLimit": 10, "maxTimeLimit": 5, "maxRooms": 2, "perPlayer": 2,
+                       "closeAfter": 30 }
+    })"), &error);
+    REQUIRE_MESSAGE(config, error);
+    const PlayerRoomRules& rules = config->playerRooms;
+    CHECK(rules.enabled);
+    CHECK(rules.maps == std::vector<std::string>{"twin_bases"});
+    CHECK(rules.modes == std::vector<sim::GameMode>{sim::GameMode::CaptureTheFlag, sim::GameMode::TeamDeathmatch});
+    CHECK(rules.maxBots == 4);
+    CHECK(rules.maxTimeLimit == doctest::Approx(300.0f));
+    CHECK(rules.maxRooms == 2);
+    CHECK(rules.perPlayer == 2);
+    CHECK(rules.closeAfter == doctest::Approx(30.0f));
+
+    const auto off = loadServerConfig(writeTemp("tg_no_player_rooms.json", R"({ "playerRooms": false })"), &error);
+    REQUIRE(off);
+    CHECK_FALSE(off->playerRooms.enabled);
+
+    // Left out, the maps are every map that ships.
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(ServerConfig{}, &error), error);
+    const auto& maps = rooms.playerRules().maps;
+    CHECK(std::find(maps.begin(), maps.end(), "twin_bases") != maps.end());
+    CHECK(std::find(maps.begin(), maps.end(), "gatehouse") != maps.end());
+}
+
+namespace {
+
+net::CreateRoom ownRoom(const std::string& name, const std::string& map = "twin_bases",
+                        sim::GameMode mode = sim::GameMode::CaptureTheFlag)
+{
+    net::CreateRoom r;
+    r.name = name;
+    r.map = map;
+    r.mode = static_cast<std::uint8_t>(mode);
+    r.bots = 2;
+    r.botSkill = static_cast<std::uint8_t>(BotSkill::Easy);
+    r.scoreLimit = 2;
+    r.timeLimit = 120.0f;
+    return r;
+}
+
+std::string refusal(Player& p)
+{
+    const auto result = p.session.takeRoomResult();
+    if (!result)
+        return "(no answer)";
+    return result->status == net::RoomResult::Status::Refused ? result->reason : "(moved)";
+}
+
+} // namespace
+
+TEST_CASE("Players open rooms, within the rules, and empty ones close")
+{
+    std::string error;
+    ServerConfig config;
+    config.playerRooms.maps = {"twin_bases", "gatehouse", "proving_ground"};
+    config.playerRooms.scripts = {"examples/kill_points"};
+    config.playerRooms.maxBots = 4;
+    config.playerRooms.maxScoreLimit = 10;
+    config.playerRooms.maxTimeLimit = 600.0f;
+    config.playerRooms.maxRooms = 2;
+    config.playerRooms.closeAfter = 2.0f;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(config, &error), error);
+    Player ann(rooms, 1, hello("Ann"));
+    Player bo(rooms, 2, hello("Bo"));
+    Player cy(rooms, 3, hello("Cy"));
+    std::vector<Player*> all = {&ann, &bo, &cy};
+    pump(rooms, all);
+
+    // Ann opens one and lands in it.
+    net::CreateRoom annsRoom = ownRoom("Ann's room");
+    annsRoom.scripts = {"examples/kill_points"};
+    ann.send(ann.session.createRoom(annsRoom));
+    pump(rooms, all, 3);
+    CHECK(refusal(ann) == "(moved)");
+    REQUIRE(rooms.roomCount() == 2);
+    HostedRoom& mine = rooms.room(1);
+    const std::uint32_t annsRoomId = mine.id();
+    CHECK(mine.name() == "Ann's room");
+    CHECK_FALSE(mine.permanent());
+    CHECK(mine.owner() == 1);
+    CHECK(mine.config().mode == sim::GameMode::CaptureTheFlag);
+    CHECK(mine.config().scoreLimit == 2);
+    CHECK(mine.config().timeLimit == doctest::Approx(120.0f));
+    CHECK(mine.room().botCount() == 2);
+    CHECK(rooms.roomOf(1) == &mine);
+    CHECK(ann.session.state() == ClientSession::State::Playing);
+    CHECK(ann.session.welcome().mapName == "twin_bases");
+
+    // It's in the list, marked as a player room.
+    bo.send(bo.session.roomListRequest(false));
+    pump(rooms, all);
+    REQUIRE(bo.session.roomList());
+    REQUIRE(bo.session.roomList()->rooms.size() == 2);
+    CHECK(bo.session.roomList()->rooms[0].permanent);
+    CHECK_FALSE(bo.session.roomList()->rooms[1].permanent);
+    CHECK(bo.session.roomList()->rooms[1].name == "Ann's room");
+
+    // What the rules refuse.
+    const auto tryRoom = [&](Player& p, const net::CreateRoom& r) {
+        p.send(p.session.createRoom(r));
+        pump(rooms, all);
+        return refusal(p);
+    };
+    CHECK(tryRoom(ann, ownRoom("Another")) == "you already have a room open");
+    CHECK(tryRoom(bo, ownRoom("Ann's room")).find("already a room named") != std::string::npos);
+    CHECK(tryRoom(bo, ownRoom(" spaced")).find("room name") != std::string::npos);
+    CHECK(tryRoom(bo, ownRoom("Bo's", "no_such_map")).find("isn't offered") != std::string::npos);
+    CHECK(tryRoom(bo, ownRoom("Bo's", "../../secrets")).find("isn't offered") != std::string::npos);
+    CHECK(tryRoom(bo, ownRoom("Bo's", "twin_bases", sim::GameMode::Lobby)) == "that mode isn't offered here");
+    net::CreateRoom r = ownRoom("Bo's");
+    r.bots = 5;
+    CHECK(tryRoom(bo, r) == "at most 4 bots");
+    r = ownRoom("Bo's");
+    r.scoreLimit = 11;
+    CHECK(tryRoom(bo, r) == "score limit: 0 to 10");
+    r = ownRoom("Bo's");
+    r.timeLimit = 601.0f;
+    CHECK(tryRoom(bo, r) == "time limit: up to 10 minutes");
+    r = ownRoom("Bo's");
+    r.timeLimit = std::numeric_limits<float>::quiet_NaN();
+    CHECK(tryRoom(bo, r).find("time limit") != std::string::npos);
+    r = ownRoom("Bo's");
+    r.scripts = {"examples/sudden_death"};
+    CHECK(tryRoom(bo, r) == "script 'examples/sudden_death' isn't offered here");
+    r = ownRoom("Bo's");
+    r.teams = 9;
+    CHECK(tryRoom(bo, r).find("teams") != std::string::npos);
+    // An offered map that can't host the mode: Proving Ground has no flags.
+    CHECK(tryRoom(bo, ownRoom("Bo's", "proving_ground")).find("flag") != std::string::npos);
+    CHECK(rooms.roomCount() == 2);
+    CHECK(rooms.roomOf(2) == &rooms.room(0));
+
+    // Bo opens one in team deathmatch; then the server is at its two.
+    CHECK(tryRoom(bo, ownRoom("Bo's", "gatehouse", sim::GameMode::TeamDeathmatch)) == "(moved)");
+    pump(rooms, all, 2);
+    REQUIRE(rooms.roomCount() == 3);
+    CHECK(bo.session.state() == ClientSession::State::Playing);
+    CHECK(tryRoom(cy, ownRoom("Cy's")) == "the server has as many player rooms as it allows");
+
+    // Others can join a player room, and it stays open while anyone is in it.
+    cy.send(cy.session.joinRoom(mine.id()));
+    pump(rooms, all, 2);
+    CHECK(rooms.roomOf(3) == &mine);
+    ann.send(ann.session.leaveRoom());
+    pump(rooms, all, 3 * static_cast<int>(sim::kTickRate));
+    CHECK(rooms.roomCount() == 3);
+    CHECK(rooms.findRoom("Ann's room"));
+
+    // Empty (bots don't count) for closeAfter seconds, it closes. Bo's room,
+    // after Ann's in the list, keeps its players through the shuffle.
+    cy.send(cy.session.leaveRoom());
+    pump(rooms, all, 2 * static_cast<int>(sim::kTickRate) - 5);
+    CHECK(rooms.findRoom("Ann's room"));
+    pump(rooms, all, 10);
+    CHECK_FALSE(rooms.findRoom("Ann's room"));
+    REQUIRE(rooms.roomCount() == 2);
+    CHECK(rooms.roomOf(2) == rooms.findRoom("Bo's"));
+    CHECK(rooms.roomOf(2)->room().playerCount() == 1);
+    pump(rooms, all, 10);
+    CHECK(bo.session.state() == ClientSession::State::Playing);
+    // Ann may open another now; a gone room is refused by id.
+    cy.send(cy.session.joinRoom(annsRoomId));
+    pump(rooms, all);
+    CHECK(refusal(cy) == "that room is gone");
+    CHECK(tryRoom(ann, ownRoom("Ann's second")) == "(moved)");
+
+    // Leaving the server counts as leaving the room.
+    rooms.onDisconnect(2);
+    pump(rooms, all, 2 * static_cast<int>(sim::kTickRate) + 2);
+    CHECK_FALSE(rooms.findRoom("Bo's"));
+    CHECK(rooms.findRoom("Ann's second"));
+}
+
+TEST_CASE("A server can keep players from opening rooms")
+{
+    std::string error;
+    ServerConfig config;
+    config.playerRooms.enabled = false;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(config, &error), error);
+    Player ann(rooms, 1, hello("Ann"));
+    pump(rooms, {&ann});
+    ann.send(ann.session.createRoom(ownRoom("Ann's room")));
+    pump(rooms, {&ann});
+    CHECK(refusal(ann) == "this server doesn't let players open rooms");
+    CHECK(rooms.roomCount() == 1);
 }
