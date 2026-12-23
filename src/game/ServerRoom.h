@@ -92,6 +92,13 @@ public:
     [[nodiscard]] std::uint32_t tankOf(std::uint32_t clientId) const;
     // A client's build: the one its next spawn uses (for taking it to another room).
     [[nodiscard]] std::optional<sim::Loadout> loadoutOf(std::uint32_t clientId) const;
+    // The players in the room (loading or playing), for chat: their names and teams (-1: no tank yet).
+    struct Member {
+        std::uint32_t clientId = 0;
+        std::string name;
+        int team = -1;
+    };
+    [[nodiscard]] std::vector<Member> members() const;
 
 private:
     struct Client {

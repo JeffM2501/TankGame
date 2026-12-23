@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Version.h"
+#include "game/Chat.h"
 #include "game/Interest.h"
 #include "game/Protocol.h"
 #include "game/ServerRoom.h"
@@ -371,7 +372,7 @@ void Game::enterPlay()
             "Tab loadout screen, hold Q scoreboard, B score list, R crosshair mode, F1-F4 presets (scout, support, sniper, tank), "
             "F5-F7 light/medium/heavy, Esc menu");
     if (m_session)
-        TG_INFO("rooms: F8 room browser, F10 back to the lobby");
+        TG_INFO("rooms: F8 room browser, F10 back to the lobby; Enter chat (/help lists the commands)");
     if (!practice())
         TG_INFO("{} on '{}', {} team{}", sim::modeName(world().rules().mode), map.name, world().rules().teams,
                 world().rules().teams == 1 ? "" : "s");
@@ -752,6 +753,11 @@ void Game::handleEvent(const SDL_Event& event)
                                                                                               : sim::modeName(world().rules().mode),
                                                               world().map().name);
             m_ui.showGameMenu(where, m_session != nullptr, inLobby());
+        } else if (!event.key.repeat && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) {
+            if (m_session)
+                m_ui.openChat();
+            else
+                notify(ui::MessageKind::Info, "Chat needs a server");
         } else if (!event.key.repeat && event.key.key == SDLK_B) {
             m_sideList = !m_sideList;
         } else if (!event.key.repeat && event.key.key == SDLK_R) {
@@ -1172,6 +1178,153 @@ void Game::resetRoomView()
     m_reticleInvDistance = 0.0f;
 }
 
+namespace {
+
+std::string cssHex(const glm::vec3& c)
+{
+    const auto byte = [](float v) { return static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    return std::format("#{:02x}{:02x}{:02x}", byte(c.r), byte(c.g), byte(c.b));
+}
+
+// The first word of a chat command's arguments ("quoted names" kept whole), and the rest.
+std::pair<std::string, std::string> splitName(std::string_view args)
+{
+    while (!args.empty() && args.front() == ' ')
+        args.remove_prefix(1);
+    std::string name;
+    if (!args.empty() && args.front() == '"') {
+        const auto close = args.find('"', 1);
+        name = std::string(args.substr(1, close == std::string_view::npos ? std::string_view::npos : close - 1));
+        args = close == std::string_view::npos ? std::string_view{} : args.substr(close + 1);
+    } else {
+        const auto space = args.find(' ');
+        name = std::string(args.substr(0, space));
+        args = space == std::string_view::npos ? std::string_view{} : args.substr(space + 1);
+    }
+    while (!args.empty() && args.front() == ' ')
+        args.remove_prefix(1);
+    return {name, std::string(args)};
+}
+
+} // namespace
+
+bool Game::blocked(const std::string& name) const
+{
+    return std::any_of(m_settings.blockedNames.begin(), m_settings.blockedNames.end(),
+                       [&](const std::string& b) { return game::sameName(b, name); });
+}
+
+void Game::chatNote(const std::string& text)
+{
+    m_ui.pushChat("", "", text, "#93a0aa");
+}
+
+void Game::showChat(const net::ChatMessage& line)
+{
+    const bool mine = m_session && line.fromClient == m_session->welcome().clientId && line.fromClient != 0;
+    if (line.channel != net::ChatChannel::System && !mine) {
+        if (blocked(line.from))
+            return;
+        if (line.filtered && m_settings.hideFiltered)
+            return;
+    }
+    const bool teams = inGame() && world().rules().teams > 1;
+    const std::string whoColor =
+        teams && line.team != 255 ? cssHex(glm::mix(teamColor(line.team), glm::vec3(1.0f), 0.25f)) : std::string("#ffffff");
+    switch (line.channel) {
+    case net::ChatChannel::Room:
+        m_ui.pushChat(line.from + ":", whoColor, line.text, "#e8eef2");
+        break;
+    case net::ChatChannel::Team:
+        m_ui.pushChat("[Team] " + line.from + ":", whoColor, line.text, "#cfe6ff");
+        break;
+    case net::ChatChannel::Direct:
+        if (mine) {
+            m_ui.pushChat("To " + line.to + ":", "#d9a6ff", line.text, "#efdcff");
+            m_lastDirect = line.to;
+        } else {
+            m_ui.pushChat("From " + line.from + ":", "#d9a6ff", line.text, "#efdcff");
+            m_lastDirect = line.from;
+        }
+        break;
+    case net::ChatChannel::System:
+        if (line.from.empty())
+            m_ui.pushChat("", "", line.text, "#ffd98a");
+        else
+            m_ui.pushChat("[" + line.from + "]", "#ffcf5a", line.text, "#ffe7a8");
+        break;
+    }
+}
+
+void Game::submitChat(const std::string& typed)
+{
+    const std::string text = game::cleanText(typed, net::kMaxChatLength, net::kMaxChatBytes);
+    if (text.empty() || !m_session)
+        return;
+    const auto send = [&](net::ChatChannel channel, const std::string& body, const std::string& to = {}) {
+        if (body.empty())
+            return chatNote("Nothing to send");
+        m_transport->send(m_session->chatSend(channel, body, to), true);
+    };
+    if (text.front() != '/')
+        return send(net::ChatChannel::Room, text);
+    const auto space = text.find(' ');
+    std::string verb = text.substr(1, space == std::string::npos ? std::string::npos : space - 1);
+    std::transform(verb.begin(), verb.end(), verb.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const std::string args = space == std::string::npos ? std::string() : text.substr(space + 1);
+
+    if (verb == "t" || verb == "team")
+        return send(net::ChatChannel::Team, args);
+    if (verb == "r" || verb == "reply") {
+        if (m_lastDirect.empty())
+            return chatNote("No one to reply to yet");
+        return send(net::ChatChannel::Direct, args, m_lastDirect);
+    }
+    if (verb == "msg" || verb == "m" || verb == "w" || verb == "tell") {
+        const auto [name, body] = splitName(args);
+        if (name.empty())
+            return chatNote("/msg NAME text (names with spaces in quotes)");
+        return send(net::ChatChannel::Direct, body, name);
+    }
+    if (verb == "block" || verb == "unblock") {
+        const std::string name = splitName(args).first;
+        if (name.empty())
+            return chatNote("/" + verb + " NAME");
+        auto& list = m_settings.blockedNames;
+        if (verb == "block") {
+            if (!blocked(name))
+                list.push_back(name);
+            chatNote("Blocked " + name + ": their chat and messages are hidden (/unblock " + name + " to undo)");
+        } else {
+            const auto before = list.size();
+            std::erase_if(list, [&](const std::string& b) { return game::sameName(b, name); });
+            chatNote(list.size() < before ? "Unblocked " + name : name + " wasn't blocked");
+        }
+        saveSettings();
+        return;
+    }
+    if (verb == "blocks" || verb == "blocked") {
+        if (m_settings.blockedNames.empty())
+            return chatNote("You haven't blocked anyone");
+        std::string names;
+        for (const std::string& n : m_settings.blockedNames)
+            names += (names.empty() ? "" : ", ") + n;
+        return chatNote("Blocked: " + names);
+    }
+    if (verb == "filter") {
+        m_settings.hideFiltered = !m_settings.hideFiltered;
+        saveSettings();
+        return chatNote(m_settings.hideFiltered ? "Lines with filtered words are now hidden"
+                                                : "Filtered words now show as ***");
+    }
+    if (verb == "help" || verb == "?") {
+        chatNote("Enter: chat to the room. /t team, /msg NAME private message, /r reply,");
+        chatNote("/block NAME, /unblock NAME, /blocks, /filter (hide or show filtered lines)");
+        return;
+    }
+    chatNote("Unknown command /" + verb + " (/help lists them)");
+}
+
 bool Game::inLobby() const
 {
     return inGame() && world().rules().mode == sim::GameMode::Lobby;
@@ -1369,6 +1522,10 @@ bool Game::stepOnline(double elapsedSeconds)
     }
     for (const std::string& text : m_session->takeHudMessages())
         notify(ui::MessageKind::Info, text);
+    for (const net::ChatMessage& line : m_session->takeChat())
+        showChat(line);
+    if (const auto typed = m_ui.takeChatLine())
+        submitChat(*typed);
     if (m_session->roomChanges() != m_roomChangesSeen) {
         // A new room's Welcome: load it as we loaded the first one.
         m_roomChangesSeen = m_session->roomChanges();

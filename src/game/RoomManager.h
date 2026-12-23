@@ -44,6 +44,7 @@
 //   }
 // }
 
+#include "game/Chat.h"
 #include "game/ServerRoom.h"
 #include "sim/Defs.h"
 #include "sim/MapBinary.h"
@@ -186,6 +187,14 @@ public:
     [[nodiscard]] std::size_t playerCount() const;
     [[nodiscard]] std::uint64_t tickCount() const { return m_ticks; }
 
+    // Chat: the word filter (data/chat/filter.json, read by configure()) and
+    // the operator's console commands (help, players, say, kick, mute,
+    // unmute). Returns what to print.
+    [[nodiscard]] ChatFilter& chatFilter() { return m_filter; }
+    std::vector<std::string> command(std::string_view line);
+    // The name a client plays under (cleaned and made unique), or empty.
+    [[nodiscard]] std::string nameOf(std::uint32_t clientId) const;
+
 private:
     static constexpr std::size_t kNoRoom = static_cast<std::size_t>(-1);
     struct Client {
@@ -193,6 +202,8 @@ private:
         net::Hello hello;           // as it first said it (the build is refreshed on each move)
         bool subscribed = false;    // to room list changes
         std::optional<net::RoomList> lastList;
+        RateLimiter chat;                // messages per second, kept across rooms
+        std::uint64_t mutedUntil = 0;    // tick; UINT64_MAX until unmuted
     };
 
     void handleRoomPacket(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes);
@@ -204,6 +215,14 @@ private:
     void moveClient(std::uint32_t clientId, Client& client, std::size_t to);
     void refuse(std::uint32_t clientId, std::uint32_t roomId, const std::string& reason);
     void sendList(std::uint32_t clientId, Client& client, bool onlyIfChanged);
+    void handleChat(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes);
+    void sendChat(std::uint32_t clientId, const net::ChatMessage& message);
+    void tellClient(std::uint32_t clientId, const std::string& text); // a system line to one client
+    void announce(std::size_t room, const std::string& text, std::uint32_t except = 0);
+    // A unique, clean, filtered name for a newcomer.
+    [[nodiscard]] std::string chooseName(std::uint32_t clientId, const std::string& asked) const;
+    // A client by "#id" or by name (any case); 0 if none.
+    [[nodiscard]] std::uint32_t findClient(std::string_view nameOrId) const;
     [[nodiscard]] std::size_t indexOf(std::uint32_t roomId) const;
 
     const sim::Defs& m_defs;
@@ -214,7 +233,8 @@ private:
     std::map<std::uint32_t, Client> m_clients;
     PlayerRoomRules m_playerRules;
     std::uint32_t m_nextRoomId = 1;
-    std::vector<OutgoingPacket> m_outgoing;          // the manager's own (rejections)
+    std::vector<OutgoingPacket> m_outgoing;          // the manager's own (rejections, chat)
+    ChatFilter m_filter;
     std::uint64_t m_ticks = 0;
     WorkerPool m_pool;
 

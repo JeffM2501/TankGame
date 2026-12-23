@@ -10,6 +10,9 @@
 #include "sim/SimConfig.h"
 
 #include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <limits>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -241,6 +244,14 @@ bool RoomManager::configure(const ServerConfig& config, std::string* error)
 {
     m_contentBytesPerSecond = config.contentBytesPerSecond;
     m_playerRules = config.playerRooms;
+    const auto filterFile = m_dataDir / "chat" / "filter.json";
+    std::error_code exists;
+    if (std::filesystem::exists(filterFile, exists)) {
+        if (!m_filter.load(filterFile, error))
+            return false;
+    } else {
+        TG_WARN("no {}: chat is not filtered", filterFile.generic_string());
+    }
     if (m_playerRules.maps.empty()) { // every map that ships
         std::error_code ec;
         for (const auto& entry : std::filesystem::directory_iterator(m_dataDir / "maps", ec))
@@ -390,8 +401,10 @@ void RoomManager::onDisconnect(std::uint32_t clientId)
     const auto it = m_clients.find(clientId);
     if (it == m_clients.end())
         return;
-    if (it->second.room != kNoRoom)
+    if (it->second.room != kNoRoom) {
         m_rooms[it->second.room]->room().onDisconnect(clientId);
+        announce(it->second.room, it->second.hello.playerName + " left the server");
+    }
     m_clients.erase(it);
 }
 
@@ -606,10 +619,12 @@ void RoomManager::moveClient(std::uint32_t clientId, Client& client, std::size_t
     result.roomId = target.id();
     m_outgoing.push_back({clientId, net::encode(result), true, false});
     from.room().onDisconnect(clientId);
+    announce(client.room, client.hello.playerName + " left for " + target.name());
     // From here on it is as if the client had just connected to the new room.
     client.room = to;
     target.room().onConnect(clientId);
     target.room().onPacket(clientId, net::encode(client.hello));
+    announce(to, client.hello.playerName + " joined", clientId);
 }
 
 void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes)
@@ -625,6 +640,9 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
         case net::MessageType::LeaveRoom:
         case net::MessageType::CreateRoom:
             handleRoomPacket(clientId, client, bytes);
+            break;
+        case net::MessageType::ChatSend:
+            handleChat(clientId, client, bytes);
             break;
         default:
             m_rooms[client.room]->room().onPacket(clientId, bytes);
@@ -649,11 +667,250 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
     }
     // A malformed Hello goes to the landing room too, which refuses it.
     client.room = index;
-    if (hello)
-        client.hello = *hello;
     ServerRoom& room = m_rooms[index]->room();
     room.onConnect(clientId);
-    room.onPacket(clientId, bytes);
+    if (!hello) {
+        room.onPacket(clientId, bytes);
+        return;
+    }
+    client.hello = *hello;
+    client.hello.playerName = chooseName(clientId, hello->playerName);
+    room.onPacket(clientId, net::encode(client.hello));
+    const auto members = room.members();
+    if (std::any_of(members.begin(), members.end(), [&](const auto& m) { return m.clientId == clientId; }))
+        announce(index, client.hello.playerName + " joined", clientId);
+}
+
+std::string RoomManager::nameOf(std::uint32_t clientId) const
+{
+    const auto it = m_clients.find(clientId);
+    return it == m_clients.end() || it->second.room == kNoRoom ? std::string() : it->second.hello.playerName;
+}
+
+std::string RoomManager::chooseName(std::uint32_t clientId, const std::string& asked) const
+{
+    std::string name = cleanText(asked, net::kMaxPlayerNameLength, net::kMaxPlayerNameLength);
+    if (name.empty())
+        return name; // the room refuses it
+    if (m_filter.apply(name).filtered)
+        name = std::format("Player {}", clientId);
+    const auto taken = [&](const std::string& candidate) {
+        for (const auto& [id, c] : m_clients)
+            if (id != clientId && c.room != kNoRoom && sameName(c.hello.playerName, candidate))
+                return true;
+        return false;
+    };
+    const std::string base = name;
+    for (int n = 2; taken(name); ++n) {
+        const std::string suffix = std::format(" {}", n);
+        std::string stem = base.substr(0, net::kMaxPlayerNameLength - suffix.size());
+        while (!stem.empty() && (static_cast<unsigned char>(stem.back()) & 0xC0) == 0x80)
+            stem.pop_back(); // not half a character
+        if (!stem.empty() && static_cast<unsigned char>(stem.back()) >= 0xC0)
+            stem.pop_back();
+        name = cleanText(stem, net::kMaxPlayerNameLength, net::kMaxPlayerNameLength) + suffix;
+    }
+    return name;
+}
+
+void RoomManager::sendChat(std::uint32_t clientId, const net::ChatMessage& message)
+{
+    m_outgoing.push_back({clientId, net::encode(message), true, false});
+}
+
+void RoomManager::tellClient(std::uint32_t clientId, const std::string& text)
+{
+    net::ChatMessage line;
+    line.channel = net::ChatChannel::System;
+    line.text = text;
+    sendChat(clientId, line);
+}
+
+void RoomManager::announce(std::size_t room, const std::string& text, std::uint32_t except)
+{
+    if (room >= m_rooms.size())
+        return;
+    for (const ServerRoom::Member& m : m_rooms[room]->room().members())
+        if (m.clientId != except)
+            tellClient(m.clientId, text);
+}
+
+void RoomManager::handleChat(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes)
+{
+    const auto request = net::decodeChatSend(bytes);
+    if (!request)
+        return;
+    const std::string text = cleanText(request->text, net::kMaxChatLength, net::kMaxChatBytes);
+    if (text.empty())
+        return;
+    if (client.mutedUntil > m_ticks) {
+        if (client.mutedUntil == std::numeric_limits<std::uint64_t>::max())
+            return tellClient(clientId, "You are muted on this server");
+        const std::uint64_t perMinute = 60 * static_cast<std::uint64_t>(sim::kTickRate);
+        const auto minutes = (client.mutedUntil - m_ticks + perMinute - 1) / perMinute;
+        return tellClient(clientId, std::format("You are muted for {} more minute{}", minutes, minutes == 1 ? "" : "s"));
+    }
+    if (!client.chat.take(m_ticks))
+        return tellClient(clientId, "You're sending messages too quickly: wait a moment");
+
+    HostedRoom& hosted = *m_rooms[client.room];
+    const auto members = hosted.room().members();
+    const auto self = std::find_if(members.begin(), members.end(), [&](const auto& m) { return m.clientId == clientId; });
+    if (self == members.end())
+        return; // not in the room yet (refused)
+    const ChatFilter::Result filtered = m_filter.apply(text);
+    net::ChatMessage line;
+    line.channel = request->channel;
+    line.fromClient = clientId;
+    line.from = self->name;
+    line.team = self->team >= 0 ? static_cast<std::uint8_t>(self->team) : std::uint8_t{255};
+    line.text = filtered.text;
+    line.filtered = filtered.filtered;
+
+    switch (request->channel) {
+    case net::ChatChannel::Room:
+        for (const auto& m : members)
+            sendChat(m.clientId, line);
+        TG_INFO("[{}] {}: {}", hosted.name(), line.from, line.text);
+        break;
+    case net::ChatChannel::Team:
+        if (hosted.room().config().teams <= 1)
+            return tellClient(clientId, "This room has no teams: your message went nowhere");
+        if (self->team < 0)
+            return tellClient(clientId, "You're not on a team yet");
+        for (const auto& m : members)
+            if (m.team == self->team)
+                sendChat(m.clientId, line);
+        TG_INFO("[{}] ({}) {}: {}", hosted.name(), sim::teamName(self->team), line.from, line.text);
+        break;
+    case net::ChatChannel::Direct: {
+        const std::string to = cleanText(request->to, net::kMaxPlayerNameLength, net::kMaxPlayerNameLength);
+        const auto target =
+            std::find_if(members.begin(), members.end(), [&](const auto& m) { return sameName(m.name, to); });
+        if (target == members.end())
+            return tellClient(clientId, "No one named '" + to + "' in this room");
+        if (target->clientId == clientId)
+            return tellClient(clientId, "That's you");
+        line.to = target->name;
+        sendChat(target->clientId, line);
+        sendChat(clientId, line);
+        TG_INFO("[{}] {} -> {}: {}", hosted.name(), line.from, line.to, line.text);
+        break;
+    }
+    case net::ChatChannel::System:
+        break; // decodeChatSend refuses these
+    }
+}
+
+std::uint32_t RoomManager::findClient(std::string_view nameOrId) const
+{
+    if (nameOrId.size() > 1 && nameOrId.front() == '#') {
+        std::uint32_t id = 0;
+        const auto [ptr, ec] = std::from_chars(nameOrId.data() + 1, nameOrId.data() + nameOrId.size(), id);
+        if (ec == std::errc{} && ptr == nameOrId.data() + nameOrId.size() && m_clients.contains(id))
+            return id;
+        return 0;
+    }
+    for (const auto& [id, c] : m_clients)
+        if (c.room != kNoRoom && sameName(c.hello.playerName, nameOrId))
+            return id;
+    return 0;
+}
+
+std::vector<std::string> RoomManager::command(std::string_view line)
+{
+    // Words, with "quoted names" kept whole.
+    std::vector<std::string> words;
+    for (std::size_t i = 0; i < line.size();) {
+        while (i < line.size() && line[i] == ' ')
+            ++i;
+        if (i >= line.size())
+            break;
+        std::string word;
+        if (line[i] == '"') {
+            const auto close = line.find('"', i + 1);
+            word = std::string(line.substr(i + 1, close == std::string_view::npos ? std::string_view::npos : close - i - 1));
+            i = close == std::string_view::npos ? line.size() : close + 1;
+        } else {
+            const auto space = line.find(' ', i);
+            word = std::string(line.substr(i, space == std::string_view::npos ? std::string_view::npos : space - i));
+            i = space == std::string_view::npos ? line.size() : space;
+        }
+        words.push_back(std::move(word));
+    }
+    if (words.empty())
+        return {};
+    std::string verb = words[0];
+    std::transform(verb.begin(), verb.end(), verb.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const auto rest = [&](std::size_t from) {
+        std::string out;
+        for (std::size_t k = from; k < words.size(); ++k)
+            out += (k > from ? " " : "") + words[k];
+        return out;
+    };
+
+    if (verb == "help" || verb == "?")
+        return {"commands: players | say TEXT | kick NAME|#ID [REASON] | mute NAME|#ID [MINUTES] | unmute NAME|#ID | quit",
+                "names with spaces go in quotes: kick \"Some One\""};
+    if (verb == "players" || verb == "list") {
+        std::vector<std::string> out;
+        for (const auto& [id, c] : m_clients)
+            if (c.room != kNoRoom)
+                out.push_back(std::format("#{} {} in '{}'{}", id, c.hello.playerName, m_rooms[c.room]->name(),
+                                          c.mutedUntil > m_ticks ? " (muted)" : ""));
+        if (out.empty())
+            out.push_back("no players");
+        return out;
+    }
+    if (verb == "say") {
+        // The text as typed, not re-joined words.
+        const auto at = line.find_first_not_of(' ');
+        const std::string text = cleanText(line.substr(line.find(' ', at) == std::string_view::npos ? line.size()
+                                                                                                    : line.find(' ', at) + 1),
+                                           net::kMaxChatLength, net::kMaxChatBytes);
+        if (text.empty())
+            return {"say what?"};
+        net::ChatMessage msg;
+        msg.channel = net::ChatChannel::System;
+        msg.from = "Server";
+        msg.text = text;
+        for (const auto& [id, c] : m_clients)
+            if (c.room != kNoRoom)
+                sendChat(id, msg);
+        return {"[Server] " + text};
+    }
+    if (verb == "kick" || verb == "mute" || verb == "unmute") {
+        if (words.size() < 2)
+            return {verb + " whom?"};
+        const std::uint32_t id = findClient(words[1]);
+        if (id == 0)
+            return {"no player '" + words[1] + "' (players lists them)"};
+        Client& c = m_clients.at(id);
+        const std::string name = c.hello.playerName;
+        if (verb == "kick") {
+            const std::string reason = words.size() > 2 ? "kicked: " + rest(2) : "kicked by the server operator";
+            m_outgoing.push_back({id, net::encode(net::Reject{reason}), true, true});
+            return {"kicked " + name};
+        }
+        if (verb == "unmute") {
+            c.mutedUntil = 0;
+            tellClient(id, "You can chat again");
+            return {"unmuted " + name};
+        }
+        if (words.size() > 2) {
+            int minutes = 0;
+            const auto [ptr, ec] = std::from_chars(words[2].data(), words[2].data() + words[2].size(), minutes);
+            if (ec != std::errc{} || minutes <= 0)
+                return {"mute NAME [MINUTES]: minutes is a whole number"};
+            c.mutedUntil = m_ticks + static_cast<std::uint64_t>(minutes) * 60 * static_cast<std::uint64_t>(sim::kTickRate);
+            tellClient(id, std::format("You've been muted for {} minute{}", minutes, minutes == 1 ? "" : "s"));
+            return {std::format("muted {} for {} minute{}", name, minutes, minutes == 1 ? "" : "s")};
+        }
+        c.mutedUntil = std::numeric_limits<std::uint64_t>::max();
+        tellClient(id, "You've been muted on this server");
+        return {"muted " + name};
+    }
+    return {"unknown command '" + words[0] + "' (help lists them)"};
 }
 
 void RoomManager::tick()

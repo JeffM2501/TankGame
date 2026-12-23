@@ -2,7 +2,8 @@
 
 // What the client remembers between runs (settings.json beside the download
 // cache, in the user's app data folder): the name to play under, the
-// servers joined lately, the crosshair and the last offline game.
+// servers joined lately, the crosshair, the last offline game, and chat
+// choices (blocked players, filtered lines).
 
 #include <filesystem>
 #include <string>
@@ -17,6 +18,8 @@ struct ClientSettings {
     float reticleDistance = 50.0f;          // metres, for the fixed crosshair
     std::string offlineMap = "proving_ground";
     std::string offlineMode;                // "", ffa, tdm or ctf ("" = practice)
+    std::vector<std::string> blockedNames;  // chat and DMs from these players are hidden
+    bool hideFiltered = false;              // hide chat lines the server's filter masked (else show the ***)
 
     bool operator==(const ClientSettings&) const = default;
 };

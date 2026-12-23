@@ -529,6 +529,8 @@ TEST_CASE("Client settings remember the name, servers and crosshair")
     s.reticleDistance = 80.0f;
     s.offlineMap = "twin_bases";
     s.offlineMode = "ctf";
+    s.blockedNames = {"Spammer", "Bot 3"};
+    s.hideFiltered = true;
     tg::game::rememberServer(s, "example.org");
     tg::game::rememberServer(s, "127.0.0.1:27650");
     tg::game::rememberServer(s, "example.org"); // back to the top, once

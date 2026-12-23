@@ -1,0 +1,9 @@
+{
+  "_comment": "Words the server masks in chat and player names. Whole words only, ignoring case, accents, look-alike letters and digits, repeated letters, and spaces or dots between single letters. A trailing * also matches longer words starting with it. Server operators should extend this list for their community and languages.",
+  "words": [
+    "arse", "arsehole", "ass", "asshole*", "asshat", "bastard*", "bitch*", "bollocks", "bullshit*",
+    "cock", "cocks", "cocksucker*", "crap", "cunt*", "dick", "dicks", "dickhead*", "dipshit*",
+    "douche*", "fag", "fags", "faggot*", "fuck*", "motherfuck*", "piss", "pissed", "prick", "pricks",
+    "pussy", "pussies", "shit*", "slut*", "twat*", "wank*", "whore*"
+  ]
+}

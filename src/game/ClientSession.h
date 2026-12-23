@@ -92,6 +92,10 @@ public:
     std::optional<net::LoadoutResult> takeLoadoutResult() { return std::exchange(m_loadoutResult, std::nullopt); }
     // Messages the room's scripts showed this player, oldest first.
     std::vector<std::string> takeHudMessages() { return std::exchange(m_hudMessages, {}); }
+    // Chat lines from the server (kept across room changes), oldest first.
+    std::vector<net::ChatMessage> takeChat() { return std::exchange(m_chat, {}); }
+    [[nodiscard]] std::vector<std::uint8_t> chatSend(net::ChatChannel channel, const std::string& text,
+                                                     const std::string& to = {}) const;
 
     // Rooms (send reliably). The list arrives through roomList(); answers
     // to a move through takeRoomResult().
@@ -146,6 +150,7 @@ private:
     std::string m_rejectReason;
     std::optional<net::LoadoutResult> m_loadoutResult;
     std::vector<std::string> m_hudMessages;
+    std::vector<net::ChatMessage> m_chat;
     std::optional<net::RoomList> m_roomList;
     std::uint64_t m_roomListsReceived = 0;
     std::optional<net::RoomResult> m_roomResult;

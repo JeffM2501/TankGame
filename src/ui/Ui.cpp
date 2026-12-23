@@ -4,6 +4,7 @@
 #include "render/Renderer.h"
 
 #include <RmlUi/Core.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi_Platform_SDL.h>
 #include <RmlUi_Renderer_SDL_GPU.h>
 
@@ -64,6 +65,11 @@ struct ScriptRowModel {
     Rml::String id, name;
     bool selected = false;
 };
+struct ChatRow {
+    Rml::String who, whoColor, text, textColor;
+    float age = 0.0f;
+    float opacity = 1.0f;
+};
 struct MessageRow {
     Rml::String text;
     Rml::String kind; // info, good, bad
@@ -97,6 +103,9 @@ public:
 
 constexpr float kMessageLifetime = 6.0f;
 constexpr std::size_t kMaxMessages = 6;
+constexpr float kChatLifetime = 12.0f;
+constexpr std::size_t kMaxChatRows = 12;  // shown while the chat line is open
+constexpr std::size_t kChatRowsShown = 6; // otherwise, the newest ones, fading
 constexpr float kReferenceHeight = 720.0f; // 1 dp = 1 px at this height
 
 std::vector<OptionRow> toRows(const std::vector<game::LoadoutOption>& options)
@@ -132,6 +141,10 @@ struct Ui::Impl {
     Rml::ElementDocument* hudDoc = nullptr;
     Rml::ElementDocument* loadoutDoc = nullptr;
     Rml::ElementDocument* menuDoc = nullptr;
+    Rml::ElementDocument* chatDoc = nullptr;
+    std::vector<ChatRow> chat;
+    bool chatShowAll = false;
+    std::optional<std::string> chatLine;
     Rml::ElementDocument* gameMenuDoc = nullptr;
     Rml::ElementDocument* roomsDoc = nullptr;
     std::vector<UiAction> actions;
@@ -271,6 +284,16 @@ struct Ui::Impl {
         c.Bind("notice", &notice);
         c.Bind("hint", &hint);
         c.Bind("messages", &messages);
+        if (auto s = c.RegisterStruct<ChatRow>()) {
+            s.RegisterMember("who", &ChatRow::who);
+            s.RegisterMember("who_color", &ChatRow::whoColor);
+            s.RegisterMember("text", &ChatRow::text);
+            s.RegisterMember("text_color", &ChatRow::textColor);
+            s.RegisterMember("opacity", &ChatRow::opacity);
+        }
+        c.RegisterArray<std::vector<ChatRow>>();
+        c.Bind("chat", &chat);
+        c.Bind("chat_open", &chatShowAll);
         hudModel = c.GetModelHandle();
         return true;
     }
@@ -572,7 +595,8 @@ bool Ui::init(render::Renderer& renderer, const std::filesystem::path& dataDir, 
     m->menuDoc = m->context->LoadDocument((uiDir / "menu.rml").generic_string());
     m->gameMenuDoc = m->context->LoadDocument((uiDir / "gamemenu.rml").generic_string());
     m->roomsDoc = m->context->LoadDocument((uiDir / "rooms.rml").generic_string());
-    if (!m->hudDoc || !m->loadoutDoc || !m->menuDoc || !m->gameMenuDoc || !m->roomsDoc) {
+    m->chatDoc = m->context->LoadDocument((uiDir / "chat.rml").generic_string());
+    if (!m->hudDoc || !m->loadoutDoc || !m->menuDoc || !m->gameMenuDoc || !m->roomsDoc || !m->chatDoc) {
         *error = "cannot load the documents in data/ui/";
         return false;
     }
@@ -612,8 +636,16 @@ bool Ui::handleEvent(SDL_Event& event)
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
         // Esc closes the top screen: the loadout, the create form, the room
         // browser, the in-game menu (the main menu stays).
+        if (chatOpen() && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)) {
+            if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(m->chatDoc->GetElementById("line")))
+                m->chatLine = input->GetValue();
+            closeChat();
+            return true;
+        }
         if (event.key.key == SDLK_ESCAPE) {
-            if (loadoutOpen()) {
+            if (chatOpen()) {
+                closeChat();
+            } else if (loadoutOpen()) {
                 closeLoadout();
             } else if (roomsOpen() && m->creating) {
                 m->creating = false;
@@ -709,6 +741,15 @@ void Ui::update(float dt, const HudState& hud)
         msg.opacity = std::clamp((kMessageLifetime - msg.age) / 1.0f, 0.0f, 1.0f);
     }
     std::erase_if(m->messages, [](const MessageRow& msg) { return msg.age >= kMessageLifetime; });
+    // Chat lines stay in the list (the open chat line shows them all) and fade from view.
+    for (std::size_t i = 0; i < m->chat.size(); ++i) {
+        ChatRow& row = m->chat[i];
+        row.age += dt;
+        const bool recent = i + kChatRowsShown >= m->chat.size();
+        row.opacity = m->chatShowAll ? 1.0f
+                      : recent       ? std::clamp((kChatLifetime - row.age) / 2.0f, 0.0f, 1.0f)
+                                     : 0.0f;
+    }
     m->hudModel.DirtyAllVariables();
     m->context->Update();
 }
@@ -719,6 +760,54 @@ void Ui::pushMessage(std::string text, MessageKind kind)
     m->messages.push_back({std::move(text), k});
     if (m->messages.size() > kMaxMessages)
         m->messages.erase(m->messages.begin());
+}
+
+void Ui::pushChat(std::string who, std::string whoColor, std::string text, std::string textColor)
+{
+    // An empty colour isn't valid CSS: RmlUi would complain on every update.
+    if (whoColor.empty())
+        whoColor = "#ffffff";
+    if (textColor.empty())
+        textColor = "#e8eef2";
+    m->chat.push_back({std::move(who), std::move(whoColor), std::move(text), std::move(textColor)});
+    if (m->chat.size() > kMaxChatRows)
+        m->chat.erase(m->chat.begin());
+}
+
+void Ui::openChat(std::string prefill)
+{
+    if (!m->chatDoc)
+        return;
+    m->chatDoc->Show();
+    if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(m->chatDoc->GetElementById("line"))) {
+        input->SetValue(prefill);
+        input->Focus();
+        const int end = static_cast<int>(prefill.size());
+        input->SetSelectionRange(end, end);
+    }
+    m->chatShowAll = true;
+}
+
+void Ui::closeChat()
+{
+    if (!m->chatDoc)
+        return;
+    if (auto* input = dynamic_cast<Rml::ElementFormControlInput*>(m->chatDoc->GetElementById("line"))) {
+        input->SetValue("");
+        input->Blur();
+    }
+    m->chatDoc->Hide();
+    m->chatShowAll = false;
+}
+
+bool Ui::chatOpen() const
+{
+    return m->chatDoc && m->chatDoc->IsVisible();
+}
+
+std::optional<std::string> Ui::takeChatLine()
+{
+    return std::exchange(m->chatLine, std::nullopt);
 }
 
 void Ui::openLoadout(const sim::Loadout& current, std::string applyNote)
@@ -854,7 +943,7 @@ void Ui::setRoomProblem(std::string problem)
 
 bool Ui::overlayOpen() const
 {
-    return loadoutOpen() || mainMenuOpen() || gameMenuOpen() || roomsOpen();
+    return loadoutOpen() || mainMenuOpen() || gameMenuOpen() || roomsOpen() || chatOpen();
 }
 
 std::vector<UiAction> Ui::takeActions()

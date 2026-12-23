@@ -163,6 +163,23 @@ std::uint32_t ServerRoom::tankOf(std::uint32_t clientId) const
     return it == m_clients.end() ? 0 : it->second.tankId;
 }
 
+std::vector<ServerRoom::Member> ServerRoom::members() const
+{
+    std::vector<Member> out;
+    for (const auto& [id, client] : m_clients) {
+        if (!client.welcomed && !client.joined)
+            continue;
+        Member m;
+        m.clientId = id;
+        m.name = client.name;
+        if (client.joined)
+            if (const sim::Tank* tank = m_world.findTank(client.tankId))
+                m.team = tank->team;
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
 void ServerRoom::send(std::uint32_t clientId, std::vector<std::uint8_t> bytes, bool reliable, bool disconnect)
 {
     m_outgoing.push_back({clientId, std::move(bytes), reliable, disconnect});

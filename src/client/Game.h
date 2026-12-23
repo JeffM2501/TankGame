@@ -106,6 +106,11 @@ private:
     void openRooms();
     void refreshRoomBrowser();
     void sendCreateRoom(const ui::CreateRoomForm& form);
+    // Chat: a line from the server; a line typed in the chat box (text or a /command).
+    void showChat(const net::ChatMessage& line);
+    void submitChat(const std::string& typed);
+    void chatNote(const std::string& text); // a local line in the chat feed
+    [[nodiscard]] bool blocked(const std::string& name) const;
     // After a Welcome (the first, or a new room's): fetch the room's content,
     // check it, send Ready and wait for our tank.
     bool enterRoom(std::string* error);
@@ -188,6 +193,7 @@ private:
     std::uint64_t m_roomListsSeen = 0;
     std::string m_serverAddress; // as typed, for the menus and the recent list
     std::string m_dropReason;    // why stepOnline() gave up
+    std::string m_lastDirect;    // who /r replies to
     game::ClientSettings m_settings;
     std::filesystem::path m_settingsFile;
     std::map<int, render::MeshId> m_groundMeshes; // by size, so revisiting a map reuses its ground

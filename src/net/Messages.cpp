@@ -600,4 +600,60 @@ std::optional<InputMessage> decodeInput(std::span<const std::uint8_t> packet)
     return finish(in, std::move(msg));
 }
 
+std::vector<std::uint8_t> encode(const ChatSend& msg)
+{
+    BinaryWriter out = begin(MessageType::ChatSend);
+    out.writeU8(static_cast<std::uint8_t>(msg.channel));
+    out.writeString(msg.to.substr(0, kMaxPlayerNameLength));
+    out.writeString(msg.text.substr(0, kMaxChatBytes));
+    return out.data();
+}
+
+std::optional<ChatSend> decodeChatSend(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::ChatSend))
+        return std::nullopt;
+    ChatSend msg;
+    const std::uint8_t channel = in.readU8();
+    if (channel > static_cast<std::uint8_t>(ChatChannel::Direct))
+        return std::nullopt; // clients can't send system lines
+    msg.channel = static_cast<ChatChannel>(channel);
+    msg.to = in.readString(kMaxPlayerNameLength);
+    msg.text = in.readString(kMaxChatBytes);
+    return finish(in, std::move(msg));
+}
+
+std::vector<std::uint8_t> encode(const ChatMessage& msg)
+{
+    BinaryWriter out = begin(MessageType::ChatMessage);
+    out.writeU8(static_cast<std::uint8_t>(msg.channel));
+    out.writeU32(msg.fromClient);
+    out.writeString(msg.from.substr(0, kMaxPlayerNameLength));
+    out.writeString(msg.to.substr(0, kMaxPlayerNameLength));
+    out.writeU8(msg.team);
+    out.writeString(msg.text.substr(0, kMaxChatBytes));
+    out.writeBool(msg.filtered);
+    return out.data();
+}
+
+std::optional<ChatMessage> decodeChatMessage(std::span<const std::uint8_t> packet)
+{
+    BinaryReader in(packet);
+    if (!readHeader(in, MessageType::ChatMessage))
+        return std::nullopt;
+    ChatMessage msg;
+    const std::uint8_t channel = in.readU8();
+    if (channel > static_cast<std::uint8_t>(ChatChannel::System))
+        return std::nullopt;
+    msg.channel = static_cast<ChatChannel>(channel);
+    msg.fromClient = in.readU32();
+    msg.from = in.readString(kMaxPlayerNameLength);
+    msg.to = in.readString(kMaxPlayerNameLength);
+    msg.team = in.readU8();
+    msg.text = in.readString(kMaxChatBytes);
+    msg.filtered = in.readBool();
+    return finish(in, std::move(msg));
+}
+
 } // namespace tg::net

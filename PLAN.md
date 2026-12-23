@@ -785,7 +785,7 @@ ownership (Phase 9: until then a player room has no owner controls),
 spectating, passwords on rooms, and server lists across servers (the
 central service, Phase 9).
 
-**Phase 9 — Identity, chat and social** (the system and the sign-in and join flows are described in `docs/CENTRAL_SERVICES.md`)
+**Phase 9 — Identity, chat and social** (planned in detail below; the system and the sign-in and join flows are described in `docs/CENTRAL_SERVICES.md`)
 - OAuth (Google/GitHub). Desktop uses a loopback-redirect browser flow; web uses the standard redirect.
 - **Decided: a central service** for accounts/identity, the server list, friends, cross-server chat and seasons. Game servers authenticate to it and verify player tokens through it. It will be self-hosted on its own Linux VPS, separate from the game servers; the leading stack candidate is C# / ASP.NET Core with PostgreSQL (see §5).
 - **HTTPS only for the central service**: every client and game-server call uses HTTPS (WSS for live connections), with certificates always verified. A reverse proxy (e.g. Caddy) obtains and renews the certificate. The client and server need a vendored HTTPS/TLS library.
@@ -843,6 +843,159 @@ any breach, and quick recovery. All of these come before a public launch:
 - **Testing**: AI-assisted attacks on our own staging copy, then an outside
   human review of sign-in, tickets and the encryption handshake.
 
+*Decisions (Phase 9 planning):* chat comes first, on game servers alone
+(local no-auth servers are enough to build and test it), then encrypted game
+traffic, then the central service. The central service is **C# / ASP.NET
+Core with PostgreSQL** in Linux Docker containers (Nakama was the
+alternative: less code, but its accounts and sessions would have to be bent
+to fit the ticket design above). Game traffic is encrypted with
+**libsodium**; the client and game server reach the central service with
+**IXWebSocket over mbedTLS** (HTTPS and WSS from one library).
+
+*Rules:*
+- **The central service lives in this repo**, under `services/central/`
+  (the ASP.NET Core app, its tests and its Dockerfile), with a
+  `docker-compose` file that runs it and PostgreSQL for development under
+  WSL. The C++ game never links against it: they share only the HTTPS/WSS
+  API, written down in `docs/CENTRAL_SERVICES.md` as it's built.
+- **No-auth stays first-class.** Everything before milestone 3 works on a
+  server started with `--no-auth` (the default until milestone 4, then an
+  explicit option), and the tests, bots and `playtest.bat` keep using it.
+- **Identity comes from one place.** Until accounts exist, a player is their
+  connection and the name they chose; from milestone 4 a server takes the
+  account id and name from the join ticket only. Blocks, DM contacts and
+  mutes are keyed by account id once there is one.
+- **Text is untrusted everywhere.** Chat and names are UTF-8, length-capped,
+  stripped of control and invisible characters, rate-limited on the server,
+  and filtered by the server before they're relayed; clients filter again
+  for their own block lists.
+- **Secrets never enter the repo.** OAuth client secrets, the ticket-signing
+  key and server access keys come from files or environment variables named
+  in config; secret scanning runs in CI. Downloads (the .NET SDK, Docker
+  images, libsodium, IXWebSocket, mbedTLS) are asked for when a milestone
+  needs them.
+
+*Milestones:*
+1. ✅ **Chat on game servers**: room chat and team chat, relayed by the server
+   (protocol 14: `ChatSend` from the client; `ChatMessage` to clients with
+   the sender, channel and text; system lines such as joins, kills of note
+   and captures go the same way). DMs to anyone in the same room, by name
+   (the seasonal DM list across rooms comes with accounts). A word-list
+   profanity filter in `data/chat/` applied by the server, with a client
+   option to show filtered words as `***` or not at all. Per-player rate
+   limits and length caps. The client: Enter opens the chat line (`/t` team,
+   `/r` reply, `/msg NAME`), a fading chat feed beside the message feed, and
+   a local block list (by name until accounts) that hides a player's chat
+   and DMs. Server commands for operators on the console (`say`, `kick`,
+   `mute`). Tests: relay to the right players per channel, team chat stays
+   in the team, rate limits and caps, the filter (including spacing and
+   lookalike tricks), blocked players hidden, and DMs to unknown names
+   refused.
+   *Done:* protocol 14 adds `ChatSend` (room, team or direct, with the
+   recipient's name) and `ChatMessage` (channel, sender id and name,
+   recipient, team, text, and whether the filter masked anything). The
+   `RoomManager` handles chat, so a player's rate limit (five at once, then
+   one every 1.5 s) and mute follow them between rooms. Text from clients is
+   cleaned first (`game/Chat`): invalid UTF-8, control, invisible and bidi
+   characters dropped, spaces collapsed, at most two stacked accents, 200
+   characters. Player names get the same cleaning, are made unique on the
+   server ("Ann 2") and replaced if the filter catches them. The filter
+   (`data/chat/filter.json`, a starting English list for operators to
+   extend) matches whole words through case, accents, look-alike digits,
+   symbols, Cyrillic, Greek and fullwidth letters, repeated letters and
+   letters spelled out with spaces or dots, without catching words that
+   merely contain one ("class", "it's hit"); `word*` also catches longer
+   words. System lines announce joins, moves and leaves, refusals and the
+   operator's `say`; kills and captures stay in the message feed. The
+   server console takes `help`, `players`, `say`, `kick`, `mute [MINUTES]`,
+   `unmute` and `quit`. The client: Enter opens the chat line (`/t`, `/msg
+   NAME`, `/r`, `/block`, `/unblock`, `/blocks`, `/filter`, `/help`), the
+   chat feed fades after 12 s and shows the last 12 lines while typing, and
+   the block list and filter choice are kept in `settings.json`. Tests
+   cover the cleaning, the filter's catches and misses, the rate limit, the
+   messages' encoding, and a server run with room, team and direct chat,
+   refusals, the filter, the limit, names, operator commands and
+   announcements.
+2. **Encrypted game traffic**: every connection is encrypted and
+   authenticated with libsodium, in a layer under the existing messages.
+   Each server has a long-lived Ed25519 identity key (made on first start,
+   kept in a key file the server alone can read). The handshake: the
+   server first answers a connect with a stateless cookie the client must
+   echo, so no state is kept for spoofed addresses (ENet's intercept hook
+   sees the raw packets before a peer is set up); then an X25519 key
+   exchange, signed by the server's identity key; then per-direction
+   session keys, XChaCha20-Poly1305 with counter nonces, and a replay
+   window for unreliable packets. Handshakes that stall are dropped. The
+   client shows the server's key fingerprint; until milestone 4 it accepts
+   any key from a server it was pointed at by address ("local server, no
+   auth"), and remembers keys per address to warn if one changes. Measure
+   the CPU and bandwidth cost at 32 players against the load tests. Tests:
+   the handshake, tampered, replayed, reordered and truncated packets,
+   cookie checks, stalled handshakes, and the existing network tests
+   running over the encrypted layer; a fuzz target for the handshake and
+   every message decoder.
+3. **Central service and signing in**: the ASP.NET Core service with
+   PostgreSQL (migrations, health check, structured logs), behind Caddy in
+   the compose file. Sign-in with GitHub and Google through the loopback
+   browser flow with PKCE and `state`; short-lived access tokens and
+   rotating, revocable refresh tokens; display names (unique, checked for
+   lookalikes and the profanity list). The client vendors IXWebSocket and
+   mbedTLS, gets Sign in / Sign out on the main menu, and keeps the refresh
+   token in the OS credential store (Windows Credential Manager; libsecret
+   on Linux). A fake identity provider for tests and local development, so
+   neither needs real OAuth apps. Tests: the whole sign-in flow against the
+   fake provider, every refusal (bad state, reused code, wrong verifier,
+   expired or reused refresh token), and every endpoint signed out and as
+   the wrong user.
+4. **Servers, the server list and join tickets**: server access keys
+   (Ed25519, made on the server; the central service stores the public
+   half), applications from an account, approval and revocation with an
+   admin command-line tool (not on the public internet), and proof of
+   control of an address before listing (private and reserved ranges
+   refused). Signed heartbeats keep a server listed with its rooms and
+   player counts. Join tickets as `docs/CENTRAL_SERVICES.md` describes
+   them, signed with a rotatable ticket-signing key; the game server checks
+   all five things and takes the player's id and name from the ticket. Join
+   by address goes through the central service; `--no-auth` becomes an
+   explicit server option and "local server, no auth" an explicit client
+   choice. The main menu gets the server list (official and community
+   marked) beside the address box. Tests: each ticket check failing,
+   tickets for another server, revoked servers refused, heartbeats with bad
+   signatures, address proof, and a full sign-in, list, ticket and join run
+   against a local central service.
+5. **Friends and chat across rooms and servers**: friend requests,
+   presence (online, which server and room) and friends chat over a WSS
+   connection from the client to the central service, which enforces
+   friendship, blocks and rate limits; it works from the main menu too.
+   Blocks move to the account and apply everywhere. On game servers, the
+   seasonal DM list: you can DM any player on the server who has messaged
+   you this season, in any room. A friends panel and a DM window in the
+   client. Tests: friend flows, blocks in both directions, presence
+   updates, rate limits, and the seasonal list resetting at a season change.
+6. **Seasons, results and ranks**: seasons as fixed windows; game servers
+   report signed match results, accepted only for players who joined with a
+   valid ticket and only after plausibility checks (match length, scores,
+   player counts). Stats and a rank per season, a limit on the rank gained
+   through any one server, every result stored with its server, and
+   recalculation after a server is revoked. Stats and leaderboards in the
+   client. Tests: results accepted and refused, the per-server limit, and
+   recalculation.
+7. **Moderation and launch hardening**: reports from players, mutes and
+   bans (game servers learn of bans through heartbeat replies and drop
+   banned players), admin tools behind a passkey with an audit log, abuse
+   limits per account and per address (sign-ups, joins, friend requests,
+   chat, applications). Fuzzing with address and undefined-behaviour
+   sanitizers in CI for every message, the handshake and the map and model
+   parsers; dependency updates and secret scanning; encrypted off-site
+   backups with a tested restore; monitoring and alerts; the written plan
+   for a leaked key or a breach. Then attacks on our own staging copy and
+   an outside review of sign-in, tickets and the handshake before anything
+   goes public. Hosting (DDoS protection that passes WSS, UDP flood
+   filtering) is chosen here.
+
+*Not in Phase 9:* voice chat, clans, match history pages, a web site for
+accounts, and the web client (it waits for SDL's WebGPU backend).
+
 **Phase 10 — Integrated editor**
 - Map editor: place, transform and edit entities and prefabs; edit components; play-test.
 - Model inspector and setup: collision volumes, attachment points (turret, muzzle).
@@ -893,13 +1046,16 @@ Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accesso
 | Room creation (Phase 8) | Permanent rooms from the server config, plus temporary player rooms within what the config allows |
 | Client UI (Phase 8) | A main menu (connect, play offline, recent servers), room browser, create-room screen and leave room |
 | Hosting | Self-hosted Linux VPSes, deployed as Docker images. The central service and the game servers run on separate machines |
-| Central service stack | Leading candidate: C# / ASP.NET Core with PostgreSQL, in Linux Docker containers (the developer knows desktop C#). Final decision at Phase 9 |
+| Central service stack | C# / ASP.NET Core with PostgreSQL, in Linux Docker containers, in this repo under `services/central/` (confirmed at Phase 9 planning; Nakama was the alternative) |
 | Chat routing (Phase 9) | Game servers relay room chat and same-server DMs; cross-server friends chat goes directly between client and central service |
 | Community servers (Phase 9) | Allowed once approved by an admin; each must have its own revocable access key. Marked in the server list |
 | Join by address (Phase 9) | A shortcut: the central service validates the player and returns the server's current key and a join ticket. Only no-auth local servers skip it |
 | Local servers (Phase 9) | Can run with no auth by an explicit option, mostly for debugging: joined by address, unlisted, no season results |
 | Season ranks (Phase 9) | Results from official and approved community servers both count |
 | Security (Phase 9) | The requirements listed under Phase 9 must be met before the central service or community servers go public |
+| Phase 9 order | Chat on game servers first, then encrypted game traffic, then the central service (sign-in, tickets, friends, seasons, moderation) |
+| Game traffic crypto (Phase 9) | libsodium: Ed25519 server identity keys, X25519 key exchange, XChaCha20-Poly1305, under the existing messages on ENet |
+| HTTPS/WSS library (Phase 9) | IXWebSocket over mbedTLS, for the client and game server |
 | Encryption (Phase 9) | HTTPS/WSS for all central service traffic; client to game server traffic encrypted over ENet; short-lived join tickets instead of sending login tokens to game servers |
 | Pickups | Defeated tanks drop armor/ammo (drop rates drafted with the other stats). Maps can also place pickup spawners with per-spawner respawn timers |
 | Team / timeline | Solo developer (plus Claude), no deadline: phases are ordered, not dated |
@@ -912,7 +1068,5 @@ Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accesso
 3. Section numbering has two "2.2" sections.
 
 ## 5. Still open
-- Central service language/stack: C# / ASP.NET Core with PostgreSQL is the leading candidate; confirm at Phase 9, after a quick look at Nakama (a ready-made game backend) as the alternative.
-- HTTPS/TLS library for the client and game server: compare libcurl, IXWebSocket and mbedTLS at Phase 9 (vendoring, Windows + Linux; the client needs WebSocket support for friends chat).
 - Hosting providers: DDoS protection in front of the central service (it must pass WSS), and UDP flood filtering for game servers.
-- Game traffic encryption: the library (e.g. libsodium or Monocypher) and handshake, how it hooks into ENet, and its CPU and bandwidth cost at 32 players.
+- Game traffic encryption: libsodium is chosen and the handshake sketched in Phase 9 milestone 2; its CPU and bandwidth cost at 32 players is measured there.

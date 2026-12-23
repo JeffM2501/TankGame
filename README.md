@@ -99,6 +99,14 @@ empty for a minute. The config's `playerRooms` says what players may open (see
 parallel on worker threads, one per core less one by default (`--workers N`; 0
 ticks them in turn on the network thread). Log lines from
 a room start with its name.
+
+Players chat with Enter: to the room, or `/t` to the team, `/msg NAME` (or `/msg
+"Two Words"`) to one player in the room and `/r` to reply. `/block NAME` hides a
+player's chat (kept in the settings file), and `/filter` hides lines with filtered
+words instead of showing `***`. The server cleans, caps, rate-limits and filters
+chat and names (the word list is `data/chat/filter.json`). The server console
+takes operator commands: `players`, `say TEXT`, `kick NAME|#ID [REASON]`, `mute
+NAME|#ID [MINUTES]`, `unmute NAME|#ID` and `quit` (`help` lists them).
 `--map` takes a name in `data/maps/`, a `.json` map (compiled at start-up) or a
 `.tgmap` compiled by `mapc`. Clients don't need the server's map or props: on
 joining they get a manifest (the compiled map and its models, by hash), use
@@ -172,6 +180,7 @@ snapshot stats and the size of the last prediction correction.
 | R | Crosshair: on what the barrel hits, or fixed at a distance along it (`--reticle hit\|fixed\|fixed:METRES` picks the start; fixed is 50 m unless given) |
 | F1–F4 | Switch to the Scout, Support, Sniper or Tank preset |
 | F5–F7 | Switch to the Light, Medium or Heavy starter build |
+| Enter | Online: chat (`/help` lists the commands; Enter sends, Esc cancels) |
 | F8 / F10 | Online: room browser / back to the lobby |
 | Esc | Menu: resume, rooms, loadout, leave room, disconnect, quit (Esc again resumes) |
 

@@ -1,0 +1,24 @@
+<rml>
+<head>
+    <title>Chat</title>
+    <link type="text/rcss" href="base.rcss"/>
+    <style>
+        body { pointer-events: none; }
+        #box {
+            position: absolute; left: 20dp; bottom: 200dp; width: 460dp;
+            padding: 4dp 6dp; background-color: #0d141ae6; border-radius: 4dp;
+            display: flex; align-items: center; pointer-events: auto;
+        }
+        #box .label { font-size: 13dp; color: #93a0aa; margin-right: 6dp; }
+        #line { flex: 1; font-size: 14dp; }
+        #help { position: absolute; left: 26dp; bottom: 180dp; font-size: 11dp; color: #93a0aacc; }
+    </style>
+</head>
+<body>
+    <div id="box">
+        <span class="label">Say</span>
+        <input id="line" type="text" maxlength="200"/>
+    </div>
+    <div id="help">Enter sends, Esc cancels. /t team, /msg NAME private, /r reply, /block NAME, /help</div>
+</body>
+</rml>

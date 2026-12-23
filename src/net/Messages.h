@@ -33,6 +33,8 @@ enum class MessageType : std::uint8_t {
     LeaveRoom = 17,       // client -> server, reliable: back to the lobby
     RoomResult = 18,      // server -> client, reliable: moving (a Welcome follows) or refused
     CreateRoom = 19,      // client -> server, reliable: open a player room and move me there
+    ChatSend = 20,        // client -> server, reliable: a chat line for the room, the team or one player
+    ChatMessage = 21,     // server -> client, reliable: a chat line (or a system line) to show
 };
 
 // A tank build as part ids (validated by the server against the game data).
@@ -251,6 +253,36 @@ inline constexpr std::size_t kMaxRoomNameLength = 32; // bytes
 inline constexpr std::size_t kMaxInputFramesPerMessage = 8;
 inline constexpr std::size_t kMaxPassives = 8;
 
+// Chat. The server cleans, caps and filters the text before relaying it.
+enum class ChatChannel : std::uint8_t {
+    Room = 0,   // everyone in the room
+    Team = 1,   // your team in the room
+    Direct = 2, // one player in the room, by name
+    System = 3, // from the server: joins, leaves, refusals, the operator (server -> client only)
+};
+inline constexpr std::size_t kMaxChatLength = 200;      // code points, after cleaning
+inline constexpr std::size_t kMaxChatBytes = 4 * kMaxChatLength;
+
+struct ChatSend {
+    ChatChannel channel = ChatChannel::Room;
+    std::string to; // Direct: the player's name
+    std::string text;
+
+    bool operator==(const ChatSend&) const = default;
+};
+
+struct ChatMessage {
+    ChatChannel channel = ChatChannel::Room;
+    std::uint32_t fromClient = 0; // 0: the server
+    std::string from;             // the sender's name (System: empty, or "Server" for the operator)
+    std::string to;               // Direct: the recipient's name
+    std::uint8_t team = 255;      // the sender's team (255: none)
+    std::string text;
+    bool filtered = false;        // the filter masked something in it
+
+    bool operator==(const ChatMessage&) const = default;
+};
+
 std::optional<MessageType> peekType(std::span<const std::uint8_t> packet);
 
 std::vector<std::uint8_t> encode(const Hello& msg);
@@ -291,5 +323,9 @@ std::optional<JoinRoom> decodeJoinRoom(std::span<const std::uint8_t> packet);
 std::optional<LeaveRoom> decodeLeaveRoom(std::span<const std::uint8_t> packet);
 std::optional<RoomResult> decodeRoomResult(std::span<const std::uint8_t> packet);
 std::optional<CreateRoom> decodeCreateRoom(std::span<const std::uint8_t> packet);
+std::vector<std::uint8_t> encode(const ChatSend& msg);
+std::optional<ChatSend> decodeChatSend(std::span<const std::uint8_t> packet);
+std::vector<std::uint8_t> encode(const ChatMessage& msg);
+std::optional<ChatMessage> decodeChatMessage(std::span<const std::uint8_t> packet);
 
 } // namespace tg::net

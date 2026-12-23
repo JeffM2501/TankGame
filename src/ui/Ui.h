@@ -170,6 +170,14 @@ public:
     void update(float dt, const HudState& hud);
 
     void pushMessage(std::string text, MessageKind kind = MessageKind::Info);
+    // The chat feed (lower left): who said it (coloured), then the text.
+    // Lines fade after a while; all recent ones show while the chat line is open.
+    void pushChat(std::string who, std::string whoColor, std::string text, std::string textColor);
+    // The chat line: Enter sends (takeChatLine() returns it), Esc cancels.
+    void openChat(std::string prefill = {});
+    void closeChat();
+    [[nodiscard]] bool chatOpen() const;
+    std::optional<std::string> takeChatLine();
 
     // Loadout screen.
     void openLoadout(const sim::Loadout& current, std::string applyNote);

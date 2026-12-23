@@ -708,3 +708,161 @@ TEST_CASE("A room plays the same alone or beside busy rooms on worker threads")
     CHECK(shots > 0);
     CHECK(b.lastTickSeconds() > 0.0);
 }
+
+namespace {
+
+std::vector<net::ChatMessage> chatOf(Player& p)
+{
+    return p.session.takeChat();
+}
+
+std::vector<std::string> textsOf(Player& p)
+{
+    std::vector<std::string> out;
+    for (const auto& line : p.session.takeChat())
+        out.push_back(line.text);
+    return out;
+}
+
+bool saw(const std::vector<std::string>& lines, const std::string& text)
+{
+    return std::find(lines.begin(), lines.end(), text) != lines.end();
+}
+
+} // namespace
+
+TEST_CASE("Chat goes to the room, the team or one player, cleaned, filtered and limited")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(twoRooms(), &error), error);
+    HostedRoom& ctf = *rooms.findRoom("Twin Bases CTF");
+
+    Player ann(rooms, 1, hello("Ann", "Twin Bases CTF"));
+    Player bo(rooms, 2, hello("Bo", "Twin Bases CTF"));
+    Player cy(rooms, 3, hello("Cy", "Twin Bases CTF"));
+    Player di(rooms, 4, hello("Di", "Free for all"));
+    std::vector<Player*> all = {&ann, &bo, &cy, &di};
+    pump(rooms, all, 2);
+    REQUIRE(ann.session.state() == ClientSession::State::Playing);
+    CHECK(saw(textsOf(ann), "Cy joined")); // joins are announced to the room
+    CHECK(textsOf(di).empty());            // and nowhere else
+    textsOf(bo);
+    textsOf(cy);
+
+    // Names are cleaned, made unique and filtered.
+    Player ann2(rooms, 5, hello("  ANN\xe2\x80\x8b "));
+    Player rude(rooms, 6, hello("fuckface"));
+    all.push_back(&ann2);
+    all.push_back(&rude);
+    pump(rooms, all);
+    CHECK(rooms.nameOf(5) == "ANN 2");
+    CHECK(rooms.nameOf(6) == "Player 6");
+
+    // The room: everyone in it, nobody outside it.
+    ann.send(ann.session.chatSend(net::ChatChannel::Room, "  hello\x1b  room  "));
+    pump(rooms, all);
+    for (Player* p : {&ann, &bo, &cy}) {
+        const auto lines = chatOf(*p);
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0].channel == net::ChatChannel::Room);
+        CHECK(lines[0].from == "Ann");
+        CHECK(lines[0].fromClient == 1);
+        CHECK(lines[0].text == "hello room");
+        CHECK_FALSE(lines[0].filtered);
+    }
+    CHECK(chatOf(di).empty());
+
+    // The team: only Ann's team.
+    const auto teamOf = [&](std::uint32_t id) { return ctf.room().world().findTank(ctf.room().tankOf(id))->team; };
+    ann.send(ann.session.chatSend(net::ChatChannel::Team, "flag is open"));
+    pump(rooms, all);
+    for (Player* p : {&ann, &bo, &cy}) {
+        const bool sameTeam = teamOf(p->id) == teamOf(1);
+        const auto lines = chatOf(*p);
+        CHECK(lines.size() == (sameTeam ? 1u : 0u));
+        if (!lines.empty()) {
+            CHECK(lines[0].channel == net::ChatChannel::Team);
+            CHECK(lines[0].team == teamOf(1));
+        }
+    }
+    // A room without teams says so.
+    di.send(di.session.chatSend(net::ChatChannel::Team, "anyone?"));
+    pump(rooms, all);
+    CHECK(textsOf(di) == std::vector<std::string>{"This room has no teams: your message went nowhere"});
+
+    // One player, by name in any case, with a copy to the sender.
+    ann.send(ann.session.chatSend(net::ChatChannel::Direct, "psst", "cY"));
+    pump(rooms, all);
+    for (Player* p : {&ann, &cy}) {
+        const auto lines = chatOf(*p);
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0].channel == net::ChatChannel::Direct);
+        CHECK(lines[0].from == "Ann");
+        CHECK(lines[0].to == "Cy");
+        CHECK(lines[0].text == "psst");
+    }
+    CHECK(chatOf(bo).empty());
+    ann.send(ann.session.chatSend(net::ChatChannel::Direct, "hi", "Di")); // in another room
+    pump(rooms, all);
+    CHECK(textsOf(ann) == std::vector<std::string>{"No one named 'Di' in this room"});
+    CHECK(chatOf(di).empty());
+
+    // The filter masks words and marks the line.
+    bo.send(bo.session.chatSend(net::ChatChannel::Room, "what the fuck"));
+    pump(rooms, all);
+    const auto filtered = chatOf(cy);
+    REQUIRE(filtered.size() == 1);
+    CHECK(filtered[0].text == "what the ****");
+    CHECK(filtered[0].filtered);
+    textsOf(ann);
+    textsOf(bo);
+
+    // Five at once, then one every second and a half.
+    for (int i = 0; i < 7; ++i)
+        cy.send(cy.session.chatSend(net::ChatChannel::Room, "spam " + std::to_string(i)));
+    pump(rooms, all);
+    const auto spam = textsOf(bo);
+    CHECK(spam.size() == 5);
+    const auto told = textsOf(cy);
+    CHECK(std::count(told.begin(), told.end(), "You're sending messages too quickly: wait a moment") == 2);
+    textsOf(ann);
+
+    // The operator: say, mute, unmute, kick.
+    for (Player* p : all)
+        textsOf(*p);
+    CHECK(rooms.command("say  Server restarting soon ") == std::vector<std::string>{"[Server] Server restarting soon"});
+    pump(rooms, all);
+    for (Player* p : all) {
+        const auto lines = chatOf(*p);
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0].channel == net::ChatChannel::System);
+        CHECK(lines[0].from == "Server");
+        CHECK(lines[0].text == "Server restarting soon");
+    }
+    CHECK(rooms.command("mute bo 2") == std::vector<std::string>{"muted Bo for 2 minutes"});
+    bo.send(bo.session.chatSend(net::ChatChannel::Room, "let me talk"));
+    pump(rooms, all);
+    CHECK(textsOf(bo) == std::vector<std::string>{"You've been muted for 2 minutes", "You are muted for 2 more minutes"});
+    CHECK(chatOf(ann).empty());
+    CHECK(rooms.command("unmute #2") == std::vector<std::string>{"unmuted Bo"});
+    CHECK(rooms.command("kick \"Nobody Here\"") == std::vector<std::string>{"no player 'Nobody Here' (players lists them)"});
+    CHECK(rooms.command("frobnicate").front().starts_with("unknown command"));
+    const auto list = rooms.command("players");
+    CHECK(list.size() == 6);
+    CHECK(rooms.command("kick Di too loud") == std::vector<std::string>{"kicked Di"});
+    bool kicked = false;
+    for (const auto& p : rooms.takeOutgoing())
+        if (p.clientId == 4 && p.disconnectAfter && net::peekType(p.bytes) == net::MessageType::Reject)
+            kicked = net::decodeReject(p.bytes)->reason == "kicked: too loud";
+    CHECK(kicked);
+
+    // Leaving is announced too.
+    textsOf(ann);
+    cy.send(cy.session.leaveRoom());
+    pump(rooms, all);
+    CHECK(saw(textsOf(ann), "Cy left for Lobby"));
+    rooms.onDisconnect(2);
+    pump(rooms, all);
+    CHECK(saw(textsOf(ann), "Bo left the server"));
+}

@@ -42,8 +42,9 @@ flowchart LR
 | **Game servers** | Run the rooms and matches, relay their own chat, report results. On separate machines from the central service |
 | **Game client** | Signs in, gets tickets, plays |
 
-The leading candidate for the stack is C# / ASP.NET Core with PostgreSQL, in
-Linux Docker containers. It is confirmed at Phase 9.
+The stack is C# / ASP.NET Core with PostgreSQL, in Linux Docker containers,
+kept in this repo under `services/central/`. The client and game server reach
+it with IXWebSocket over mbedTLS; game traffic is encrypted with libsodium.
 
 ### Who trusts whom
 
@@ -249,9 +250,7 @@ removed and ranks are recalculated.
 
 ## Still open
 
-- Confirming the stack, after a quick look at Nakama as the alternative.
-- The HTTPS/TLS library for the client and game server.
-- The game traffic encryption library and the exact handshake.
+- The exact game traffic handshake (sketched in PLAN, Phase 9 milestone 2).
 - Hosting with DDoS protection that passes WSS, and UDP flood filtering for
   game servers.
 - Exact lifetimes for access and refresh tokens.

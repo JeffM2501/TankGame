@@ -27,6 +27,13 @@
             position: absolute; left: 0; right: 0; top: 40%; text-align: center;
             font-size: 22dp; font-weight: bold; color: #ffffff;
         }
+        /* Chat: lower left, above the panel. */
+        #chat { position: absolute; left: 20dp; bottom: 236dp; width: 460dp; }
+        .chatrow {
+            display: block; font-size: 14dp; margin-top: 2dp; padding: 2dp 6dp;
+            background-color: #0d141a99; border-radius: 3dp;
+        }
+        .chatrow .who { font-weight: bold; }
         #hint { position: absolute; right: 20dp; bottom: 20dp; font-size: 13dp; color: #c7d0d6cc; text-align: right; }
 
         /* Match bar: top centre. */
@@ -83,6 +90,12 @@
              data-style-opacity="m.opacity">{{ m.text }}</div>
     </div>
     <div id="notice" data-if="notice != ''">{{ notice }}</div>
+    <div id="chat">
+        <div data-for="c : chat" class="chatrow" data-if="c.opacity > 0" data-style-opacity="c.opacity">
+            <span class="who" data-if="c.who != ''" data-style-color="c.who_color">{{ c.who }}</span>
+            <span data-style-color="c.text_color">{{ c.text }}</span>
+        </div>
+    </div>
     <div id="panel" data-if="visible">
         <div data-for="w : weapons" class="row" data-class-unusable="!w.usable">
             <div class="label">{{ w.name }}</div>

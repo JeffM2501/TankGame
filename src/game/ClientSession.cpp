@@ -114,6 +114,10 @@ void ClientSession::onPacket(std::span<const std::uint8_t> bytes)
         if (auto message = net::decodeHudMessage(bytes); message && m_hudMessages.size() < 64)
             m_hudMessages.push_back(std::move(message->text));
         break;
+    case net::MessageType::ChatMessage:
+        if (auto message = net::decodeChatMessage(bytes); message && m_chat.size() < 256)
+            m_chat.push_back(std::move(*message));
+        break;
     default:
         break;
     }
@@ -127,6 +131,16 @@ std::vector<std::uint8_t> ClientSession::roomListRequest(bool subscribe) const
 std::vector<std::uint8_t> ClientSession::joinRoom(std::uint32_t roomId) const
 {
     return net::encode(net::JoinRoom{roomId});
+}
+
+std::vector<std::uint8_t> ClientSession::chatSend(net::ChatChannel channel, const std::string& text,
+                                                  const std::string& to) const
+{
+    net::ChatSend msg;
+    msg.channel = channel;
+    msg.to = to;
+    msg.text = text;
+    return net::encode(msg);
 }
 
 std::vector<std::uint8_t> ClientSession::leaveRoom() const

@@ -22,13 +22,32 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
+#include <iostream>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <string_view>
 #include <vector>
 
 namespace {
 
 std::atomic<bool> g_quit{false};
+
+// Lines typed at the server's console, read on a thread of their own.
+std::mutex g_consoleMutex;
+std::deque<std::string> g_consoleLines;
+
+void readConsole()
+{
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        const std::lock_guard lock(g_consoleMutex);
+        g_consoleLines.push_back(std::move(line));
+    }
+}
 
 void onSignal(int)
 {
@@ -247,6 +266,11 @@ int main(int argc, char** argv)
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 
+    // Operator commands typed at the console (help lists them). The thread
+    // blocks reading, so it is left to end with the process.
+    std::thread(readConsole).detach();
+    TG_INFO("type help for the console commands");
+
     tg::FixedTimestep clock(tg::sim::kTickRate);
     double last = tg::monotonicSeconds();
     std::vector<tg::net::TransportEvent> events;
@@ -268,6 +292,21 @@ int main(int argc, char** argv)
                 rooms.onPacket(ev.peerId, ev.bytes);
                 break;
             }
+        }
+
+        std::deque<std::string> typed;
+        {
+            const std::lock_guard lock(g_consoleMutex);
+            typed.swap(g_consoleLines);
+        }
+        for (const std::string& line : typed) {
+            const auto first = line.find_first_not_of(' ');
+            if (first != std::string::npos && (line.substr(first) == "quit" || line.substr(first) == "stop")) {
+                g_quit = true;
+                continue;
+            }
+            for (const std::string& out : rooms.command(line))
+                TG_INFO("> {}", out);
         }
 
         const double now = tg::monotonicSeconds();
