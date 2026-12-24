@@ -158,6 +158,13 @@ std::unique_ptr<HostedRoom> HostedRoom::build(const sim::Defs& defs, const std::
     if (!content)
         return fail(why);
     hosted->m_compiled = std::move(*compiled);
+    hosted->m_spec = spec;
+    hosted->m_mapFile = mapPath;
+    {
+        std::error_code ec;
+        hosted->m_mapTime = std::filesystem::last_write_time(mapPath, ec);
+        hosted->m_seenTime = hosted->m_mapTime;
+    }
     const sim::Map& map = hosted->m_compiled.map;
     lines.push_back(std::format("content: map {} bytes + {} model{}, {} KB in all, hash {}",
                                 hosted->m_compiled.bytes.size(), map.assets.size(), map.assets.size() == 1 ? "" : "s",
@@ -1097,7 +1104,7 @@ std::vector<std::string> RoomManager::command(std::string_view line)
     };
 
     if (verb == "help" || verb == "?")
-        return {"commands: players | say TEXT | kick NAME|#ID [REASON] | mute NAME|#ID [MINUTES] | unmute NAME|#ID | quit",
+        return {"commands: players | say TEXT | kick NAME|#ID [REASON] | mute NAME|#ID [MINUTES] | unmute NAME|#ID | reload [ROOM] | quit",
                 "names with spaces go in quotes: kick \"Some One\""};
     if (verb == "players" || verb == "list") {
         std::vector<std::string> out;
@@ -1125,6 +1132,25 @@ std::vector<std::string> RoomManager::command(std::string_view line)
             if (c.room != kNoRoom)
                 sendChat(id, msg);
         return {"[Server] " + text};
+    }
+    if (verb == "reload") {
+        // A room built again from its map file; with no name, where newcomers go.
+        std::size_t index = m_landing;
+        if (words.size() > 1) {
+            const HostedRoom* named = findRoom(rest(1));
+            if (!named)
+                return {"no room called '" + rest(1) + "'"};
+            for (std::size_t i = 0; i < m_rooms.size(); ++i)
+                if (m_rooms[i].get() == named)
+                    index = i;
+        }
+        if (index >= m_rooms.size())
+            return {"no room to reload"};
+        const std::string name = m_rooms[index]->name();
+        std::string error;
+        if (!reloadRoom(index, &error))
+            return {"'" + name + "' not reloaded: " + error};
+        return {"reloaded '" + name + "'"};
     }
     if (verb == "kick" || verb == "mute" || verb == "unmute") {
         if (words.size() < 2)
@@ -1160,9 +1186,83 @@ std::vector<std::string> RoomManager::command(std::string_view line)
     return {"unknown command '" + words[0] + "' (help lists them)"};
 }
 
+bool RoomManager::reloadRoom(std::size_t index, std::string* error)
+{
+    if (index >= m_rooms.size()) {
+        if (error)
+            *error = "no such room";
+        return false;
+    }
+    HostedRoom& old = *m_rooms[index];
+    std::error_code ec;
+    const auto time = std::filesystem::last_write_time(old.m_mapFile, ec);
+    old.m_mapTime = old.m_seenTime = time; // a failed build is tried again on the next save
+    auto hosted = HostedRoom::build(m_defs, m_dataDir, old.m_spec, m_contentBytesPerSecond, error);
+    if (!hosted)
+        return false;
+    hosted->m_id = m_nextRoomId++;
+    hosted->m_owner = old.m_owner;
+    hosted->m_mapTime = hosted->m_seenTime = time;
+
+    // Everyone in the old room leaves it (loadouts kept), the new one takes its
+    // place, and they join that as if they had moved rooms.
+    std::vector<std::uint32_t> moving;
+    for (auto& [id, client] : m_clients) {
+        if (client.room != index)
+            continue;
+        if (const auto loadout = old.room().loadoutOf(id))
+            client.hello.loadout = toWire(*loadout);
+        net::RoomResult result;
+        result.status = net::RoomResult::Status::Moving;
+        result.roomId = hosted->id();
+        m_outgoing.push_back({id, net::encode(result), true, false});
+        old.room().onDisconnect(id);
+        moving.push_back(id);
+    }
+    // What the old room still had to send goes first (it is about to go).
+    for (OutgoingPacket& p : old.room().takeOutgoing())
+        m_outgoing.push_back(std::move(p));
+    TG_INFO("[{}] reloaded from {} ({} player{} moved)", old.name(), old.m_mapFile.generic_string(), moving.size(),
+            moving.size() == 1 ? "" : "s");
+    for (const std::string& line : hosted->description())
+        TG_INFO("  {}", line);
+    m_rooms[index] = std::move(hosted);
+    for (const std::uint32_t id : moving) {
+        Client& client = m_clients.at(id);
+        m_rooms[index]->room().onConnect(id);
+        sendIdentity(id, client);
+        m_rooms[index]->room().onPacket(id, net::encode(client.hello));
+    }
+    announce(index, "the map was reloaded");
+    return true;
+}
+
+void RoomManager::reloadChangedMaps()
+{
+    for (std::size_t i = 0; i < m_rooms.size(); ++i) {
+        HostedRoom& r = *m_rooms[i];
+        if (!r.permanent() || r.m_mapFile.extension() != ".json")
+            continue;
+        std::error_code ec;
+        const auto time = std::filesystem::last_write_time(r.m_mapFile, ec);
+        if (ec || time == r.m_mapTime)
+            continue;
+        if (time != r.m_seenTime) { // still being written, perhaps: look again next time
+            r.m_seenTime = time;
+            continue;
+        }
+        std::string error;
+        if (!reloadRoom(i, &error))
+            TG_WARN("[{}] {} changed but does not load; the room carries on as it was: {}", r.name(),
+                    r.m_mapFile.generic_string(), error);
+    }
+}
+
 void RoomManager::tick()
 {
     openBuiltRooms(false);
+    if (m_watchMaps && m_ticks % static_cast<std::uint64_t>(sim::kTickRate / 2) == 0)
+        reloadChangedMaps();
     m_pool.run(m_rooms.size(), [this](std::size_t i) {
         HostedRoom& r = *m_rooms[i];
         const auto start = std::chrono::steady_clock::now();

@@ -20,6 +20,11 @@ void LogSink::sink_it_(const spdlog::details::log_msg& msg)
     line.text = std::format("{:02}:{:02}:{:02}  {}", local.tm_hour, local.tm_min, local.tm_sec,
                             std::string_view(msg.payload.data(), msg.payload.size()));
     line.level = msg.level >= spdlog::level::err ? "error" : msg.level == spdlog::level::warn ? "warn" : "info";
+    add(std::move(line));
+}
+
+void LogSink::add(LogLine line)
+{
     std::lock_guard lock(m_linesMutex);
     m_lines.push_back(std::move(line));
     if (m_lines.size() > kMaxLines)

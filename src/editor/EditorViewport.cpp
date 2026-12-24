@@ -219,6 +219,20 @@ void Editor::drawViewportToolbar()
     ImGui::SameLine();
     if (ImGui::Button("Whole map"))
         frameMap();
+    ImGui::SameLine(0.0f, 18.0f);
+    const bool playing = m_playTest && m_playTest->serverRunning();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.42f, 0.22f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.55f, 0.29f, 1.0f));
+    if (ImGui::Button(playing ? "Reload" : "Play"))
+        playTest();
+    ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        ImGui::SetTooltip(playing ? "Save: the play-test room reloads (F5)" : "Save and play on a local server (F5)");
+    if (playing) {
+        ImGui::SameLine();
+        if (ImGui::Button("Stop"))
+            stopPlayTest();
+    }
     ImGui::EndGroup();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
 }

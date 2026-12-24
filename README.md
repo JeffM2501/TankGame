@@ -51,7 +51,7 @@ server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--score-limit N] [--time-limit MINUTES]
        [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]
        [--script NAME|FILE]... [--content-rate KB/S] [--max-per-address N]
-       [--identity FILE] [--dm-contacts FILE] [-v]
+       [--identity FILE] [--dm-contacts FILE] [--watch-maps] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
        [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
@@ -66,7 +66,7 @@ scriptc --check SCRIPT... [--map MAP]  # check node-graph scripts (a name in dat
 scriptc --print SCRIPT             # list each event's chain as text
 scriptc --diagram SCRIPT [-o FILE] # draw a script as an HTML page
 scriptc --nodes [--json]           # list every node type (the scripting API)
-editor [MAP]                       # the map editor (a map or prefab .json; none starts a new map)
+editor [MAP]                       # the map editor (a map or prefab .json; none starts a new map); F5 play-tests
 tests                              # doctest unit tests
 ```
 

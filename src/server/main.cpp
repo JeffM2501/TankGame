@@ -86,6 +86,7 @@ struct Options {
     bool noAuth = false;             // no account service: anyone joins under any name
     std::string serverName = "TankGame Server"; // as listed
     std::string publicHost;          // where players reach this server; empty: the address the service sees
+    bool watchMaps = false;          // reload a room when its map file is saved (the editor's play-test)
     bool verbose = false;
 };
 
@@ -159,6 +160,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
             opt.lobbyMap = argv[++i];
         } else if (arg == "--script" && hasValue) {
             opt.scripts.push_back(argv[++i]);
+        } else if (arg == "--watch-maps") {
+            opt.watchMaps = true;
         } else if (arg == "--friendly-fire") {
             opt.friendlyFire = true;
         } else if (arg == "--sim-latency" && hasValue) {
@@ -203,6 +206,7 @@ int main(int argc, char** argv)
                    "              [--max-per-address N]   (connections from one IP address; default 8)\n"
                    "              [--identity FILE]   (the server's private key; made if missing; default server_identity.key)\n"
                    "              [--dm-contacts FILE]   (who may DM whom this season, with --central; default dm_contacts.json)\n"
+                   "              [--watch-maps]   (reload a room when its JSON map file is saved)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT] [-v]\n",
                    stderr);
         return 2;
@@ -274,6 +278,10 @@ int main(int argc, char** argv)
             TG_INFO("  {}", line);
     }
     TG_INFO("newcomers go to '{}'", config.landing.empty() ? tg::game::kLobbyName : config.landing);
+    if (opt.watchMaps) {
+        rooms.setWatchMaps(true);
+        TG_INFO("watching map files: a room reloads when its map is saved");
+    }
     const tg::game::PlayerRoomRules& playerRules = rooms.playerRules();
     if (playerRules.enabled)
         TG_INFO("players may open up to {} rooms ({} each) on {} map{}, up to {} bots; empty ones close after {:.0f} s",

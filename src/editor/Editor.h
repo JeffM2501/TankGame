@@ -16,6 +16,7 @@
 #include "edit/Scene.h"
 #include "edit/Validate.h"
 #include "editor/LogSink.h"
+#include "editor/PlayTest.h"
 #include "render/MapDraw.h"
 #include "render/Model.h"
 #include "render/Renderer.h"
@@ -119,6 +120,9 @@ private:
     void useFolders(); // where prefabs and models come from, for this document
     void scanAssets();
     void reloadAssets();
+    // Saves the map and plays it on a local server (PlayTest).
+    void playTest();
+    void stopPlayTest();
     [[nodiscard]] bool isPrefabDocument() const;
     [[nodiscard]] std::string documentTitle() const;
 
@@ -176,6 +180,7 @@ private:
     void drawInspector();
     void drawProblems();
     void drawLog();
+    void drawPlayTestPanel();
     void drawMakePrefabPopup();
     void inspectMap();
     void inspectEntity(std::size_t index);
@@ -249,6 +254,11 @@ private:
     std::mutex m_dialogMutex;
     std::vector<DialogResult> m_dialogResults;
     bool m_quit = false;
+
+    std::unique_ptr<PlayTest> m_playTest;
+    PlayTestSettings m_playSettings;
+    bool m_playAfterSave = false; // Play asked for a Save As first
+    bool m_logShows[3] = {true, true, true}; // editor, server, client lines
 };
 
 } // namespace tg::editor

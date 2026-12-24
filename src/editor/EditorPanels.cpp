@@ -100,6 +100,13 @@ void placeableSource(const char* kind, const std::string& name)
     }
 }
 
+std::string capitalisedWord(std::string s)
+{
+    if (!s.empty())
+        s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+
 const ImVec4 kTeamColors[] = {{0.95f, 0.35f, 0.32f, 1.0f}, {0.38f, 0.6f, 1.0f, 1.0f}, {0.4f, 0.85f, 0.4f, 1.0f},
                               {0.95f, 0.85f, 0.3f, 1.0f}};
 const char* const kTeamNames[] = {"Red", "Blue", "Green", "Yellow"};
@@ -663,19 +670,96 @@ void Editor::drawLog()
         ImGui::End();
         return;
     }
+    // Which lines: the editor's own, and the play-test server's and client's.
+    static const char* const kSources[] = {"editor", "server", "client"};
+    for (int s = 0; s < 3; ++s) {
+        if (s > 0)
+            ImGui::SameLine();
+        ImGui::Checkbox(capitalisedWord(kSources[s]).c_str(), &m_logShows[s]);
+    }
+    ImGui::Separator();
+    ImGui::BeginChild("##lines", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     if (m_log) {
         std::uint64_t serial = 0;
-        const auto lines = m_log->lines(&serial);
+        const auto all = m_log->lines(&serial);
+        std::vector<const LogLine*> lines;
+        lines.reserve(all.size());
+        for (const LogLine& l : all)
+            for (int s = 0; s < 3; ++s)
+                if (m_logShows[s] && l.source == kSources[s])
+                    lines.push_back(&l);
         const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2.0f;
-        for (const LogLine& l : lines) {
-            const ImVec4 color = l.level == "error"  ? ImVec4(1.0f, 0.48f, 0.42f, 1.0f)
-                                 : l.level == "warn" ? ImVec4(0.91f, 0.76f, 0.35f, 1.0f)
-                                                     : ImVec4(0.78f, 0.8f, 0.83f, 1.0f);
-            ImGui::TextColored(color, "%s", l.text.c_str());
-        }
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(lines.size()));
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                const LogLine& l = *lines[static_cast<std::size_t>(i)];
+                const ImVec4 color = l.level == "error"  ? ImVec4(1.0f, 0.48f, 0.42f, 1.0f)
+                                     : l.level == "warn" ? ImVec4(0.91f, 0.76f, 0.35f, 1.0f)
+                                     : l.source != "editor" ? ImVec4(0.62f, 0.74f, 0.86f, 1.0f)
+                                                            : ImVec4(0.78f, 0.8f, 0.83f, 1.0f);
+                ImGui::TextColored(color, "%s", l.text.c_str());
+            }
         if (atBottom)
             ImGui::SetScrollHereY(1.0f);
     }
+    ImGui::EndChild();
+    ImGui::End();
+}
+
+void Editor::drawPlayTestPanel()
+{
+    if (!ImGui::Begin("Play-test")) {
+        ImGui::End();
+        return;
+    }
+    const bool running = m_playTest && m_playTest->serverRunning();
+    ImGui::TextWrapped("Saves the map and plays it on a local server (no sign-in), with the game client joined. "
+                       "While it runs, every save reloads the room.");
+    if (beginGrid("##play")) {
+        static const char* const kModes[] = {"ffa", "tdm", "ctf"};
+        static const char* const kModeNames[] = {"Free for all", "Team deathmatch", "Capture the flag"};
+        int mode = 0;
+        for (int i = 0; i < 3; ++i)
+            if (m_playSettings.mode == kModes[i])
+                mode = i;
+        row("Mode");
+        if (ImGui::Combo("##mode", &mode, kModeNames, 3))
+            m_playSettings.mode = kModes[mode];
+        row("Teams");
+        ImGui::BeginDisabled(m_playSettings.mode == "ffa");
+        ImGui::SliderInt("##teams", &m_playSettings.teams, 2, 4);
+        ImGui::EndDisabled();
+        row("Bots");
+        ImGui::SliderInt("##bots", &m_playSettings.bots, 0, 15);
+        row("Bot skill");
+        static const char* const kSkills[] = {"easy", "normal", "hard"};
+        int skill = 1;
+        for (int i = 0; i < 3; ++i)
+            if (m_playSettings.botSkill == kSkills[i])
+                skill = i;
+        if (ImGui::Combo("##skill", &skill, kSkills, 3))
+            m_playSettings.botSkill = kSkills[skill];
+        row("Your name", "Blank: your user name.");
+        if (const auto name = textField("##name", m_playSettings.playerName, 31))
+            m_playSettings.playerName = *name;
+        row("Port", "The local server's UDP port.");
+        ImGui::InputInt("##port", &m_playSettings.port, 0);
+        m_playSettings.port = std::clamp(m_playSettings.port, 1024, 65535);
+        ImGui::EndTable();
+    }
+    if (ImGui::Button(running ? "Save and reload (F5)" : "Play (F5)"))
+        playTest();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!running);
+    if (ImGui::Button("Stop (Shift+F5)"))
+        stopPlayTest();
+    ImGui::EndDisabled();
+    if (running)
+        ImGui::TextDisabled("Changing the mode, teams, bots or port takes effect on Stop, then Play.");
+    if (m_playTest && !m_playTest->state().empty())
+        ImGui::TextColored(m_playTest->stateBad() ? ImVec4(1.0f, 0.48f, 0.42f, 1.0f) : ImVec4(0.48f, 0.89f, 0.58f, 1.0f),
+                           "%s", m_playTest->state().c_str());
     ImGui::End();
 }
 

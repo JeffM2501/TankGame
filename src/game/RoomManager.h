@@ -149,6 +149,10 @@ private:
     std::uint64_t m_emptyTicks = 0;
     double m_lastTickSeconds = 0.0;
     std::string m_name;
+    RoomSpec m_spec;                              // what it was built from (to build it again)
+    std::filesystem::path m_mapFile;              // the map file it loaded
+    std::filesystem::file_time_type m_mapTime{};  // that file's time when it was loaded
+    std::filesystem::file_time_type m_seenTime{}; // a newer time seen (reloaded once it holds still)
     sim::CompiledMap m_compiled;
     std::unique_ptr<ServerRoom> m_room;
     std::vector<std::string> m_description;
@@ -167,6 +171,14 @@ public:
     bool addRoom(const RoomSpec& spec, std::string* error);
     // Where clients whose Hello names no room go (by name; must exist).
     bool setLanding(const std::string& name);
+    // Builds a room again from its map file (and the same rules), and moves
+    // its players into the new one, loadouts kept: a map being edited is
+    // played as it is saved. False (and *error) if it won't build: the old
+    // room carries on.
+    bool reloadRoom(std::size_t index, std::string* error);
+    // Reload a server-config room whenever its JSON map file is saved (the
+    // editor's play-test). Checked twice a second, once the file holds still.
+    void setWatchMaps(bool watch) { m_watchMaps = watch; }
 
     // connectionKey: the client's exchange key (the transport's Connected
     // event carries it); join tickets must name it.
@@ -311,6 +323,9 @@ private:
     net::TicketChecker* m_tickets = nullptr;
     std::function<std::int64_t()> m_now;
     bool m_keysWanted = false;
+    bool m_watchMaps = false;
+
+    void reloadChangedMaps();
 };
 
 } // namespace tg::game

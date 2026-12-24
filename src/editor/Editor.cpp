@@ -67,6 +67,7 @@ Editor::Editor() = default;
 
 Editor::~Editor()
 {
+    m_playTest.reset(); // the play-test server and client go with the editor
     if (m_imguiReady) {
         m_renderer.setUiLayer({});
         ImGui_ImplSDLGPU3_Shutdown();
@@ -122,6 +123,7 @@ bool Editor::init(SDL_Window* window, const EditorOptions& options, std::shared_
         renderUi(cmd, target, w, h);
     });
 
+    m_playTest = std::make_unique<PlayTest>(m_log);
     m_shapes.create(m_renderer);
     m_ground = m_renderer.createMesh(render::makeGroundPlane(0.5f));
     if (options.file.empty() || !openFile(options.file))
@@ -218,6 +220,11 @@ void Editor::handleEvent(SDL_Event& event)
 bool Editor::frame(double dt)
 {
     takeDialogResults();
+    if (m_playTest) {
+        m_playTest->update();
+        if (const std::string why = m_playTest->takeFailure(); !why.empty())
+            setStatus("The play-test server stopped: " + why, true);
+    }
 
     ImGui_ImplSDLGPU3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
@@ -231,6 +238,7 @@ bool Editor::frame(double dt)
     drawInspector();
     drawProblems();
     drawLog();
+    drawPlayTestPanel();
     drawViewport();
     drawMakePrefabPopup();
     handleShortcuts();
@@ -267,6 +275,7 @@ void Editor::drawDockSpace()
         ImGui::DockBuilderDockWindow("Inspector", right);
         ImGui::DockBuilderDockWindow("Problems", bottom);
         ImGui::DockBuilderDockWindow("Log", bottom);
+        ImGui::DockBuilderDockWindow("Play-test", bottom);
         ImGui::DockBuilderDockWindow("Viewport", main);
         ImGui::DockBuilderFinish(dockspace);
         m_resetLayout = false;
@@ -296,7 +305,7 @@ void Editor::drawMenuBar()
         ImGui::Separator();
         if (ImGui::MenuItem("Back to the map", nullptr, false, !m_parked.empty()))
             backToMap();
-        if (ImGui::MenuItem("Reload prefabs and models", "F5"))
+        if (ImGui::MenuItem("Reload prefabs and models", "Ctrl+R"))
             reloadAssets();
         ImGui::Separator();
         if (ImGui::MenuItem("Quit"))
@@ -325,6 +334,13 @@ void Editor::drawMenuBar()
         ImGui::Separator();
         if (ImGui::MenuItem("Make prefab from selection...", nullptr, false, any && m_editingPrefab.empty()))
             m_openMakePrefab = true;
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Play")) {
+        if (ImGui::MenuItem("Play-test", "F5", false, m_editingPrefab.empty()))
+            playTest();
+        if (ImGui::MenuItem("Stop", "Shift+F5", false, m_playTest && m_playTest->serverRunning()))
+            stopPlayTest();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("View")) {
@@ -374,7 +390,16 @@ void Editor::handleShortcuts()
             m_selection.clear();
             for (const edit::DocJson& e : m_doc.entities())
                 m_selection.push_back(edit::describeEntity(e).id);
+        } else if (pressed(ImGuiKey_R)) {
+            reloadAssets();
         }
+        return;
+    }
+    if (pressed(ImGuiKey_F5)) {
+        if (shift)
+            stopPlayTest();
+        else
+            playTest();
         return;
     }
     if (m_cameraDrag == CameraDrag::Fly)
@@ -393,8 +418,6 @@ void Editor::handleShortcuts()
         frameSelection();
     else if (pressed(ImGuiKey_H))
         frameMap();
-    else if (pressed(ImGuiKey_F5))
-        reloadAssets();
     else if (pressed(ImGuiKey_Delete))
         deleteSelection();
     else if (pressed(ImGuiKey_Escape)) {
@@ -417,7 +440,8 @@ void Editor::takeDialogResults()
             std::filesystem::path file = r.path;
             if (file.extension() != ".json")
                 file += ".json";
-            saveFile(file);
+            if (saveFile(file) && std::exchange(m_playAfterSave, false))
+                playTest();
         } else {
             openFile(r.path);
         }
@@ -633,6 +657,54 @@ bool Editor::applyEdits(const std::string& label, const edit::Edits& edits, cons
     if (m_doc.apply(label, *edits, token) && token == 0)
         setStatus(capitalised(label));
     return true;
+}
+
+void Editor::playTest()
+{
+    if (!m_editingPrefab.empty() || isPrefabDocument()) {
+        setStatus("Play-test plays a map: go back to the map first", true);
+        return;
+    }
+    if (m_doc.path().empty()) {
+        setStatus("Save the map first: it plays once it is saved");
+        m_playAfterSave = true;
+        showSaveDialog();
+        return;
+    }
+    // The server would refuse a map mapc refuses: say so here.
+    rebuildScene();
+    m_checkedRevision = ~0ull;
+    if (m_sceneError.empty() && m_scene.valid())
+        m_problems = edit::checkDocument(m_doc, m_scene, "", m_modelDir, false);
+    m_checkedRevision = m_doc.revision();
+    if (!m_sceneError.empty() ||
+        std::any_of(m_problems.begin(), m_problems.end(), [](const edit::Problem& p) { return p.error; })) {
+        setStatus("The map has errors (see Problems): fix them, then play", true);
+        ImGui::SetWindowFocus("Problems###Problems");
+        return;
+    }
+    if (!saveFile(m_doc.path())) // the save is what reloads a running play-test
+        return;
+    std::string error;
+    switch (m_playTest->play(m_doc.path(), m_playSettings, &error)) {
+    case PlayTest::Started::Server:
+        setStatus("Play-test: starting the server, then the client");
+        break;
+    case PlayTest::Started::Reloading:
+        setStatus("Play-test: saved; the room reloads");
+        break;
+    case PlayTest::Started::Failed:
+        setStatus("Play-test: " + error, true);
+        break;
+    }
+}
+
+void Editor::stopPlayTest()
+{
+    if (m_playTest && m_playTest->serverRunning()) {
+        m_playTest->stop();
+        setStatus("Play-test stopped");
+    }
 }
 
 void Editor::undo()

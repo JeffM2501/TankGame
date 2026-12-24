@@ -1324,3 +1324,83 @@ TEST_CASE("Moderation: reports round-trip, sanctions parse, and how long they la
     CHECK(describeUntil({"", now + 3 * 3600}, now) == "for 3 more hours");
     CHECK(describeUntil({"", now + 7 * 86400}, now) == "for 7 more days");
 }
+
+#include "edit/MapDocument.h"
+#include "edit/MapEdits.h"
+
+TEST_CASE("A map made in the editor plays through a local server, and reloads when saved")
+{
+    // A map as the editor makes one: a new map, a spawn point and a box.
+    const auto dir = std::filesystem::temp_directory_path() / "tankgame_playtest" / "maps";
+    std::filesystem::create_directories(dir);
+    const auto file = dir / "editor_made.json";
+    edit::MapDocument doc = edit::MapDocument::blank();
+    std::string error;
+    const auto spawn = edit::newEntity(doc, "spawn", {10.0f, 0.0f, 0.0f});
+    const auto box = edit::newEntity(doc, "box", {0.0f, 0.0f, 20.0f});
+    REQUIRE(spawn);
+    REQUIRE(box);
+    REQUIRE(doc.apply("place", edit::addEntities({*spawn, *box})));
+    REQUIRE_MESSAGE(doc.save(file, &error), error);
+
+    // The editor's play-test server: one room on that file, watched.
+    ServerConfig config;
+    RoomSpec spec;
+    spec.name = "Play-test";
+    spec.map = file.string();
+    spec.mode = sim::GameMode::FreeForAll;
+    spec.bots = 1;
+    config.rooms = {spec};
+    config.landing = "Play-test";
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(config, &error), error);
+    rooms.setWatchMaps(true);
+    HostedRoom* room = rooms.findRoom("Play-test");
+    REQUIRE(room);
+    const std::size_t solidsBefore = room->room().world().solids().size();
+
+    const sim::Loadout sniper = defs().presets.at("sniper").loadout;
+    Player ann(rooms, 1, hello("Ann"));
+    pump(rooms, {&ann}, 3);
+    REQUIRE(ann.session.state() == ClientSession::State::Playing);
+    CHECK(rooms.roomOf(1)->name() == "Play-test");
+    ann.send(ann.session.loadoutRequest(sniper));
+    pump(rooms, {&ann}, 30);
+    CHECK(ann.session.stats().snapshotsReceived > 0);
+
+    // Saved again with another box: the room is built again and Ann is moved
+    // into it, build kept; the bot comes back too.
+    const auto second = edit::newEntity(doc, "box", {-20.0f, 0.0f, 0.0f});
+    REQUIRE(second);
+    REQUIRE(doc.apply("place", edit::addEntities({*second})));
+    REQUIRE_MESSAGE(doc.save(file, &error), error);
+    std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5));
+    pump(rooms, {&ann}, static_cast<int>(sim::kTickRate * 2));
+    CHECK(ann.session.roomChanges() == 1);
+    REQUIRE(ann.session.state() == ClientSession::State::Playing);
+    room = rooms.findRoom("Play-test");
+    REQUIRE(room);
+    CHECK(rooms.roomOf(1) == room);
+    CHECK(room->room().world().solids().size() == solidsBefore + 1);
+    CHECK(ann.session.world()->map().entities.size() == 3);
+    REQUIRE(room->room().world().findTank(ann.session.localTankId()));
+    CHECK(room->room().world().findTank(ann.session.localTankId())->loadout == sniper);
+    CHECK(room->room().world().tanks().size() == 2); // Ann and the bot
+
+    // A save that doesn't load leaves the room playing as it was.
+    std::ofstream(file) << "{ not json";
+    std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(10));
+    pump(rooms, {&ann}, static_cast<int>(sim::kTickRate * 2));
+    CHECK(ann.session.roomChanges() == 1);
+    CHECK(ann.session.state() == ClientSession::State::Playing);
+    CHECK(rooms.findRoom("Play-test") == room);
+
+    // The console command reloads it too, once it loads again.
+    REQUIRE_MESSAGE(doc.save(file, &error), error);
+    CHECK(rooms.command("reload").front() == "reloaded 'Play-test'");
+    pump(rooms, {&ann}, 3);
+    CHECK(ann.session.roomChanges() == 2);
+    CHECK(ann.session.state() == ClientSession::State::Playing);
+    CHECK(rooms.command("reload Nowhere").front() == "no room called 'Nowhere'");
+    std::filesystem::remove_all(dir.parent_path());
+}

@@ -1284,6 +1284,22 @@ pause one room's scripts for stepping, on local no-auth servers only.
    the map (mode, teams and bots chosen in the editor) and opens the client
    joined to it; saving again reloads the room. Server log in the editor's
    log panel. Tests: a map made in the editor plays through a local server.
+   *Done:* F5 (or Play in the viewport's toolbar or the Play menu) checks
+   the map with mapc's checks, saves it and starts `server --no-auth
+   --watch-maps` on it as a child process (no console window), with the
+   mode, teams, bots, bot skill, name and port from the Play-test panel;
+   once the server listens, the client opens joined to it. Watching, the
+   server reloads the room half a second after its map file changes and
+   holds still: the room is built again from the same rules and its
+   players move into it, loadouts kept (as a room move, so the client
+   downloads the new map). A save that doesn't load leaves the room as it
+   was. The console's new `reload [ROOM]` does the same by hand. While it
+   runs, F5 or any save reloads the room; a closed client is opened again
+   on F5; Shift+F5 stops both (the server is asked to quit first). The
+   server's and client's output goes to the Log panel, which can show or
+   hide editor, server and client lines; a server that stops before it
+   listens says why in the status. A new map is saved first (Save As, then
+   it plays). Reload prefabs and models moved to Ctrl+R.
 4. **Model inspector**: open a .glb; node tree, materials and bounds; add and
    edit collision volumes (box, ramp, cylinder, as `sim::CollisionShape`)
    and attachment points (turret pivot, muzzle, others named freely), saved
