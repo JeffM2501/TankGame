@@ -1,9 +1,10 @@
 #pragma once
 
-// glTF 2.0 model loading (via cgltf) into renderer meshes. A model is a node
-// hierarchy; each node can carry several meshes (one per glTF primitive) with
-// their own base colour. Callers articulate named nodes (turret, barrel) by
-// passing extra local transforms when drawing.
+// glTF 2.0 models (read by render/ModelData) uploaded as renderer meshes,
+// materials and textures. A model is a node hierarchy; each node can carry
+// several meshes (one per glTF primitive) with their own material. Callers
+// articulate named nodes (turret, barrel) by passing extra local transforms
+// when drawing.
 
 #include "render/Renderer.h"
 
@@ -20,7 +21,7 @@ namespace tg::render {
 
 struct ModelPart {
     MeshId mesh = kInvalidMesh;
-    glm::vec4 color{1.0f};
+    MaterialId material = kDefaultMaterial;
 };
 
 struct ModelNode {
@@ -43,11 +44,12 @@ struct NodePose {
 };
 
 std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& file, std::string* error);
-// A .glb in memory (downloaded content): it must carry its own buffers, so no
-// file is ever read on its behalf. `label` names it in errors.
+// A .glb in memory (downloaded content): it must carry its own buffers and
+// images, so no file is ever read on its behalf. `label` names it in errors.
 std::optional<Model> loadModel(Renderer& renderer, std::span<const std::uint8_t> glb, const std::string& label,
                                std::string* error);
 
+// `tint` is a display colour multiplying every material's base colour.
 void drawModel(Renderer& renderer, const Model& model, const glm::mat4& root, std::span<const NodePose> poses = {},
                const glm::vec4& tint = glm::vec4(1.0f));
 

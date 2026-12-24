@@ -1,13 +1,11 @@
-#include <cgltf.h> // implemented in sim/ModelCollision.cpp
-
 #include "render/Model.h"
 
-#include "sim/ModelCollision.h"
-
-#include <glm/gtc/type_ptr.hpp>
+#include "core/Log.h"
+#include "render/ModelData.h"
 
 #include <functional>
-#include <memory>
+#include <map>
+#include <utility>
 
 namespace tg::render {
 
@@ -21,68 +19,51 @@ int Model::findNode(const std::string& name) const
 
 namespace {
 
-const cgltf_accessor* findAttribute(const cgltf_primitive& prim, cgltf_attribute_type type)
+Model upload(Renderer& renderer, const ModelData& data, const std::string& label)
 {
-    for (cgltf_size i = 0; i < prim.attributes_count; ++i)
-        if (prim.attributes[i].type == type)
-            return prim.attributes[i].data;
-    return nullptr;
-}
-
-bool readPrimitive(const cgltf_primitive& prim, MeshData& out, std::string* error)
-{
-    if (prim.type != cgltf_primitive_type_triangles) {
-        *error = "only triangle primitives are supported";
-        return false;
+    for (const std::string& warning : data.warnings)
+        TG_WARN("{}: {}", label, warning);
+    // Each image once per colour space it's used in (base colour and emissive are sRGB).
+    std::map<std::pair<int, bool>, TextureId> textures;
+    const auto texture = [&](int image, bool srgb) {
+        if (image < 0)
+            return kInvalidTexture;
+        const auto [it, added] = textures.try_emplace({image, srgb}, kInvalidTexture);
+        if (added) {
+            const ImageData& img = data.images[static_cast<std::size_t>(image)];
+            it->second = renderer.createTexture(img.rgba.data(), img.width, img.height, srgb);
+        }
+        return it->second;
+    };
+    std::vector<MaterialId> materials;
+    for (const MaterialData& m : data.materials) {
+        PbrMaterial pbr;
+        pbr.baseColor = m.baseColor;
+        pbr.metallic = m.metallic;
+        pbr.roughness = m.roughness;
+        pbr.normalScale = m.normalScale;
+        pbr.occlusionStrength = m.occlusionStrength;
+        pbr.emissive = m.emissive;
+        pbr.baseColorTexture = texture(m.baseColorImage, true);
+        pbr.metallicRoughnessTexture = texture(m.metallicRoughnessImage, false);
+        pbr.normalTexture = texture(m.normalImage, false);
+        pbr.occlusionTexture = texture(m.occlusionImage, false);
+        pbr.emissiveTexture = texture(m.emissiveImage, true);
+        materials.push_back(renderer.createMaterial(pbr));
     }
-    const cgltf_accessor* positions = findAttribute(prim, cgltf_attribute_type_position);
-    const cgltf_accessor* normals = findAttribute(prim, cgltf_attribute_type_normal);
-    if (!positions || !normals) {
-        *error = "primitive needs POSITION and NORMAL";
-        return false;
-    }
-    out.vertices.resize(positions->count);
-    for (cgltf_size i = 0; i < positions->count; ++i) {
-        cgltf_accessor_read_float(positions, i, &out.vertices[i].position.x, 3);
-        cgltf_accessor_read_float(normals, i, &out.vertices[i].normal.x, 3);
-    }
-    if (prim.indices) {
-        out.indices.resize(prim.indices->count);
-        for (cgltf_size i = 0; i < prim.indices->count; ++i)
-            out.indices[i] = static_cast<std::uint32_t>(cgltf_accessor_read_index(prim.indices, i));
-    } else {
-        out.indices.resize(positions->count);
-        for (cgltf_size i = 0; i < positions->count; ++i)
-            out.indices[i] = static_cast<std::uint32_t>(i);
-    }
-    return true;
-}
-
-std::optional<Model> build(Renderer& renderer, const cgltf_data* data, const std::string& path, std::string* error)
-{
     Model model;
-    model.nodes.resize(data->nodes_count);
-    for (cgltf_size i = 0; i < data->nodes_count; ++i) {
-        const cgltf_node& src = data->nodes[i];
+    model.nodes.resize(data.nodes.size());
+    for (std::size_t i = 0; i < data.nodes.size(); ++i) {
+        const NodeData& src = data.nodes[i];
         ModelNode& node = model.nodes[i];
-        node.name = src.name ? src.name : "";
-        node.parent = src.parent ? static_cast<int>(src.parent - data->nodes) : -1;
-        float local[16];
-        cgltf_node_transform_local(&src, local);
-        node.local = glm::make_mat4(local);
-        if (!src.mesh || sim::isColliderNodeName(node.name))
-            continue; // colliders are for the simulation, not drawn
-        for (cgltf_size p = 0; p < src.mesh->primitives_count; ++p) {
-            const cgltf_primitive& prim = src.mesh->primitives[p];
-            MeshData mesh;
-            if (!readPrimitive(prim, mesh, error)) {
-                *error = path + ": node '" + node.name + "': " + *error;
-                return std::nullopt;
-            }
+        node.name = src.name;
+        node.parent = src.parent;
+        node.local = src.local;
+        for (const PrimitiveData& prim : src.primitives) {
             ModelPart part;
-            part.mesh = renderer.createMesh(mesh);
-            if (prim.material && prim.material->has_pbr_metallic_roughness)
-                part.color = glm::make_vec4(prim.material->pbr_metallic_roughness.base_color_factor);
+            part.mesh = renderer.createMesh(prim.mesh);
+            if (prim.material >= 0)
+                part.material = materials[static_cast<std::size_t>(prim.material)];
             node.parts.push_back(part);
         }
     }
@@ -93,45 +74,19 @@ std::optional<Model> build(Renderer& renderer, const cgltf_data* data, const std
 
 std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& file, std::string* error)
 {
-    const std::string path = file.string();
-    cgltf_options options{};
-    cgltf_data* data = nullptr;
-    if (cgltf_parse_file(&options, path.c_str(), &data) != cgltf_result_success) {
-        *error = "cannot parse " + path;
+    const std::optional<ModelData> data = readModel(file, error);
+    if (!data)
         return std::nullopt;
-    }
-    // Ensures `data` is freed on every return path.
-    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> guard(data, &cgltf_free);
-    if (cgltf_load_buffers(&options, data, path.c_str()) != cgltf_result_success ||
-        cgltf_validate(data) != cgltf_result_success) {
-        *error = "invalid glTF buffers in " + path;
-        return std::nullopt;
-    }
-    return build(renderer, data, path, error);
+    return upload(renderer, *data, file.string());
 }
 
 std::optional<Model> loadModel(Renderer& renderer, std::span<const std::uint8_t> glb, const std::string& label,
                                std::string* error)
 {
-    cgltf_options options{};
-    options.type = cgltf_file_type_glb;
-    cgltf_data* data = nullptr;
-    if (cgltf_parse(&options, glb.data(), glb.size(), &data) != cgltf_result_success) {
-        *error = "cannot parse " + label;
+    const std::optional<ModelData> data = readModel(glb, label, error);
+    if (!data)
         return std::nullopt;
-    }
-    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> guard(data, &cgltf_free);
-    for (cgltf_size i = 0; i < data->buffers_count; ++i)
-        if (data->buffers[i].uri != nullptr) {
-            *error = label + ": refers to an outside buffer";
-            return std::nullopt;
-        }
-    if (cgltf_load_buffers(&options, data, nullptr) != cgltf_result_success ||
-        cgltf_validate(data) != cgltf_result_success) {
-        *error = "invalid glTF buffers in " + label;
-        return std::nullopt;
-    }
-    return build(renderer, data, label, error);
+    return upload(renderer, *data, label);
 }
 
 void drawModel(Renderer& renderer, const Model& model, const glm::mat4& root, std::span<const NodePose> poses,
@@ -156,7 +111,7 @@ void drawModel(Renderer& renderer, const Model& model, const glm::mat4& root, st
     for (std::size_t i = 0; i < model.nodes.size(); ++i) {
         const glm::mat4& m = resolve(static_cast<int>(i));
         for (const ModelPart& part : model.nodes[i].parts)
-            renderer.drawMesh(part.mesh, m, part.color * tint);
+            renderer.drawMesh(part.mesh, m, tint, Material::Lit, 2.0f, part.material);
     }
 }
 

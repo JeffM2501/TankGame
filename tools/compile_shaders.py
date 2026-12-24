@@ -5,8 +5,10 @@ Each file must define VSMain and PSMain. Outputs, in the given directory:
     <name>.vert.spv / <name>.frag.spv   (Vulkan, all platforms)
     <name>.vert.dxil / <name>.frag.dxil (Direct3D 12, Windows only)
 Up-to-date outputs are skipped, so this is cheap to run on every build.
+With --all, both formats are built whatever the platform (the tests use it
+to check every shader compiles for Direct3D 12 and Vulkan).
 
-Usage: python tools/compile_shaders.py <output-dir>
+Usage: python tools/compile_shaders.py [--all] <output-dir>
 """
 import platform
 import shutil
@@ -30,15 +32,18 @@ def find_dxc():
 
 
 def main():
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    every_format = "--all" in args
+    args = [a for a in args if a != "--all"]
+    if len(args) != 1:
         sys.exit(__doc__)
-    out_dir = Path(sys.argv[1])
+    out_dir = Path(args[0])
     out_dir.mkdir(parents=True, exist_ok=True)
     dxc = find_dxc()
 
     stages = [("vert", "VSMain", "vs_6_0"), ("frag", "PSMain", "ps_6_0")]
     formats = [("spv", ["-spirv", "-fspv-target-env=vulkan1.1"])]
-    if IS_WINDOWS:
+    if IS_WINDOWS or every_format:
         formats.append(("dxil", []))
 
     failed = False

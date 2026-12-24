@@ -1412,9 +1412,72 @@ similar), texture painting, the editor in the web build, collaborative
 editing.
 
 **Phase 11 — Visual polish and release**
-- Full PBR, shadows (cascaded shadow maps), post-processing.
-- Audio. This isn't in the GDD (still open).
-- Performance passes, packaging, server deployment.
+Decided: the renderer goes PBR with shadows and post-processing (HDR, tone
+mapping, bloom, FXAA, SSAO, dynamic lights from muzzle flashes and
+explosions, hit decals), with quality presets. Tanks use the modular textured
+kit from `tools/blender/exports`, assembled per tank from its loadout. Sound
+becomes real CC0 effects (no music). The game ships as a Windows zip and a
+Linux tarball; servers stay on Docker (`docs/OPERATIONS.md`).
+
+1. **Renderer foundation**: vertices gain UVs and tangents; glTF materials
+   (base colour, metallic-roughness, normal, occlusion and emissive maps,
+   with their factors) load from the .glb and upload with mipmaps; untextured
+   models keep working from their factors alone. Rendering moves to an HDR
+   target with a tone-mapping pass, colour-correct (sRGB in, sRGB out). The
+   map's grid material stays. Tests: material parsing from glTF (embedded
+   and factor-only); every shader compiles for D3D12 and Vulkan.
+   *Done:* `render/ModelData` reads a .glb into memory (nodes, meshes with
+   UVs, tangents generated when absent, metallic-roughness materials, PNG
+   images decoded by SDL); other image kinds or outside files in downloaded
+   content fall back to the factors with a warning. The renderer gains
+   textures (mipmapped on the GPU, sRGB for colour) and materials, bound per
+   draw batch (opaque draws are grouped by material, then mesh). The world is
+   lit in linear light into an RGBA16F target, then tone-mapped onto the
+   window (Khronos PBR Neutral, `exposure` scales it); HUD rectangles and the
+   UI layer draw after it, unchanged. The lighting itself stays the old
+   model, now with normal, occlusion and emissive maps; GGX is milestone 2.
+   Generated meshes get UVs and tangents. `tools/compile_shaders.py --all`
+   builds both formats on any platform; `tests/test_render.cpp` uses it.
+2. **PBR lighting and shadows**: metallic-roughness shading (GGX); ambient
+   from a procedural sky (environment and irradiance prefiltered at
+   start-up); the sun as a directional light with cascaded shadow maps
+   (stable cascades, filtered edges), the map's instanced geometry and the
+   tanks casting. Quality presets (low, medium, high) set shadow size,
+   cascades and distance, in the options menu. Tests: cascade splits and
+   their fit to the view; shadows draw within the frame budget.
+3. **The tank kit, by loadout**: the kit's models move into `data/models/`
+   (which files, and their size, agreed first). `data/defs/visuals.json`
+   maps each chassis to a hull, each weapon and accessory to a kit part
+   (shared parts where the kit has none), and each part to a mount point.
+   Mount points are named points in the hulls' setups, made in the model
+   inspector. Each tank is assembled from its loadout, as snapshots already
+   carry it; turret and barrel follow the aim. Team colours tint a mask
+   channel. Content downloads and hashes carry the new models. Tests: every
+   chassis, weapon and accessory has a visual; assembly picks the right
+   parts and mounts; the manifest includes them.
+4. **Post-processing and effects**: bloom; FXAA; SSAO; short-lived point
+   lights from muzzle flashes, explosions and burning wrecks (a capped
+   list); hit decals (a pool that fades); each with a switch, and the
+   presets set them. Tests: the light and decal pools stay capped; the
+   frame stays in budget at high with 32 tanks firing.
+5. **Audio**: real sound effects from CC0 sources (each download asked
+   first, with its licence recorded), in `data/sounds/`, decoded by a
+   vendored decoder; several variations per sound; mixer buses (effects,
+   engines, interface) with volume settings; engine loops per chassis.
+   Sounds are client-side only (not in the content hash). Tests: every
+   sound event has a file; the mixer stays within its voice cap.
+6. **Performance**: CPU and GPU timings on screen (a debug overlay), with
+   budgets: 60 fps at high on a mid-range GPU with 32 tanks, the server's
+   tick within budget with 32 players and bots. Fix what the measurements
+   find (culling, batching, shadow casters, allocations). Tests: the
+   server's tick time with 32 bots stays under budget in Release.
+7. **Packaging and release**: `tools/package.py` builds the Windows zip and
+   the Linux tarball (client, editor, server, tools, data, licences and
+   third-party notices, a README for players), stamped with the version;
+   a clean-machine check on each; `docs/RELEASE.md` is the release
+   checklist (version, changelog, packages, Docker images, central service
+   migrations). Tests: the package script's file list; the packaged client
+   starts and joins a local server.
 
 ### First milestone (decided): Desktop MVP
 Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accessories, and one hand-written JSON map. Desktop only, ENet only. ✅ done on Windows and Linux (WSL2 Ubuntu 24.04: builds warning-free with GCC 13, all tests pass, server and client run). Beyond Phases 0, 1, 2 and 4 it includes the three MVP game modes (free-for-all, team deathmatch, capture the flag with flags, team spawns, score and time limits, intermission and restart, a scoreboard and match bar), bots that play the objective, the `twin_bases` capture-the-flag map, and basic positional sound effects (synthesized placeholders on an SDL3 audio stream).
@@ -1448,6 +1511,10 @@ Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accesso
 | Content download (Phase 6) | From the game server over ENet, cached on the client by content hash |
 | Dynamic map elements (Phase 6) | Movers (doors, lifts, platforms) and trigger zones; no teleporters yet |
 | Audio | Basic positional SFX in the MVP (SDL3 audio + a small mixer, placeholder sounds). No music yet |
+| Tank art (Phase 11) | The modular textured kit from `tools/blender/exports`, assembled per tank from its loadout |
+| Audio (Phase 11) | Real CC0 sound effects, no music |
+| Post-processing (Phase 11) | HDR, tone mapping, bloom, FXAA, SSAO, dynamic lights and hit decals, with quality presets |
+| Shipping (Phase 11) | A Windows zip and a Linux tarball; servers on Docker |
 | Script format | Node graphs saved as readable JSON files, edited visually. No separate text language |
 | Script scope (Phase 7) | All game rules in script, CTF flags included; the engine keeps the mechanics and raises events |
 | Script sources (Phase 7) | Shipped mode scripts, map scripts, and room override scripts |

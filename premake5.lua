@@ -433,10 +433,11 @@ project "tests"
     warnings "Extra"
     includedirs { "vendor/doctest/include" }
     files { "tests/**.h", "tests/**.cpp" }
-    links { "edit", "game", "net", "sim", "script" }
+    links { "edit", "game", "render", "net", "sim", "script" }
     includedirs { "vendor/ixwebsocket" }
     useOnline()
     useEnet()
+    useSDL3()
     useCore()
 
 -- ---------------------------------------------------------------------------

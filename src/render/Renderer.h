@@ -1,9 +1,15 @@
 #pragma once
 
-// Minimal SDL_GPU renderer: indexed meshes with a lit / grid / unlit material,
-// plus screen-space rectangles for the HUD. Draws are queued during the frame
-// and submitted together by render(), all instanced: opaque draws of the same
-// mesh (every crate of a kind, every wall box) become one draw call.
+// SDL_GPU renderer: indexed meshes with a lit / grid / unlit shading and a
+// PBR material (glTF's metallic-roughness, with textures), plus screen-space
+// rectangles for the HUD. Draws are queued during the frame and submitted
+// together by render(), all instanced: opaque draws of the same mesh and
+// material (every crate of a kind, every wall box) become one draw call.
+//
+// The world is lit in linear light into an HDR target, then tone-mapped to
+// the window. Colours passed to drawMesh are display (sRGB) colours, as they
+// always were; glTF material factors are linear, as glTF defines them. HUD
+// rectangles and the UI layer are drawn after tone mapping, unchanged.
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
@@ -24,12 +30,16 @@ struct SDL_GPUTransferBuffer;
 struct SDL_GPUGraphicsPipeline;
 struct SDL_GPUTexture;
 struct SDL_GPUCommandBuffer;
+struct SDL_GPURenderPass;
+struct SDL_GPUSampler;
 
 namespace tg::render {
 
 struct Vertex {
-    glm::vec3 position;
-    glm::vec3 normal;
+    glm::vec3 position{0.0f};
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+    glm::vec2 uv{0.0f};
+    glm::vec4 tangent{1.0f, 0.0f, 0.0f, 1.0f}; // w: the bitangent's handedness
 };
 
 enum class Material : std::uint8_t {
@@ -41,11 +51,40 @@ enum class Material : std::uint8_t {
 using MeshId = std::uint32_t;
 inline constexpr MeshId kInvalidMesh = ~0u;
 
+using TextureId = std::uint32_t;
+inline constexpr TextureId kInvalidTexture = ~0u;
+
+// glTF's metallic-roughness material. Factors are linear; textures multiply
+// them (base colour and emissive are sRGB images, the rest linear).
+struct PbrMaterial {
+    glm::vec4 baseColor{1.0f};
+    float metallic = 0.0f;
+    float roughness = 1.0f;
+    float normalScale = 1.0f;
+    float occlusionStrength = 1.0f;
+    glm::vec3 emissive{0.0f};
+    TextureId baseColorTexture = kInvalidTexture;
+    TextureId metallicRoughnessTexture = kInvalidTexture; // G roughness, B metallic
+    TextureId normalTexture = kInvalidTexture;
+    TextureId occlusionTexture = kInvalidTexture; // R
+    TextureId emissiveTexture = kInvalidTexture;
+};
+
+using MaterialId = std::uint32_t;
+// White, not metallic, fully rough, no textures: what plain coloured meshes use.
+inline constexpr MaterialId kDefaultMaterial = 0;
+
 struct MeshData {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
 };
 
+// Per-vertex tangents (xyz, w the bitangent's handedness) from positions,
+// normals and UVs, for meshes that don't carry them. Where the UVs give no
+// direction, any tangent perpendicular to the normal.
+void generateTangents(MeshData& mesh);
+
+// Generated meshes have UVs (0..1 across each face) and tangents.
 // Unit cube centred on the origin (-0.5..0.5), outward CCW faces.
 MeshData makeCube();
 // Ramp in the unit cube: bottom at y = -0.5, its top rising from the -Z edge
@@ -69,6 +108,9 @@ public:
     void shutdown();
 
     MeshId createMesh(const MeshData& data);
+    // RGBA8 pixels, rows top to bottom; mipmapped. `srgb` for colour images.
+    TextureId createTexture(const std::uint8_t* rgba, int width, int height, bool srgb);
+    MaterialId createMaterial(const PbrMaterial& material);
 
     [[nodiscard]] const char* backendName() const;
     // Drawable size in pixels.
@@ -77,7 +119,7 @@ public:
     // Queue draws for this frame. Colours with alpha < 1 are drawn after the
     // opaque ones, blended, back to front, without writing depth.
     void drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& color, Material material = Material::Lit,
-                  float gridCellSize = 2.0f);
+                  float gridCellSize = 2.0f, MaterialId surface = kDefaultMaterial);
     // Screen-space rectangle in pixels (origin top-left).
     void drawRect(glm::vec2 minPx, glm::vec2 maxPx, const glm::vec4& color);
     // Screen-space parallelogram: corners origin, origin + u, origin + u + v, origin + v.
@@ -107,8 +149,9 @@ public:
     [[nodiscard]] SDL_GPUDevice* device() const { return m_device; }
     [[nodiscard]] SDL_Window* window() const { return m_window; }
 
-    glm::vec3 skyColor{0.55f, 0.68f, 0.82f};
+    glm::vec3 skyColor{0.55f, 0.68f, 0.82f}; // display colour
     glm::vec3 lightDirection{-0.4f, -0.8f, -0.45f};
+    float exposure = 1.0f; // scales the HDR image before tone mapping
 
 private:
     struct GpuMesh {
@@ -120,7 +163,7 @@ private:
     struct Instance {
         glm::mat4 model;
         glm::vec4 color;
-        glm::vec4 params; // x: material, y: grid cell size
+        glm::vec4 params; // x: shading, y: grid cell size, z: 1 for HUD rectangles (display colour, unlit)
     };
     struct DrawItem {
         MeshId mesh;
@@ -128,6 +171,7 @@ private:
         glm::vec4 color;
         Material material;
         float gridCellSize;
+        MaterialId surface;
     };
     struct RectItem {
         glm::vec2 origin;
@@ -141,8 +185,10 @@ private:
         glm::vec2 max;
     };
 
-    bool ensureDepthTexture(std::uint32_t width, std::uint32_t height);
+    bool ensureTargets(std::uint32_t width, std::uint32_t height);
     bool uploadInstances(SDL_GPUCommandBuffer* cmd);
+    // Binds a material's textures and pushes its factors (fragment uniform slot 1).
+    void bindMaterial(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, MaterialId id);
 
     SDL_Window* m_window = nullptr;
     SDL_GPUDevice* m_device = nullptr;
@@ -150,11 +196,18 @@ private:
     SDL_GPUGraphicsPipeline* m_worldPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_overlayPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_transparentPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_tonemapPipeline = nullptr;
     SDL_GPUTexture* m_depth = nullptr;
-    std::uint32_t m_depthWidth = 0;
-    std::uint32_t m_depthHeight = 0;
+    SDL_GPUTexture* m_hdr = nullptr; // the lit scene, linear, before tone mapping
+    std::uint32_t m_targetWidth = 0;
+    std::uint32_t m_targetHeight = 0;
     int m_depthFormat = 0;
+    SDL_GPUSampler* m_materialSampler = nullptr; // repeat, trilinear, anisotropic
+    SDL_GPUSampler* m_clampSampler = nullptr;    // the HDR target
     std::vector<GpuMesh> m_meshes;
+    std::vector<SDL_GPUTexture*> m_textures;
+    std::vector<PbrMaterial> m_materials;
+    TextureId m_white = kInvalidTexture, m_whiteSrgb = kInvalidTexture, m_flatNormal = kInvalidTexture;
     MeshId m_quad = kInvalidMesh;
     std::vector<DrawItem> m_draws;
     std::vector<Instance> m_instances;
