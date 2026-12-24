@@ -27,6 +27,9 @@ ClientSettings loadClientSettings(const std::filesystem::path& file, std::string
     get("hideFiltered", s.hideFiltered);
     get("knownServers", s.knownServers);
     get("centralUrl", s.centralUrl);
+    get("graphicsQuality", s.graphicsQuality);
+    if (s.graphicsQuality != "low" && s.graphicsQuality != "medium" && s.graphicsQuality != "high")
+        s.graphicsQuality = "high";
     std::erase_if(s.blockedNames, [](const std::string& n) { return n.empty(); });
     s.reticleDistance = std::clamp(s.reticleDistance, 1.0f, 1000.0f);
     std::erase_if(s.recentServers, [](const std::string& a) { return a.empty(); });
@@ -47,6 +50,7 @@ bool saveClientSettings(const std::filesystem::path& file, const ClientSettings&
     json["hideFiltered"] = s.hideFiltered;
     json["knownServers"] = s.knownServers;
     json["centralUrl"] = s.centralUrl;
+    json["graphicsQuality"] = s.graphicsQuality;
     json["reticleDistance"] = s.reticleDistance;
     json["offlineMap"] = s.offlineMap;
     json["offlineMode"] = s.offlineMode;

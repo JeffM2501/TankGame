@@ -3,7 +3,7 @@
 // What the client remembers between runs (settings.json beside the download
 // cache, in the user's app data folder): the name to play under, the
 // servers joined lately and their keys, the crosshair, the last offline
-// game, and chat choices (blocked players, filtered lines).
+// game, chat choices (blocked players, filtered lines) and graphics quality.
 
 #include <filesystem>
 #include <map>
@@ -27,6 +27,7 @@ struct ClientSettings {
     // The central service for signing in (https://..., or http:// on this
     // machine for development); empty: no accounts.
     std::string centralUrl;
+    std::string graphicsQuality = "high"; // low, medium or high: shadow size, cascades and distance
 
     bool operator==(const ClientSettings&) const = default;
 };

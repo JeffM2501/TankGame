@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Compile src/render/shaders/*.hlsl for SDL_GPU.
 
-Each file must define VSMain and PSMain. Outputs, in the given directory:
+Each file must define VSMain and PSMain; .hlsli files beside them are
+includes (a change to one rebuilds everything). Outputs, in the given directory:
     <name>.vert.spv / <name>.frag.spv   (Vulkan, all platforms)
     <name>.vert.dxil / <name>.frag.dxil (Direct3D 12, Windows only)
 Up-to-date outputs are skipped, so this is cheap to run on every build.
@@ -47,11 +48,12 @@ def main():
         formats.append(("dxil", []))
 
     failed = False
+    includes = max((p.stat().st_mtime for p in SRC.glob("*.hlsli")), default=0.0)
     for src in sorted(SRC.glob("*.hlsl")):
         for stage, entry, profile in stages:
             for ext, extra in formats:
                 out = out_dir / f"{src.stem}.{stage}.{ext}"
-                if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
+                if out.exists() and out.stat().st_mtime >= max(src.stat().st_mtime, includes):
                     continue
                 cmd = [str(dxc), "-nologo", "-T", profile, "-E", entry, "-O3", *extra, str(src), "-Fo", str(out)]
                 result = subprocess.run(cmd, capture_output=True, text=True)

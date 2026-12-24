@@ -318,6 +318,7 @@ struct Ui::Impl {
     Rml::ElementDocument* statsDoc = nullptr;
     Rml::DataModelHandle statsModel;
     bool statsLoading = false, hasMine = false, statsNoteBad = false, statsAvailable = false;
+    Rml::String graphics = "High"; // the in-game menu's Graphics button
     std::vector<Rml::String> seasons;
     Rml::String season, seasonInfo, tierName, tierColor, headline, placement, statsNote;
     std::vector<StatsLineModel> mine;
@@ -687,10 +688,15 @@ struct Ui::Impl {
         c.Bind("in_lobby", &inLobby);
         c.Bind("friends_available", &friendsAvailable);
         c.Bind("stats_available", &statsAvailable);
+        c.Bind("graphics", &graphics);
         c.BindEventCallback("act", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
             if (args.empty())
                 return;
             const Rml::String what = args[0].Get<Rml::String>();
+            if (what == "graphics") {
+                act(UiAction::Kind::CycleGraphics); // the menu stays open
+                return;
+            }
             gameMenuDoc->Hide();
             if (what == "resume")
                 act(UiAction::Kind::Resume);
@@ -1369,6 +1375,12 @@ void Ui::setStatsAvailable(bool available)
     m->statsAvailable = available;
     m->gameMenuModel.DirtyVariable("stats_available");
     m->menuModel.DirtyVariable("stats_available");
+}
+
+void Ui::setGraphicsQuality(std::string label)
+{
+    m->graphics = std::move(label);
+    m->gameMenuModel.DirtyVariable("graphics");
 }
 
 void Ui::setFriendsAvailable(bool available)

@@ -6,10 +6,15 @@
 // together by render(), all instanced: opaque draws of the same mesh and
 // material (every crate of a kind, every wall box) become one draw call.
 //
-// The world is lit in linear light into an HDR target, then tone-mapped to
+// The world is lit in linear light into an HDR target: metallic-roughness
+// (GGX) shading under the sun, with cascaded shadow maps, and the procedural
+// sky's ambient light and reflections (render/Sky); then it is tone-mapped to
 // the window. Colours passed to drawMesh are display (sRGB) colours, as they
 // always were; glTF material factors are linear, as glTF defines them. HUD
 // rectangles and the UI layer are drawn after tone mapping, unchanged.
+
+#include "render/Shadows.h"
+#include "render/Sky.h"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
@@ -143,13 +148,20 @@ public:
                                              std::uint32_t width, std::uint32_t height)>;
     void setUiLayer(LayerCallback callback) { m_uiLayer = std::move(callback); }
 
-    // Draw calls the last render() issued (instanced batches, including HUD rectangles).
+    // Draw calls the last render() issued (instanced batches, including HUD
+    // rectangles and the shadow casters, which are also counted on their own).
     [[nodiscard]] std::uint32_t lastDrawCalls() const { return m_lastDrawCalls; }
+    [[nodiscard]] std::uint32_t lastShadowDrawCalls() const { return m_lastShadowDrawCalls; }
+
+    // Shadow map size, cascades and distance (render/Shadows); takes effect
+    // on the next frame.
+    void setQuality(Quality quality) { m_quality = quality; }
+    [[nodiscard]] Quality quality() const { return m_quality; }
 
     [[nodiscard]] SDL_GPUDevice* device() const { return m_device; }
     [[nodiscard]] SDL_Window* window() const { return m_window; }
 
-    glm::vec3 skyColor{0.55f, 0.68f, 0.82f}; // display colour
+    glm::vec3 skyColor{0.55f, 0.68f, 0.82f}; // display colour; the sky is rebuilt when it changes
     glm::vec3 lightDirection{-0.4f, -0.8f, -0.45f};
     float exposure = 1.0f; // scales the HDR image before tone mapping
 
@@ -158,12 +170,14 @@ private:
         SDL_GPUBuffer* vertices = nullptr;
         SDL_GPUBuffer* indices = nullptr;
         std::uint32_t indexCount = 0;
+        glm::vec3 boundsCenter{0.0f}; // a sphere around the vertices, for shadow culling
+        float boundsRadius = 0.0f;
     };
     // Per-instance vertex data (slot 1); matches VSInput in world.hlsl.
     struct Instance {
         glm::mat4 model;
         glm::vec4 color;
-        glm::vec4 params; // x: shading, y: grid cell size, z: 1 for HUD rectangles (display colour, unlit)
+        glm::vec4 params; // x: shading, y: grid cell size
     };
     struct DrawItem {
         MeshId mesh;
@@ -186,6 +200,9 @@ private:
     };
 
     bool ensureTargets(std::uint32_t width, std::uint32_t height);
+    bool ensureShadowMap(const ShadowSettings& settings);
+    // Rebuilds the sky's ambient light and reflection cube if the sky changed.
+    bool ensureSky();
     bool uploadInstances(SDL_GPUCommandBuffer* cmd);
     // Binds a material's textures and pushes its factors (fragment uniform slot 1).
     void bindMaterial(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, MaterialId id);
@@ -197,6 +214,20 @@ private:
     SDL_GPUGraphicsPipeline* m_overlayPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_transparentPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_tonemapPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_skyPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_shadowPipeline = nullptr;
+    SDL_GPUTexture* m_shadowMap = nullptr; // the cascades side by side
+    int m_shadowFormat = 0;
+    int m_shadowMapSize = 0;
+    int m_shadowCascades = 0;
+    Quality m_quality = Quality::High;
+    SDL_GPUSampler* m_shadowSampler = nullptr;      // depth comparison, filtered
+    SDL_GPUSampler* m_environmentSampler = nullptr; // clamped, trilinear
+    SDL_GPUTexture* m_environment = nullptr;        // the sky, prefiltered (render/Sky)
+    int m_environmentLevels = 0;
+    SkyParams m_sky;
+    IrradianceSH m_skyIrradiance{};
+    glm::vec3 m_skyBuiltFor{-1.0f}, m_skyLightFor{0.0f}; // what m_sky was made from
     SDL_GPUTexture* m_depth = nullptr;
     SDL_GPUTexture* m_hdr = nullptr; // the lit scene, linear, before tone mapping
     std::uint32_t m_targetWidth = 0;
@@ -215,6 +246,7 @@ private:
     SDL_GPUTransferBuffer* m_instanceTransfer = nullptr;
     std::uint32_t m_instanceCapacity = 0; // bytes
     std::uint32_t m_lastDrawCalls = 0;
+    std::uint32_t m_lastShadowDrawCalls = 0;
     std::vector<DrawItem> m_transparent;
     std::vector<RectItem> m_rects;
     std::vector<ClipRect> m_clips;

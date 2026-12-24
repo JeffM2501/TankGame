@@ -7,6 +7,7 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/packing.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -22,10 +23,20 @@ struct VSUniforms {
     glm::mat4 viewProj;
 };
 
-struct FSUniforms {
-    glm::vec4 lightDir;
-    glm::vec4 cameraPos;
-    glm::vec4 fogColor; // linear rgb, w: fog start distance
+// Matches FrameUniforms in shaders/frame.hlsli.
+struct FrameUniforms {
+    glm::mat4 invViewProj;
+    glm::mat4 cascades[kMaxCascades];
+    glm::vec4 lightDir;      // w: cascades in use
+    glm::vec4 cameraPos;     // w: fog start
+    glm::vec4 cameraForward; // w: shadow distance
+    glm::vec4 sunColor;      // w: disc brightness
+    glm::vec4 zenith;        // w: environment cube's last mip level
+    glm::vec4 horizon;       // w: shadow-map texel (u, across the atlas)
+    glm::vec4 ground;        // w: shadow-map texel (v)
+    glm::vec4 splits;
+    glm::vec4 cascadeTexel;
+    glm::vec4 sh[9];
 };
 
 // Matches FSMaterial in world.hlsl.
@@ -41,11 +52,9 @@ struct TonemapUniforms {
 
 constexpr SDL_GPUTextureFormat kHdrFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 constexpr Uint32 kMaterialSamplers = 5;
-
-float srgbToLinear(float c)
-{
-    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
+constexpr Uint32 kWorldSamplers = 7; // the material's, the shadow atlas, the sky cube
+constexpr int kEnvironmentSize = 32;  // the sky cube's top level, texels a side
+constexpr int kEnvironmentLevels = 6; // roughness 0, 0.2, .. 1
 
 void addFace(MeshData& m, glm::vec3 n, glm::vec3 u, glm::vec3 v, glm::vec3 center)
 {
@@ -228,32 +237,48 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
     const bool dxil = (formats & SDL_GPU_SHADERFORMAT_DXIL) != 0;
     const SDL_GPUShaderFormat format = dxil ? SDL_GPU_SHADERFORMAT_DXIL : SDL_GPU_SHADERFORMAT_SPIRV;
     const std::string ext = dxil ? "dxil" : "spv";
-    SDL_GPUShader* shaders[4] = {};
-    shaders[0] = loadShader(m_device, shaderDir / ("world.vert." + ext), SDL_GPU_SHADERSTAGE_VERTEX, format, "VSMain",
-                            0, 1, error);
-    if (shaders[0])
-        shaders[1] = loadShader(m_device, shaderDir / ("world.frag." + ext), SDL_GPU_SHADERSTAGE_FRAGMENT, format,
-                                "PSMain", kMaterialSamplers, 2, error);
-    if (shaders[1])
-        shaders[2] = loadShader(m_device, shaderDir / ("tonemap.vert." + ext), SDL_GPU_SHADERSTAGE_VERTEX, format,
-                                "VSMain", 0, 0, error);
-    if (shaders[2])
-        shaders[3] = loadShader(m_device, shaderDir / ("tonemap.frag." + ext), SDL_GPU_SHADERSTAGE_FRAGMENT, format,
-                                "PSMain", 1, 1, error);
-    const auto releaseShaders = [&] {
-        for (SDL_GPUShader* s : shaders)
-            if (s)
-                SDL_ReleaseGPUShader(m_device, s);
+    // name, stage, samplers, uniform buffers
+    struct ShaderSpec {
+        const char* file;
+        SDL_GPUShaderStage stage;
+        Uint32 samplers;
+        Uint32 uniforms;
     };
-    if (!shaders[3]) {
-        releaseShaders();
-        return false;
+    const ShaderSpec specs[] = {
+        {"world.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1},   {"world.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, kWorldSamplers, 2},
+        {"tonemap.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0}, {"tonemap.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1},
+        {"sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0},     {"sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1},
+        {"shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1},  {"shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0},
+        {"overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1}, {"overlay.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0},
+    };
+    constexpr std::size_t kShaders = std::size(specs);
+    SDL_GPUShader* shaders[kShaders] = {};
+    const auto releaseShaders = [&] {
+        for (SDL_GPUShader* sh : shaders)
+            if (sh)
+                SDL_ReleaseGPUShader(m_device, sh);
+    };
+    for (std::size_t i = 0; i < kShaders; ++i) {
+        const ShaderSpec& sp = specs[i];
+        shaders[i] = loadShader(m_device, shaderDir / (std::string(sp.file) + "." + ext), sp.stage, format,
+                                sp.stage == SDL_GPU_SHADERSTAGE_VERTEX ? "VSMain" : "PSMain", sp.samplers, sp.uniforms,
+                                error);
+        if (!shaders[i]) {
+            releaseShaders();
+            return false;
+        }
     }
 
     m_depthFormat = SDL_GPUTextureSupportsFormat(m_device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D,
                                                  SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
                         ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT
                         : SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+    // The shadow atlas is sampled as well as drawn into.
+    m_shadowFormat = SDL_GPUTextureSupportsFormat(m_device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D,
+                                                  SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
+                                                      SDL_GPU_TEXTUREUSAGE_SAMPLER)
+                         ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+                         : SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 
     // Slot 0: the mesh's vertices; slot 1: one Instance per copy drawn.
     SDL_GPUVertexBufferDescription vertexBuffers[2]{};
@@ -309,7 +334,50 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
     colorTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     m_transparentPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &info);
 
+    // The sky: behind everything, no depth test or write, no vertex buffers.
+    {
+        SDL_GPUGraphicsPipelineCreateInfo sky{};
+        SDL_GPUColorTargetDescription hdrTarget{};
+        hdrTarget.format = kHdrFormat;
+        sky.vertex_shader = shaders[4];
+        sky.fragment_shader = shaders[5];
+        sky.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        sky.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        sky.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        sky.target_info.color_target_descriptions = &hdrTarget;
+        sky.target_info.num_color_targets = 1;
+        sky.target_info.depth_stencil_format = static_cast<SDL_GPUTextureFormat>(m_depthFormat);
+        sky.target_info.has_depth_stencil_target = true;
+        m_skyPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &sky);
+    }
+
+    // Shadow casters: depth only into the atlas, biased against acne; both
+    // sides, so open meshes still cast.
+    {
+        SDL_GPUGraphicsPipelineCreateInfo shadow = info;
+        shadow.vertex_shader = shaders[6];
+        shadow.fragment_shader = shaders[7];
+        shadow.rasterizer_state = {};
+        shadow.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        shadow.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        shadow.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        shadow.rasterizer_state.enable_depth_bias = true;
+        shadow.rasterizer_state.depth_bias_constant_factor = 1.0f;
+        shadow.rasterizer_state.depth_bias_slope_factor = 2.0f;
+        shadow.depth_stencil_state = {};
+        shadow.depth_stencil_state.enable_depth_test = true;
+        shadow.depth_stencil_state.enable_depth_write = true;
+        shadow.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+        shadow.target_info = {};
+        shadow.target_info.num_color_targets = 0;
+        shadow.target_info.depth_stencil_format = static_cast<SDL_GPUTextureFormat>(m_shadowFormat);
+        shadow.target_info.has_depth_stencil_target = true;
+        m_shadowPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &shadow);
+    }
+
     // HUD rectangles: on the window after tone mapping, no depth, blended.
+    info.vertex_shader = shaders[8];
+    info.fragment_shader = shaders[9];
     colorTarget.format = SDL_GetGPUSwapchainTextureFormat(m_device, window);
     info.depth_stencil_state.enable_depth_test = false;
     info.target_info.has_depth_stencil_target = false;
@@ -330,7 +398,8 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
     m_tonemapPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &tonemap);
 
     releaseShaders();
-    if (!m_worldPipeline || !m_overlayPipeline || !m_transparentPipeline || !m_tonemapPipeline) {
+    if (!m_worldPipeline || !m_overlayPipeline || !m_transparentPipeline || !m_tonemapPipeline || !m_skyPipeline ||
+        !m_shadowPipeline) {
         *error = std::string("pipeline creation failed: ") + SDL_GetError();
         return false;
     }
@@ -350,7 +419,15 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
         SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     sampler.max_lod = 0.0f;
     m_clampSampler = SDL_CreateGPUSampler(m_device, &sampler);
-    if (!m_materialSampler || !m_clampSampler) {
+    sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    sampler.max_lod = 1000.0f;
+    m_environmentSampler = SDL_CreateGPUSampler(m_device, &sampler);
+    sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    sampler.max_lod = 0.0f;
+    sampler.enable_compare = true;
+    sampler.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL; // lit where the point is no deeper than the map
+    m_shadowSampler = SDL_CreateGPUSampler(m_device, &sampler);
+    if (!m_materialSampler || !m_clampSampler || !m_environmentSampler || !m_shadowSampler) {
         *error = std::string("sampler creation failed: ") + SDL_GetError();
         return false;
     }
@@ -396,23 +473,27 @@ void Renderer::shutdown()
     m_instanceBuffer = nullptr;
     m_instanceTransfer = nullptr;
     m_instanceCapacity = 0;
-    for (SDL_GPUTexture* t : {m_depth, m_hdr})
+    for (SDL_GPUTexture* t : {m_depth, m_hdr, m_shadowMap, m_environment})
         if (t)
             SDL_ReleaseGPUTexture(m_device, t);
-    for (SDL_GPUSampler* s : {m_materialSampler, m_clampSampler})
+    for (SDL_GPUSampler* s : {m_materialSampler, m_clampSampler, m_environmentSampler, m_shadowSampler})
         if (s)
             SDL_ReleaseGPUSampler(m_device, s);
-    for (SDL_GPUGraphicsPipeline* p : {m_worldPipeline, m_overlayPipeline, m_transparentPipeline, m_tonemapPipeline})
+    for (SDL_GPUGraphicsPipeline* p : {m_worldPipeline, m_overlayPipeline, m_transparentPipeline, m_tonemapPipeline,
+                                       m_skyPipeline, m_shadowPipeline})
         if (p)
             SDL_ReleaseGPUGraphicsPipeline(m_device, p);
     if (m_window)
         SDL_ReleaseWindowFromGPUDevice(m_device, m_window);
     SDL_DestroyGPUDevice(m_device);
     m_device = nullptr;
-    m_depth = m_hdr = nullptr;
+    m_depth = m_hdr = m_shadowMap = m_environment = nullptr;
     m_targetWidth = m_targetHeight = 0;
-    m_materialSampler = m_clampSampler = nullptr;
+    m_shadowMapSize = m_shadowCascades = m_environmentLevels = 0;
+    m_skyBuiltFor = glm::vec3(-1.0f);
+    m_materialSampler = m_clampSampler = m_environmentSampler = m_shadowSampler = nullptr;
     m_worldPipeline = m_overlayPipeline = m_transparentPipeline = m_tonemapPipeline = nullptr;
+    m_skyPipeline = m_shadowPipeline = nullptr;
     m_white = m_whiteSrgb = m_flatNormal = kInvalidTexture;
 }
 
@@ -474,6 +555,15 @@ MeshId Renderer::createMesh(const MeshData& data)
     SDL_EndGPUCopyPass(copy);
     SDL_SubmitGPUCommandBuffer(cmd);
     SDL_ReleaseGPUTransferBuffer(m_device, transfer);
+
+    glm::vec3 lo(data.vertices[0].position), hi(lo);
+    for (const Vertex& v : data.vertices) {
+        lo = glm::min(lo, v.position);
+        hi = glm::max(hi, v.position);
+    }
+    mesh.boundsCenter = (lo + hi) * 0.5f;
+    for (const Vertex& v : data.vertices)
+        mesh.boundsRadius = std::max(mesh.boundsRadius, glm::length(v.position - mesh.boundsCenter));
 
     m_meshes.push_back(mesh);
     return static_cast<MeshId>(m_meshes.size() - 1);
@@ -668,6 +758,97 @@ bool Renderer::ensureTargets(std::uint32_t width, std::uint32_t height)
     return m_depth && m_hdr;
 }
 
+bool Renderer::ensureShadowMap(const ShadowSettings& settings)
+{
+    if (m_shadowMap && m_shadowMapSize == settings.mapSize && m_shadowCascades == settings.cascades)
+        return true;
+    if (m_shadowMap)
+        SDL_ReleaseGPUTexture(m_device, m_shadowMap);
+    SDL_GPUTextureCreateInfo info{};
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = static_cast<SDL_GPUTextureFormat>(m_shadowFormat);
+    info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = static_cast<Uint32>(settings.mapSize * settings.cascades);
+    info.height = static_cast<Uint32>(settings.mapSize);
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    m_shadowMap = SDL_CreateGPUTexture(m_device, &info);
+    m_shadowMapSize = m_shadowMap ? settings.mapSize : 0;
+    m_shadowCascades = m_shadowMap ? settings.cascades : 0;
+    if (!m_shadowMap)
+        TG_ERROR("shadow map ({}x{}): {}", info.width, info.height, SDL_GetError());
+    return m_shadowMap != nullptr;
+}
+
+bool Renderer::ensureSky()
+{
+    if (m_environment && m_skyBuiltFor == skyColor && m_skyLightFor == lightDirection)
+        return true;
+    m_sky = makeSky(skyColor, lightDirection);
+    m_skyIrradiance = skyIrradiance(m_sky);
+    const SkyCube cube = prefilterSky(m_sky, kEnvironmentSize, kEnvironmentLevels);
+
+    if (!m_environment) {
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_CUBE;
+        info.format = kHdrFormat;
+        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width = info.height = kEnvironmentSize;
+        info.layer_count_or_depth = 6;
+        info.num_levels = kEnvironmentLevels;
+        info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        m_environment = SDL_CreateGPUTexture(m_device, &info);
+        if (!m_environment) {
+            TG_ERROR("sky cube: {}", SDL_GetError());
+            return false;
+        }
+        m_environmentLevels = kEnvironmentLevels;
+    }
+
+    // Every face of every level, as half floats, in one transfer.
+    std::vector<std::uint16_t> halves;
+    for (const auto& level : cube.texels)
+        for (const auto& face : level)
+            for (const glm::vec4& t : face)
+                for (int c = 0; c < 4; ++c)
+                    halves.push_back(glm::packHalf1x16(t[c]));
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = static_cast<Uint32>(halves.size() * sizeof(std::uint16_t));
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(m_device, &transferInfo);
+    if (!transfer) {
+        TG_ERROR("sky cube upload: {}", SDL_GetError());
+        return false;
+    }
+    std::memcpy(SDL_MapGPUTransferBuffer(m_device, transfer, false), halves.data(), transferInfo.size);
+    SDL_UnmapGPUTransferBuffer(m_device, transfer);
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    Uint32 offset = 0;
+    for (int level = 0; level < cube.levels; ++level)
+        for (int face = 0; face < 6; ++face) {
+            const auto size = static_cast<Uint32>(std::max(kEnvironmentSize >> level, 1));
+            SDL_GPUTextureTransferInfo src{};
+            src.transfer_buffer = transfer;
+            src.offset = offset;
+            SDL_GPUTextureRegion dst{};
+            dst.texture = m_environment;
+            dst.mip_level = static_cast<Uint32>(level);
+            dst.layer = static_cast<Uint32>(face);
+            dst.w = dst.h = size;
+            dst.d = 1;
+            SDL_UploadToGPUTexture(copy, &src, &dst, false);
+            offset += size * size * 4 * static_cast<Uint32>(sizeof(std::uint16_t));
+        }
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(m_device, transfer);
+    m_skyBuiltFor = skyColor;
+    m_skyLightFor = lightDirection;
+    return true;
+}
+
 bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
 {
     const auto endFrame = [&] {
@@ -677,6 +858,7 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         m_clips.clear();
         m_currentClip = -1;
     };
+    ensureSky(); // before the frame's command buffer: it submits its own upload
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
     if (!cmd) {
         TG_ERROR("SDL_AcquireGPUCommandBuffer: {}", SDL_GetError());
@@ -691,7 +873,8 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         endFrame();
         return false;
     }
-    if (!swapchain || !ensureTargets(width, height)) {
+    const ShadowSettings shadows = shadowSettings(m_quality);
+    if (!swapchain || !ensureTargets(width, height) || !ensureShadowMap(shadows) || !m_environment) {
         // Minimised or not ready: skip the frame.
         SDL_SubmitGPUCommandBuffer(cmd);
         endFrame();
@@ -700,7 +883,7 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
 
     // Every draw is an instance: opaque world draws grouped by material and
     // mesh (one draw call each), then transparent ones back to front, then
-    // HUD rectangles.
+    // HUD rectangles, then each shadow cascade's casters.
     struct Batch {
         MeshId mesh;
         MaterialId surface;
@@ -742,9 +925,51 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         m[1] = glm::vec4(r.v * k, 0.0f, 0.0f);
         m[3] = glm::vec4(r.origin.x * k.x - 1.0f, 1.0f + r.origin.y * k.y, 0.0f, 1.0f);
         overlay.push_back({m_quad, kDefaultMaterial, static_cast<std::uint32_t>(m_instances.size()), 1});
-        m_instances.push_back({m, r.color, glm::vec4(static_cast<float>(Material::Unlit), 0.0f, 1.0f, 0.0f)});
+        m_instances.push_back({m, r.color, glm::vec4(0.0f)});
     }
-    m_lastDrawCalls = static_cast<std::uint32_t>(opaque.size() + transparent.size() + overlay.size() + 1);
+
+    // The sun's cascades over the near part of the view, and what casts into each.
+    const ViewFrustum frustum = viewFrustum(viewProj, cameraPos);
+    const float shadowFar = std::min(shadows.distance, frustum.farDist);
+    std::vector<Cascade> cascades;
+    std::vector<std::vector<Batch>> shadowBatches;
+    std::vector<std::uint32_t> casterDraw; // caster -> index into m_draws
+    if (shadows.cascades > 0 && !m_draws.empty() && shadowFar > frustum.nearDist) {
+        const std::vector<float> splits = cascadeSplits(frustum.nearDist, shadowFar, shadows.cascades);
+        for (int c = 0; c < shadows.cascades; ++c)
+            cascades.push_back(fitCascade(frustumSlice(frustum, splits[static_cast<std::size_t>(c)],
+                                                       splits[static_cast<std::size_t>(c) + 1]),
+                                          lightDirection, shadows.mapSize));
+        std::vector<CasterSphere> casters;
+        for (std::size_t i = 0; i < m_draws.size(); ++i) {
+            const DrawItem& d = m_draws[i];
+            if (d.material == Material::Unlit)
+                continue;
+            const GpuMesh& mesh = m_meshes[d.mesh];
+            const float scale = std::max({glm::length(glm::vec3(d.model[0])), glm::length(glm::vec3(d.model[1])),
+                                          glm::length(glm::vec3(d.model[2]))});
+            casters.push_back({glm::vec3(d.model * glm::vec4(mesh.boundsCenter, 1.0f)), mesh.boundsRadius * scale});
+            casterDraw.push_back(static_cast<std::uint32_t>(i));
+        }
+        // Instances in m_draws order, so each cascade's batches stay grouped by mesh.
+        for (const std::vector<std::uint32_t>& list : assignCasters(cascades, casters)) {
+            std::vector<Batch>& batches = shadowBatches.emplace_back();
+            for (const std::uint32_t caster : list) {
+                const DrawItem& d = m_draws[casterDraw[caster]];
+                const auto index = static_cast<std::uint32_t>(m_instances.size());
+                if (!batches.empty() && batches.back().mesh == d.mesh)
+                    ++batches.back().count;
+                else
+                    batches.push_back({d.mesh, kDefaultMaterial, index, 1});
+                m_instances.push_back(instanceOf(d));
+            }
+        }
+    }
+    m_lastShadowDrawCalls = 0;
+    for (const std::vector<Batch>& b : shadowBatches)
+        m_lastShadowDrawCalls += static_cast<std::uint32_t>(b.size());
+    m_lastDrawCalls =
+        static_cast<std::uint32_t>(opaque.size() + transparent.size() + overlay.size() + 2) + m_lastShadowDrawCalls;
     if (!uploadInstances(cmd)) {
         SDL_SubmitGPUCommandBuffer(cmd); // can't cancel once the swapchain texture is acquired
         endFrame();
@@ -761,11 +986,35 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         SDL_DrawGPUIndexedPrimitives(pass, mesh.indexCount, b.count, 0, 0, 0);
     };
 
-    // 1. The world, lit in linear light, into the HDR target.
-    const glm::vec3 skyLinear{srgbToLinear(skyColor.r), srgbToLinear(skyColor.g), srgbToLinear(skyColor.b)};
+    // 1. The shadow atlas: each cascade in its own square.
+    if (!cascades.empty()) {
+        SDL_GPUDepthStencilTargetInfo target{};
+        target.texture = m_shadowMap;
+        target.clear_depth = 1.0f;
+        target.load_op = SDL_GPU_LOADOP_CLEAR;
+        target.store_op = SDL_GPU_STOREOP_STORE;
+        target.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+        target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+        target.cycle = true;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &target);
+        SDL_BindGPUGraphicsPipeline(pass, m_shadowPipeline);
+        for (std::size_t c = 0; c < cascades.size(); ++c) {
+            const auto mapSize = static_cast<float>(shadows.mapSize);
+            const SDL_GPUViewport viewport{static_cast<float>(c) * mapSize, 0.0f, mapSize, mapSize, 0.0f, 1.0f};
+            SDL_SetGPUViewport(pass, &viewport);
+            const SDL_Rect scissor{static_cast<int>(c) * shadows.mapSize, 0, shadows.mapSize, shadows.mapSize};
+            SDL_SetGPUScissor(pass, &scissor);
+            SDL_PushGPUVertexUniformData(cmd, 0, &cascades[c].viewProj, sizeof(glm::mat4));
+            for (const Batch& b : shadowBatches[c])
+                drawBatch(pass, b);
+        }
+        SDL_EndGPURenderPass(pass);
+    }
+
+    // 2. The sky, then the world, lit in linear light, into the HDR target.
     SDL_GPUColorTargetInfo hdr{};
     hdr.texture = m_hdr;
-    hdr.clear_color = SDL_FColor{skyLinear.r, skyLinear.g, skyLinear.b, 1.0f};
+    hdr.clear_color = SDL_FColor{m_sky.horizon.r, m_sky.horizon.g, m_sky.horizon.b, 1.0f};
     hdr.load_op = SDL_GPU_LOADOP_CLEAR;
     hdr.store_op = SDL_GPU_STOREOP_STORE;
     hdr.cycle = true;
@@ -779,10 +1028,25 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
     depth.cycle = true;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &hdr, 1, &depth);
 
-    FSUniforms fs{};
-    fs.lightDir = glm::vec4(glm::normalize(lightDirection), 0.0f);
-    fs.cameraPos = glm::vec4(cameraPos, 1.0f);
-    fs.fogColor = glm::vec4(skyLinear, 80.0f);
+    FrameUniforms fs{};
+    fs.invViewProj = glm::inverse(viewProj);
+    for (std::size_t c = 0; c < cascades.size(); ++c) {
+        fs.cascades[c] = cascades[c].viewProj;
+        fs.cascadeTexel[static_cast<int>(c)] = cascades[c].texel;
+    }
+    const std::vector<float> splits =
+        cascades.empty() ? std::vector<float>{} : cascadeSplits(frustum.nearDist, shadowFar, shadows.cascades);
+    for (std::size_t c = 0; c + 1 < splits.size() && c < 4; ++c)
+        fs.splits[static_cast<int>(c)] = splits[c + 1];
+    fs.lightDir = glm::vec4(glm::normalize(lightDirection), static_cast<float>(cascades.size()));
+    fs.cameraPos = glm::vec4(cameraPos, 80.0f);
+    fs.cameraForward = glm::vec4(frustum.forward, shadowFar);
+    fs.sunColor = glm::vec4(m_sky.sunColor, m_sky.sunDisc);
+    fs.zenith = glm::vec4(m_sky.zenith, static_cast<float>(m_environmentLevels - 1));
+    fs.horizon = glm::vec4(m_sky.horizon, 1.0f / static_cast<float>(std::max(shadows.mapSize * shadows.cascades, 1)));
+    fs.ground = glm::vec4(m_sky.ground, 1.0f / static_cast<float>(std::max(shadows.mapSize, 1)));
+    for (int i = 0; i < 9; ++i)
+        fs.sh[i] = glm::vec4(m_skyIrradiance[static_cast<std::size_t>(i)], 0.0f);
     SDL_PushGPUFragmentUniformData(cmd, 0, &fs, sizeof(fs));
     VSUniforms vs{viewProj};
     SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
@@ -800,7 +1064,18 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         SDL_SetGPUScissor(pass, &scissor);
     }
 
+    SDL_BindGPUGraphicsPipeline(pass, m_skyPipeline);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+
+    // The shadow atlas and the sky cube, after the material's five samplers.
+    const SDL_GPUTextureSamplerBinding lighting[2] = {{m_shadowMap, m_shadowSampler},
+                                                      {m_environment, m_environmentSampler}};
     MaterialId bound = kInvalidTexture;
+    auto usePipeline = [&](SDL_GPUGraphicsPipeline* pipeline) {
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_BindGPUFragmentSamplers(pass, kMaterialSamplers, lighting, 2);
+        bound = kInvalidTexture;
+    };
     auto drawWorld = [&](const Batch& b) {
         if (b.surface != bound) {
             bindMaterial(cmd, pass, b.surface);
@@ -808,17 +1083,17 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         }
         drawBatch(pass, b);
     };
-    SDL_BindGPUGraphicsPipeline(pass, m_worldPipeline);
+    usePipeline(m_worldPipeline);
     for (const Batch& b : opaque)
         drawWorld(b);
     if (!transparent.empty()) {
-        SDL_BindGPUGraphicsPipeline(pass, m_transparentPipeline);
+        usePipeline(m_transparentPipeline);
         for (const Batch& b : transparent)
             drawWorld(b);
     }
     SDL_EndGPURenderPass(pass);
 
-    // 2. Tone mapping onto the window, then the HUD rectangles over it.
+    // 3. Tone mapping onto the window, then the HUD rectangles over it.
     SDL_GPUColorTargetInfo window{};
     window.texture = swapchain;
     window.load_op = SDL_GPU_LOADOP_DONT_CARE; // every pixel is written
@@ -833,8 +1108,6 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
 
     if (!overlay.empty()) {
         SDL_BindGPUGraphicsPipeline(pass, m_overlayPipeline);
-        bindMaterial(cmd, pass, kDefaultMaterial);
-        SDL_PushGPUFragmentUniformData(cmd, 0, &fs, sizeof(fs));
         vs.viewProj = glm::mat4(1.0f); // rectangles are already in NDC
         SDL_PushGPUVertexUniformData(cmd, 0, &vs, sizeof(vs));
         int clip = -1;

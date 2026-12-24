@@ -1,9 +1,12 @@
 // The renderer's CPU side: glTF materials and images read from models
-// (embedded textures and factor-only), generated tangents, and every shader
-// compiling for both GPU backends.
+// (embedded textures and factor-only), generated tangents, the sky's ambient
+// light, shadow cascades and their casters, and every shader compiling for
+// both GPU backends.
 
 #include "core/Paths.h"
 #include "render/ModelData.h"
+#include "render/Shadows.h"
+#include "render/Sky.h"
 
 #include <SDL3/SDL.h>
 
@@ -11,8 +14,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include <glm/ext/matrix_clip_space.hpp>
+#include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
+#include <glm/trigonometric.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -287,4 +294,221 @@ TEST_CASE("Every shader compiles for Direct3D 12 and Vulkan")
     }
     CHECK(shaders >= 2);
     std::filesystem::remove_all(out);
+}
+
+TEST_CASE("The sky's ambient light and reflections")
+{
+    SUBCASE("A sky the same in every direction lights every surface alike")
+    {
+        SkyParams sky;
+        sky.zenith = sky.horizon = sky.ground = glm::vec3(0.5f, 0.25f, 1.0f);
+        sky.sunColor = glm::vec3(0.0f);
+        const IrradianceSH sh = skyIrradiance(sky);
+        for (const glm::vec3 n : {glm::vec3(0, 1, 0), glm::vec3(0, -1, 0), glm::vec3(1, 0, 0), glm::normalize(glm::vec3(1, 1, -1))}) {
+            const glm::vec3 e = evalIrradiance(sh, n);
+            // Uniform radiance L gives irradiance pi L.
+            CHECK(e.r == doctest::Approx(0.5f * 3.14159265f).epsilon(0.01));
+            CHECK(e.b == doctest::Approx(1.0f * 3.14159265f).epsilon(0.01));
+        }
+        const SkyCube cube = prefilterSky(sky, 8, 4, 32);
+        REQUIRE(cube.texels.size() == 4);
+        for (const auto& level : cube.texels)
+            for (const auto& face : level)
+                for (const glm::vec4& t : face)
+                    CHECK(t.g == doctest::Approx(0.25f).epsilon(0.001));
+    }
+    SUBCASE("The default sky: brighter above than below, brightest towards the sun")
+    {
+        const SkyParams sky = makeSky({0.55f, 0.68f, 0.82f}, {-0.4f, -0.8f, -0.45f});
+        CHECK(glm::length(sky.toSun) == doctest::Approx(1.0f));
+        CHECK(sky.toSun.y > 0.0f);
+        const IrradianceSH sh = skyIrradiance(sky);
+        const glm::vec3 up = evalIrradiance(sh, {0, 1, 0}), down = evalIrradiance(sh, {0, -1, 0});
+        CHECK(up.b > down.b * 2.0f);
+        CHECK(glm::length(skyRadiance(sky, sky.toSun)) > glm::length(skyRadiance(sky, -sky.toSun)));
+        // The irradiance agrees with the radiance it came from, roughly: up
+        // sees the upper hemisphere.
+        CHECK(up.b == doctest::Approx(3.14159265f * skyRadiance(sky, glm::normalize(glm::vec3(0.3f, 0.6f, 0.2f))).b).epsilon(0.5));
+    }
+    SUBCASE("The cube's faces point the usual way, level 0 is the sky itself")
+    {
+        const SkyParams sky = makeSky({0.55f, 0.68f, 0.82f}, {-0.4f, -0.8f, -0.45f});
+        const glm::vec3 axes[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        for (int face = 0; face < 6; ++face) {
+            // The centre of an even-sized face is between texels: look at the four around it.
+            const glm::vec3 d = cubeTexelDirection(face, 3, 3, 8) + cubeTexelDirection(face, 4, 4, 8);
+            CHECK(glm::dot(glm::normalize(d), axes[face]) > 0.99f);
+        }
+        // +X face: right of the image is -Z, the top is +Y.
+        CHECK(cubeTexelDirection(0, 7, 3, 8).z < 0.0f);
+        CHECK(cubeTexelDirection(0, 3, 0, 8).y > 0.0f);
+        const SkyCube cube = prefilterSky(sky, 8, 4, 32);
+        const glm::vec4 t = cube.texels[0][2][3 * 8 + 5];
+        const glm::vec3 r = skyRadiance(sky, cubeTexelDirection(2, 5, 3, 8));
+        CHECK(t.r == doctest::Approx(r.r));
+        CHECK(t.b == doctest::Approx(r.b));
+        CHECK(cube.texels[3][0].size() == 1); // 8 >> 3
+    }
+}
+
+namespace {
+
+glm::mat4 cameraViewProj(const glm::vec3& eye, const glm::vec3& target)
+{
+    return glm::perspectiveRH_ZO(glm::radians(70.0f), 16.0f / 9.0f, 0.1f, 800.0f) *
+           glm::lookAtRH(eye, target, glm::vec3(0, 1, 0));
+}
+
+} // namespace
+
+TEST_CASE("Shadow cascades split the view and fit it")
+{
+    SUBCASE("Splits")
+    {
+        const auto even = cascadeSplits(1.0f, 101.0f, 4, 0.0f);
+        CHECK(even == std::vector<float>{1.0f, 26.0f, 51.0f, 76.0f, 101.0f});
+        const auto log = cascadeSplits(1.0f, 100.0f, 2, 1.0f);
+        CHECK(log[1] == doctest::Approx(10.0f));
+        for (const Quality q : {Quality::Low, Quality::Medium, Quality::High}) {
+            const ShadowSettings s = shadowSettings(q);
+            CHECK(parseQuality(qualityName(q)) == q);
+            const auto splits = cascadeSplits(0.1f, s.distance, s.cascades);
+            REQUIRE(splits.size() == static_cast<std::size_t>(s.cascades) + 1);
+            CHECK(splits.front() == doctest::Approx(0.1f));
+            CHECK(splits.back() == doctest::Approx(s.distance));
+            for (std::size_t i = 1; i < splits.size(); ++i)
+                CHECK(splits[i] > splits[i - 1]);
+            // The near cascade is small: sharp shadows close by.
+            CHECK(splits[1] < s.distance / static_cast<float>(s.cascades));
+        }
+        CHECK_FALSE(parseQuality("ultra"));
+        CHECK(shadowSettings(Quality::Low).mapSize <= shadowSettings(Quality::High).mapSize);
+        CHECK(shadowSettings(Quality::Low).distance < shadowSettings(Quality::High).distance);
+    }
+
+    const glm::vec3 light{-0.4f, -0.8f, -0.45f};
+    const glm::vec3 eye{10.0f, 3.0f, 20.0f};
+    const glm::mat4 viewProj = cameraViewProj(eye, eye + glm::vec3(0.3f, -0.2f, -1.0f));
+    const ViewFrustum frustum = viewFrustum(viewProj, eye);
+    CHECK(frustum.nearDist == doctest::Approx(0.1f).epsilon(0.01));
+    CHECK(frustum.farDist == doctest::Approx(800.0f).epsilon(0.01));
+    const ShadowSettings settings = shadowSettings(Quality::High);
+    const auto splits = cascadeSplits(frustum.nearDist, settings.distance, settings.cascades);
+
+    SUBCASE("Each cascade holds its slice of the view")
+    {
+        for (int c = 0; c < settings.cascades; ++c) {
+            CAPTURE(c);
+            const auto corners = frustumSlice(frustum, splits[static_cast<std::size_t>(c)], splits[static_cast<std::size_t>(c) + 1]);
+            for (const glm::vec3& p : corners)
+                CHECK(glm::dot(p - eye, frustum.forward) ==
+                      doctest::Approx(&p < &corners[4] ? splits[static_cast<std::size_t>(c)] : splits[static_cast<std::size_t>(c) + 1]).epsilon(0.001));
+            const Cascade cascade = fitCascade(corners, light, settings.mapSize);
+            for (const glm::vec3& p : corners) {
+                const glm::vec4 clip = cascade.viewProj * glm::vec4(p, 1.0f);
+                CHECK(std::abs(clip.x) <= 1.0f);
+                CHECK(std::abs(clip.y) <= 1.0f);
+                CHECK(clip.z >= 0.0f);
+                CHECK(clip.z <= 1.0f);
+                CHECK(castsInto(cascade, p, 0.0f));
+            }
+            // Not much bigger than the slice.
+            float diagonal = 0.0f;
+            for (const glm::vec3& a : corners)
+                for (const glm::vec3& b : corners)
+                    diagonal = std::max(diagonal, glm::length(a - b));
+            CHECK(cascade.radius <= diagonal * 0.6f); // a sphere about the centre: a little over half
+            CHECK(cascade.texel == doctest::Approx(2.0f * cascade.radius / static_cast<float>(settings.mapSize)));
+        }
+    }
+    SUBCASE("Cascades are stable as the camera moves and turns")
+    {
+        const auto slice = [&](const glm::vec3& at, const glm::vec3& towards) {
+            const glm::mat4 vp = cameraViewProj(at, at + towards);
+            return fitCascade(frustumSlice(viewFrustum(vp, at), splits[1], splits[2]), light, settings.mapSize);
+        };
+        const Cascade a = slice(eye, {0.3f, -0.2f, -1.0f});
+        // Turning keeps the size: the cascade is a sphere around the slice.
+        const Cascade turned = slice(eye, {-0.8f, -0.2f, -0.4f});
+        CHECK(turned.radius == doctest::Approx(a.radius));
+        // Moving slides the map by whole texels: a fixed world point lands
+        // on the same spot of a texel.
+        for (const float step : {0.013f, 0.29f, 1.7f}) {
+            const Cascade moved = slice(eye + glm::vec3(step, 0.0f, -step * 0.6f), {0.3f, -0.2f, -1.0f});
+            const glm::vec4 p0 = a.viewProj * glm::vec4(3.0f, 0.0f, 5.0f, 1.0f);
+            const glm::vec4 p1 = moved.viewProj * glm::vec4(3.0f, 0.0f, 5.0f, 1.0f);
+            const float texels = (p1.x - p0.x) * 0.5f * static_cast<float>(settings.mapSize);
+            CHECK(std::abs(texels - std::round(texels)) < 0.01f);
+            const float rows = (p1.y - p0.y) * 0.5f * static_cast<float>(settings.mapSize);
+            CHECK(std::abs(rows - std::round(rows)) < 0.01f);
+        }
+    }
+    SUBCASE("Casters: near ones in the near cascade, tall ones towards the sun still cast, far ones in none")
+    {
+        std::vector<Cascade> cascades;
+        for (int c = 0; c < settings.cascades; ++c)
+            cascades.push_back(fitCascade(frustumSlice(frustum, splits[static_cast<std::size_t>(c)], splits[static_cast<std::size_t>(c) + 1]),
+                                          light, settings.mapSize));
+        const glm::vec3 ahead = eye + frustum.forward * 4.0f;
+        const glm::vec3 toSun = -glm::normalize(light);
+        const std::vector<CasterSphere> casters = {
+            {ahead, 1.0f},                          // just in front of the camera
+            {ahead + toSun * 40.0f, 3.0f},          // a tall tower up the sun's ray
+            {eye + glm::vec3(0, 0, 900.0f), 2.0f},  // far behind, out of the shadow range
+        };
+        const auto assigned = assignCasters(cascades, casters);
+        REQUIRE(assigned.size() == cascades.size());
+        const auto has = [&](int c, std::uint32_t i) {
+            return std::find(assigned[static_cast<std::size_t>(c)].begin(), assigned[static_cast<std::size_t>(c)].end(), i) !=
+                   assigned[static_cast<std::size_t>(c)].end();
+        };
+        CHECK(has(0, 0));
+        CHECK(has(0, 1));
+        for (int c = 0; c < settings.cascades; ++c)
+            CHECK_FALSE(has(c, 2));
+    }
+}
+
+TEST_CASE("Shadow casters stay within the frame budget")
+{
+    // A busy arena: 2,500 casters (boxes, props, tanks) over 200 x 200 m,
+    // seen from a tank's camera. The shadow pass draws each caster in the
+    // cascades it reaches. Culling keeps that close to once per caster in
+    // range (neighbouring cascades overlap a little), well short of every
+    // caster in every cascade; lower presets draw fewer. Draw calls stay one
+    // per mesh per cascade, since casters are instanced.
+    std::vector<CasterSphere> casters;
+    for (int x = 0; x < 50; ++x)
+        for (int z = 0; z < 50; ++z)
+            casters.push_back({{-100.0f + 4.0f * static_cast<float>(x), 1.0f, -100.0f + 4.0f * static_cast<float>(z)}, 1.5f});
+    const glm::vec3 light{-0.4f, -0.8f, -0.45f};
+    const glm::vec3 eye{0.0f, 3.5f, 60.0f};
+    const glm::mat4 viewProj = cameraViewProj(eye, eye + glm::vec3(0.0f, -0.25f, -1.0f));
+    const ViewFrustum frustum = viewFrustum(viewProj, eye);
+    std::size_t previous = 0;
+    for (const Quality q : {Quality::Low, Quality::Medium, Quality::High}) {
+        CAPTURE(qualityName(q));
+        const ShadowSettings s = shadowSettings(q);
+        const auto splits = cascadeSplits(frustum.nearDist, s.distance, s.cascades);
+        std::vector<Cascade> cascades;
+        for (int c = 0; c < s.cascades; ++c)
+            cascades.push_back(fitCascade(frustumSlice(frustum, splits[static_cast<std::size_t>(c)], splits[static_cast<std::size_t>(c) + 1]),
+                                          light, s.mapSize));
+        std::size_t drawn = 0;
+        std::vector<bool> inRange(casters.size(), false);
+        for (const auto& list : assignCasters(cascades, casters)) {
+            drawn += list.size();
+            for (const std::uint32_t i : list)
+                inRange[i] = true;
+        }
+        const auto unique = static_cast<std::size_t>(std::count(inRange.begin(), inRange.end(), true));
+        const std::string report = std::string(qualityName(q)) + ": " + std::to_string(drawn) +
+                                   " caster draws for " + std::to_string(unique) + " casters in range of " +
+                                   std::to_string(casters.size());
+        MESSAGE(report);
+        CHECK(drawn <= unique * 3 / 2);
+        CHECK(drawn < casters.size() * static_cast<std::size_t>(s.cascades) / 2);
+        CHECK(drawn > previous);
+        previous = drawn;
+    }
 }

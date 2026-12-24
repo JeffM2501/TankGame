@@ -533,6 +533,7 @@ TEST_CASE("Client settings remember the name, servers and crosshair")
     s.hideFiltered = true;
     s.knownServers = {{"example.org:5154", std::string(64, 'a')}, {"127.0.0.1:27650", std::string(64, 'b')}};
     s.centralUrl = "https://central.example.org";
+    s.graphicsQuality = "low";
     tg::game::rememberServer(s, "example.org");
     tg::game::rememberServer(s, "127.0.0.1:27650");
     tg::game::rememberServer(s, "example.org"); // back to the top, once
@@ -544,6 +545,13 @@ TEST_CASE("Client settings remember the name, servers and crosshair")
 
     REQUIRE(tg::game::saveClientSettings(file, s)); // makes the folders
     CHECK(tg::game::loadClientSettings(file, &error) == s);
+
+    // An unknown graphics quality falls back to high.
+    {
+        std::ofstream out(file, std::ios::trunc);
+        out << R"({ "graphicsQuality": "ultra" })";
+    }
+    CHECK(tg::game::loadClientSettings(file, &error).graphicsQuality == "high");
 
     // A broken file gives the defaults and says why.
     {

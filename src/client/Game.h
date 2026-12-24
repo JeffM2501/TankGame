@@ -108,6 +108,8 @@ private:
     void dropGame();                       // forgets the session or offline world
     void openMainMenu(const std::string& status, bool bad);
     void saveSettings();
+    // Sets the renderer's shadow quality and what the in-game menu shows.
+    void applyGraphicsQuality(render::Quality quality);
     void handleUiActions();
     // Signing in (Phase 9): the central client, its events, the account strip.
     void startCentral();

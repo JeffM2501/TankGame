@@ -185,6 +185,7 @@ struct UiAction {
         OpenStats,
         StatsClosed,
         StatsSeason,   // text: the season to show
+        CycleGraphics, // the in-game menu's Graphics button: the next quality preset
     };
     Kind kind = Kind::Resume;
     std::string name, address, map, mode, provider;
@@ -321,6 +322,8 @@ public:
     void setStats(const StatsState& state);
     // The menus offer Stats (an account service is set).
     void setStatsAvailable(bool available);
+    // What the in-game menu's Graphics button shows ("High", ...).
+    void setGraphicsQuality(std::string label);
 
     // Any screen that takes the mouse and keys (everything but the HUD).
     [[nodiscard]] bool overlayOpen() const;

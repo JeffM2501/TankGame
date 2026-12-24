@@ -1445,6 +1445,24 @@ Linux tarball; servers stay on Docker (`docs/OPERATIONS.md`).
    tanks casting. Quality presets (low, medium, high) set shadow size,
    cascades and distance, in the options menu. Tests: cascade splits and
    their fit to the view; shadows draw within the frame budget.
+   *Done:* `render/Sky` makes the sky from the map's colour and the sun:
+   radiance (a gradient and a glow around the sun), its irradiance as SH9,
+   and a 32-texel cube prefiltered for GGX (6 roughness levels), all on the
+   CPU when the sky changes. `render/Shadows` splits the view (practical
+   splits), fits each cascade to a sphere around its slice snapped to whole
+   texels, and culls casters against the slice's own light-space box (with
+   a 50 m reach towards the sun). The frame: the shadow atlas (cascades side
+   by side, depth-biased), then the sky (`sky.hlsl`) and the world into the
+   HDR target, then tone mapping and the HUD (`overlay.hlsl`). `world.hlsl`
+   shades with GGX (height-correlated Smith, Schlick), 3x3 filtered shadow
+   taps that fade out at the shadow distance, the SH9 ambient and the
+   prefiltered reflections (Karis' environment-BRDF fit); fog fades to the
+   sky. Presets: low 1024 px x 2 cascades to 60 m, medium 2048 x 3 to
+   100 m, high 2048 x 4 to 150 m; there is no options menu, so the in-game
+   menu gained "Graphics: <preset>", which cycles and is kept in
+   settings.json (`graphicsQuality`). The budget test: 2,500 casters over a
+   200 m arena draw about 1.5 times per caster in range at high, fewer
+   lower down; draw calls stay one per mesh per cascade.
 3. **The tank kit, by loadout**: the kit's models move into `data/models/`
    (which files, and their size, agreed first). `data/defs/visuals.json`
    maps each chassis to a hull, each weapon and accessory to a kit part

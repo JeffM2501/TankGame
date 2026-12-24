@@ -20,6 +20,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <fstream>
@@ -272,6 +273,7 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
             m_options.reticleOnHit = m_settings.reticleOnHit;
             m_options.reticleDistance = m_settings.reticleDistance;
         }
+        applyGraphicsQuality(render::parseQuality(m_settings.graphicsQuality).value_or(render::Quality::High));
     }
 
     startCentral();
@@ -584,6 +586,14 @@ bool Game::fetchTicket(const net::PublicKey& connectionKey, std::string* error)
     TG_INFO("join ticket for {} (server {}) at {}:{}", m_ticket->name, m_ticket->serverId, m_ticket->address,
             m_ticket->port);
     return true;
+}
+
+void Game::applyGraphicsQuality(render::Quality quality)
+{
+    m_renderer.setQuality(quality);
+    std::string label = render::qualityName(quality);
+    label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+    m_ui.setGraphicsQuality(label);
 }
 
 void Game::saveSettings()
@@ -1813,6 +1823,15 @@ void Game::handleUiActions()
         case ui::UiAction::Kind::OpenLoadout:
             toggleLoadoutScreen();
             break;
+        case ui::UiAction::Kind::CycleGraphics: {
+            const render::Quality next = m_renderer.quality() == render::Quality::Low      ? render::Quality::Medium
+                                         : m_renderer.quality() == render::Quality::Medium ? render::Quality::High
+                                                                                           : render::Quality::Low;
+            applyGraphicsQuality(next);
+            m_settings.graphicsQuality = render::qualityName(next);
+            saveSettings();
+            break;
+        }
         case ui::UiAction::Kind::LeaveRoom:
             if (m_session)
                 m_transport->send(m_session->leaveRoom(), true);
