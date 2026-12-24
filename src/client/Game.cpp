@@ -235,7 +235,7 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
 
     if (options.sound) {
         std::string audioError;
-        if (!m_audio.init(&audioError))
+        if (!m_audio.init(m_dataDir / "sounds", &audioError))
             TG_WARN("no sound: {}", audioError);
     }
 
@@ -272,6 +272,7 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
         }
         applyGraphicsQuality(render::parseQuality(m_settings.graphicsQuality).value_or(render::Quality::High));
     }
+    applyVolumes();
 
     startCentral();
 
@@ -593,6 +594,15 @@ void Game::applyGraphicsQuality(render::Quality quality)
     label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
     m_ui.setGraphicsQuality(label);
     applyEffects();
+}
+
+void Game::applyVolumes()
+{
+    m_audio.setVolumes(m_settings.masterVolume, m_settings.effectsVolume, m_settings.enginesVolume,
+                       m_settings.interfaceVolume);
+    const auto percent = [](float v) { return static_cast<int>(std::lround(v * 100.0f)); };
+    m_ui.setVolumes(percent(m_settings.masterVolume), percent(m_settings.effectsVolume),
+                    percent(m_settings.enginesVolume), percent(m_settings.interfaceVolume));
 }
 
 void Game::applyEffects()
@@ -1724,6 +1734,7 @@ void Game::sendCreateRoom(const ui::CreateRoomForm& form)
 void Game::handleUiActions()
 {
     for (const ui::UiAction& a : m_ui.takeActions()) {
+        m_audio.play2D(audio::Sound::UiClick);
         switch (a.kind) {
         case ui::UiAction::Kind::Connect: {
             std::string address = a.address;
@@ -1857,6 +1868,19 @@ void Game::handleUiActions()
             applyGraphicsQuality(next);
             m_settings.graphicsQuality = render::qualityName(next);
             saveSettings();
+            break;
+        }
+        case ui::UiAction::Kind::AdjustVolume: {
+            float* volume = a.text == "master"    ? &m_settings.masterVolume
+                            : a.text == "effects" ? &m_settings.effectsVolume
+                            : a.text == "engines" ? &m_settings.enginesVolume
+                            : a.text == "interface" ? &m_settings.interfaceVolume
+                                                    : nullptr;
+            if (volume) {
+                *volume = std::clamp(std::round(*volume * 10.0f + (a.flag ? 1.0f : -1.0f)) / 10.0f, 0.0f, 1.0f);
+                applyVolumes();
+                saveSettings();
+            }
             break;
         }
         case ui::UiAction::Kind::ToggleEffect: {
@@ -2186,7 +2210,7 @@ void Game::draw(const game::ClientView& view)
     const sim::Tank* found = findById(view.tanks, me);
     if (!found || !found->chassis) {
         m_hud = {};
-        m_audio.setEngine(false, 0.0f);
+        m_audio.setEngines({});
         return; // not spawned yet (waiting for the first snapshot)
     }
 
@@ -2215,9 +2239,17 @@ void Game::draw(const game::ClientView& view)
     m_lastViewProj = proj * viewMat;
     m_lastCameraPos = camPos;
     m_audio.setListener(camPos, camDir);
-    const float topSpeed = player.chassis->topSpeed * player.stats.speedMultiplier;
-    m_audio.setEngine(player.alive && matchPlaying(),
-                      topSpeed > 0.0f ? glm::length(glm::vec2(player.velocity.x, player.velocity.z)) / topSpeed : 0.0f);
+    // Engines: ours while we drive, and the tanks we can see.
+    m_engineSources.clear();
+    for (const sim::Tank& tank : view.tanks) {
+        const sim::Tank& t = tank.id == me ? player : tank;
+        if (!t.alive || t.hidden || !t.chassis || (t.id == me && !matchPlaying()))
+            continue;
+        const float topSpeed = t.chassis->topSpeed * t.stats.speedMultiplier;
+        const float speed = topSpeed > 0.0f ? glm::length(glm::vec2(t.velocity.x, t.velocity.z)) / topSpeed : 0.0f;
+        m_engineSources.push_back({t.id, t.chassis->id, t.position, speed, t.id == me});
+    }
+    m_audio.setEngines(m_engineSources);
 
     // Ground and map geometry (auto-repeating grid material).
     m_renderer.drawMesh(m_ground, glm::mat4(1.0f), {0.47f, 0.50f, 0.42f, 1.0f}, render::Material::Grid, 4.0f);

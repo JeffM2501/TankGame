@@ -28,6 +28,12 @@ ClientSettings loadClientSettings(const std::filesystem::path& file, std::string
     get("knownServers", s.knownServers);
     get("centralUrl", s.centralUrl);
     get("graphicsQuality", s.graphicsQuality);
+    get("masterVolume", s.masterVolume);
+    get("effectsVolume", s.effectsVolume);
+    get("enginesVolume", s.enginesVolume);
+    get("interfaceVolume", s.interfaceVolume);
+    for (float* v : {&s.masterVolume, &s.effectsVolume, &s.enginesVolume, &s.interfaceVolume})
+        *v = std::clamp(*v, 0.0f, 1.0f);
     if (s.graphicsQuality != "low" && s.graphicsQuality != "medium" && s.graphicsQuality != "high")
         s.graphicsQuality = "high";
     if (const auto it = json->find("effects"); it != json->end() && it->is_object())
@@ -55,6 +61,10 @@ bool saveClientSettings(const std::filesystem::path& file, const ClientSettings&
     json["knownServers"] = s.knownServers;
     json["centralUrl"] = s.centralUrl;
     json["graphicsQuality"] = s.graphicsQuality;
+    json["masterVolume"] = s.masterVolume;
+    json["effectsVolume"] = s.effectsVolume;
+    json["enginesVolume"] = s.enginesVolume;
+    json["interfaceVolume"] = s.interfaceVolume;
     json["effects"] = Json::object();
     for (const auto& [name, on] : s.effectOverrides)
         json["effects"][name] = on;

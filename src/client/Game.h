@@ -174,6 +174,8 @@ private:
     ui::Ui m_ui; // after the renderer: shuts down first
     ui::HudState m_hud;
     audio::Audio m_audio;
+    std::vector<audio::EngineSource> m_engineSources; // this frame's
+    void applyVolumes();
     render::MeshId m_cube = render::kInvalidMesh;
     render::MeshId m_wedge = render::kInvalidMesh;
     render::MeshId m_cylinder = render::kInvalidMesh;

@@ -308,8 +308,9 @@ project "render"
 project "audio"
     kind "StaticLib"
     warnings "Extra"
-    includedirs { "src", "vendor/glm", SDL_INSTALL .. "/include" }
+    includedirs { "vendor/stb_vorbis", SDL_INSTALL .. "/include" }
     files { "src/audio/**.h", "src/audio/**.cpp" }
+    useCore()
 
 -- RmlUi integration: context, documents, input routing and drawing.
 project "ui"
@@ -433,7 +434,7 @@ project "tests"
     warnings "Extra"
     includedirs { "vendor/doctest/include" }
     files { "tests/**.h", "tests/**.cpp" }
-    links { "edit", "game", "render", "net", "sim", "script" }
+    links { "edit", "game", "audio", "render", "net", "sim", "script" }
     includedirs { "vendor/ixwebsocket" }
     useOnline()
     useEnet()

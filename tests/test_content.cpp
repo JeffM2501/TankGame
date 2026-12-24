@@ -535,6 +535,8 @@ TEST_CASE("Client settings remember the name, servers and crosshair")
     s.centralUrl = "https://central.example.org";
     s.graphicsQuality = "low";
     s.effectOverrides = {{"ssao", true}, {"bloom", false}};
+    s.masterVolume = 0.5f;
+    s.enginesVolume = 0.3f;
     tg::game::rememberServer(s, "example.org");
     tg::game::rememberServer(s, "127.0.0.1:27650");
     tg::game::rememberServer(s, "example.org"); // back to the top, once

@@ -1,0 +1,79 @@
+{
+  "//": "Client-side sounds (not part of the content a server sends). Each sound lists its recordings, played in turn at random; volume and pitch scale every play, vary is the random pitch either way, length (seconds) cuts a long recording short with a fade, bus is effects (default), engines or interface. Engines: one loop per chassis, its pitch from idlePitch at rest to topPitch at top speed. Sources and licences: LICENSES.md.",
+  "sounds": {
+    "cannon": {
+      "files": ["rubberduck_bang/cannon_01.ogg", "rubberduck_bang/cannon_02.ogg", "rubberduck_bang/cannon_03.ogg",
+                "rubberduck_bang/cannon_04.ogg", "rubberduck_bang/cannon_05.ogg"],
+      "volume": 1.0, "pitch": 0.85, "vary": 0.05, "length": 1.1
+    },
+    "shotgun": {
+      "files": ["rubberduck_bang/shot_01.ogg", "rubberduck_bang/shot_02.ogg", "rubberduck_bang/shot_03.ogg"],
+      "volume": 1.0, "pitch": 0.9
+    },
+    "mortar": {
+      "files": ["rubberduck_bang/bang_01.ogg", "rubberduck_bang/bang_03.ogg", "rubberduck_bang/bang_05.ogg"],
+      "volume": 0.9, "pitch": 0.7
+    },
+    "laser": {
+      "files": ["kenney_scifi/laserLarge_000.ogg", "kenney_scifi/laserLarge_001.ogg", "kenney_scifi/laserLarge_002.ogg",
+                "kenney_scifi/laserLarge_003.ogg", "kenney_scifi/laserLarge_004.ogg"],
+      "volume": 0.6
+    },
+    "missile": {
+      "files": ["kenney_scifi/thrusterFire_000.ogg", "kenney_scifi/thrusterFire_001.ogg", "kenney_scifi/thrusterFire_002.ogg"],
+      "volume": 0.7, "pitch": 1.2, "length": 0.8
+    },
+    "heal": {
+      "files": ["kenney_interface/maximize_001.ogg", "kenney_interface/maximize_002.ogg",
+                "kenney_interface/maximize_003.ogg", "kenney_interface/maximize_004.ogg"],
+      "volume": 0.6
+    },
+    "explosion": {
+      "files": ["kenney_scifi/explosionCrunch_000.ogg", "kenney_scifi/explosionCrunch_001.ogg",
+                "kenney_scifi/explosionCrunch_002.ogg", "kenney_scifi/explosionCrunch_003.ogg",
+                "kenney_scifi/explosionCrunch_004.ogg", "kenney_scifi/lowFrequency_explosion_000.ogg",
+                "kenney_scifi/lowFrequency_explosion_001.ogg"],
+      "volume": 1.0
+    },
+    "hit": {
+      "files": ["kenney_scifi/impactMetal_000.ogg", "kenney_scifi/impactMetal_001.ogg", "kenney_scifi/impactMetal_002.ogg",
+                "kenney_scifi/impactMetal_003.ogg", "kenney_scifi/impactMetal_004.ogg",
+                "rubberduck_metal/metal_hit_01.ogg", "rubberduck_metal/metal_hit_02.ogg",
+                "rubberduck_metal/metal_hit_03.ogg", "rubberduck_metal/metal_hit_04.ogg",
+                "rubberduck_metal/metal_hit_05.ogg"],
+      "volume": 0.8
+    },
+    "impact": {
+      "files": ["rubberduck_bang/bang_02.ogg", "rubberduck_bang/bang_04.ogg", "rubberduck_bang/bang_06.ogg",
+                "rubberduck_bang/bang_08.ogg"],
+      "volume": 0.5, "pitch": 1.25, "length": 0.6
+    },
+    "deflect": {
+      "files": ["kenney_scifi/forceField_000.ogg", "kenney_scifi/forceField_001.ogg", "kenney_scifi/forceField_002.ogg",
+                "kenney_scifi/forceField_003.ogg", "kenney_scifi/forceField_004.ogg"],
+      "volume": 0.7
+    },
+    "pickup": {
+      "files": ["kenney_interface/confirmation_001.ogg", "kenney_interface/confirmation_002.ogg"],
+      "volume": 0.7, "vary": 0.0, "bus": "interface"
+    },
+    "deploy": {
+      "files": ["kenney_scifi/doorOpen_000.ogg", "kenney_scifi/doorOpen_001.ogg", "kenney_scifi/doorOpen_002.ogg"],
+      "volume": 0.7
+    },
+    "flag_taken": {"files": ["kenney_interface/confirmation_003.ogg"], "volume": 0.8, "vary": 0.0, "bus": "interface"},
+    "flag_returned": {"files": ["kenney_interface/back_001.ogg"], "volume": 0.8, "vary": 0.0, "bus": "interface"},
+    "flag_captured": {"files": ["kenney_interface/confirmation_004.ogg"], "volume": 0.9, "vary": 0.0, "bus": "interface"},
+    "match_start": {"files": ["kenney_interface/bong_001.ogg"], "volume": 0.8, "vary": 0.0, "bus": "interface"},
+    "ui_click": {
+      "files": ["kenney_interface/click_001.ogg", "kenney_interface/click_002.ogg", "kenney_interface/click_003.ogg",
+                "kenney_interface/click_004.ogg", "kenney_interface/click_005.ogg"],
+      "volume": 0.5, "vary": 0.0, "bus": "interface"
+    }
+  },
+  "engines": {
+    "light": {"file": "kenney_scifi/spaceEngineSmall_000.ogg", "volume": 0.35, "idlePitch": 0.9, "topPitch": 1.4},
+    "medium": {"file": "kenney_scifi/spaceEngine_000.ogg", "volume": 0.4, "idlePitch": 0.75, "topPitch": 1.2},
+    "heavy": {"file": "kenney_scifi/spaceEngineLow_000.ogg", "volume": 0.45, "idlePitch": 0.65, "topPitch": 1.05}
+  }
+}

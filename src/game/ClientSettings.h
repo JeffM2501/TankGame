@@ -31,6 +31,11 @@ struct ClientSettings {
     // Effects switched apart from the preset, by name (bloom, fxaa, ssao, lights,
     // decals): on or off. Choosing a preset clears them.
     std::map<std::string, bool> effectOverrides;
+    // Sound volumes, 0-1: everything, then each bus.
+    float masterVolume = 0.8f;
+    float effectsVolume = 1.0f;
+    float enginesVolume = 1.0f;
+    float interfaceVolume = 1.0f;
 
     bool operator==(const ClientSettings&) const = default;
 };

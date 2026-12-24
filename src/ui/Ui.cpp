@@ -320,6 +320,7 @@ struct Ui::Impl {
     bool statsLoading = false, hasMine = false, statsNoteBad = false, statsAvailable = false;
     Rml::String graphics = "High"; // the in-game menu's Graphics button
     bool fxBloom = true, fxFxaa = true, fxSsao = true, fxLights = true, fxDecals = true; // its effect switches
+    int volMaster = 80, volEffects = 100, volEngines = 100, volInterface = 100;         // and volumes (%)
     std::vector<Rml::String> seasons;
     Rml::String season, seasonInfo, tierName, tierColor, headline, placement, statsNote;
     std::vector<StatsLineModel> mine;
@@ -695,12 +696,24 @@ struct Ui::Impl {
         c.Bind("fx_ssao", &fxSsao);
         c.Bind("fx_lights", &fxLights);
         c.Bind("fx_decals", &fxDecals);
+        c.Bind("vol_master", &volMaster);
+        c.Bind("vol_effects", &volEffects);
+        c.Bind("vol_engines", &volEngines);
+        c.Bind("vol_interface", &volInterface);
         c.BindEventCallback("act", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
             if (args.empty())
                 return;
             const Rml::String what = args[0].Get<Rml::String>();
             if (what == "graphics") {
                 act(UiAction::Kind::CycleGraphics); // the menu stays open
+                return;
+            }
+            if ((what == "louder" || what == "quieter") && args.size() > 1) {
+                UiAction a;
+                a.kind = UiAction::Kind::AdjustVolume;
+                a.text = args[1].Get<Rml::String>();
+                a.flag = what == "louder";
+                actions.push_back(std::move(a)); // the menu stays open
                 return;
             }
             if (what == "effect" && args.size() > 1) {
@@ -1404,6 +1417,16 @@ void Ui::setEffectSwitches(bool bloom, bool fxaa, bool ssao, bool lights, bool d
     m->fxLights = lights;
     m->fxDecals = decals;
     for (const char* name : {"fx_bloom", "fx_fxaa", "fx_ssao", "fx_lights", "fx_decals"})
+        m->gameMenuModel.DirtyVariable(name);
+}
+
+void Ui::setVolumes(int master, int effects, int engines, int ui)
+{
+    m->volMaster = master;
+    m->volEffects = effects;
+    m->volEngines = engines;
+    m->volInterface = ui;
+    for (const char* name : {"vol_master", "vol_effects", "vol_engines", "vol_interface"})
         m->gameMenuModel.DirtyVariable(name);
 }
 

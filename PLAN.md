@@ -1523,6 +1523,21 @@ Linux tarball; servers stay on Docker (`docs/OPERATIONS.md`).
    engines, interface) with volume settings; engine loops per chassis.
    Sounds are client-side only (not in the content hash). Tests: every
    sound event has a file; the mixer stays within its voice cap.
+   *Done:* 66 CC0 recordings from four OpenGameArt packs (Kenney's Sci-Fi
+   and Interface Sounds, rubberduck's bangs and metal hits), kept by pack
+   under `data/sounds/` with `LICENSES.md`; stb_vorbis 1.25 decodes them
+   at start-up to 48 kHz mono, trimming leading silence. `sounds.json`
+   lists each sound's recordings (3 to 10 per effect, never the same one
+   twice running, with a little random pitch), its volume, pitch, length
+   and bus, and one engine loop per chassis (made seamless with a
+   crossfade). `audio/Mixer` is apart from the device so it can be tested:
+   48 one-shot voices (a new sound replaces the quietest if it is louder)
+   and 8 engine loops (the local tank's, then the nearest others' within
+   90 m, gliding in pitch and level with speed), on effects, engines and
+   interface buses. The in-game menu sets the master and each bus volume
+   in steps of 10%, saved in the client settings; menu buttons click.
+   No real tank engine was found under CC0, so the loops are Kenney's
+   low sci-fi engines pitched per chassis.
 6. **Performance**: CPU and GPU timings on screen (a debug overlay), with
    budgets: 60 fps at high on a mid-range GPU with 32 tanks, the server's
    tick within budget with 32 players and bots. Fix what the measurements

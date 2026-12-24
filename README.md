@@ -300,4 +300,4 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `tests/` | Unit tests |
 | `fuzz/` | libFuzzer targets for every parser of untrusted bytes, with ASan and UBSan (`tools/fuzz.sh`, Linux) |
 | `services/central` | The central service (C# / ASP.NET Core, PostgreSQL): accounts, signing in, servers, friends, seasons and moderation (with its passkey admin page), with its own tests and deployment files |
-| `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15, RmlUi 6.3, Dear ImGui 1.93.1 (docking), ImGuizmo, FreeType 2.15.0, libsodium 1.0.23, Mbed TLS 4.3.0, IXWebSocket 13.0.0 (see each `TANKGAME.md` for trims and patches) |
+| `vendor/` | SDL 3.4.22, ENet 1.3.18, nlohmann/json 3.12.0, GLM 1.0.3, spdlog 1.17.0, doctest 2.5.3, BLAKE3 1.8.9, cgltf 1.15, RmlUi 6.3, Dear ImGui 1.93.1 (docking), ImGuizmo, FreeType 2.15.0, libsodium 1.0.23, Mbed TLS 4.3.0, IXWebSocket 13.0.0, stb_vorbis 1.25 (see each `TANKGAME.md` for trims and patches) |
