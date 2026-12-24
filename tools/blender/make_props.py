@@ -1,14 +1,16 @@
 """Build the placeholder props (data/models/props/*.glb) in Blender.
 
 Run headless from the repository root:
-    blender -b --factory-startup --python tools/blender/make_props.py
+    blender -b --factory-startup --python tools/blender/make_props.py [-- NAME...]
+(names, such as "bunker", build only those props).
 
 Each prop is built from coloured primitives and exported as glb (+Y up, the
 model's origin at its bottom centre, its front facing +Z). Collision is
 authored as empties named col_box*, col_ramp* or col_cyl*: unit primitives
 (-0.5..0.5) under the empty's transform, drawn in Blender as cubes of display
 size 0.5 so they show the shape they describe. The game reads them (see
-src/sim/ModelCollision.h) and never draws them.
+src/sim/ModelCollision.h) and never draws them. The bunker has none: its
+collision is set up in the editor's model inspector (bunker.model.json).
 
 Coordinates below are in game axes (x right, y up, z forward); Blender is Z up
 with -Y forward, so g2b() converts.
@@ -238,7 +240,34 @@ def make_pillar():
     export("pillar")
 
 
+def make_bunker():
+    """A concrete bunker, open at the back, with a firing slit in the front.
+
+    No col_ empties: its colliders come from bunker.model.json, made in the
+    editor's model inspector."""
+    reset()
+    concrete = material("concrete", CONCRETE)
+    w, d, wall, h, slit_lo, slit_hi, roof = 8.0, 6.0, 0.5, 2.2, 1.2, 1.7, 0.4
+    front = d / 2 - wall / 2
+    box("front_low", (0, slit_lo / 2, front), (w, slit_lo, wall), concrete)
+    box("front_lintel", (0, (slit_hi + h) / 2, front), (w, h - slit_hi, wall), concrete)
+    for i, sx in enumerate((-1, 1)):
+        box(f"side{i}", (sx * (w / 2 - wall / 2), h / 2, 0), (wall, h, d), concrete)
+        # the slit's ends, so it is a slit and not a gap between walls
+        box(f"slit_post{i}", (sx * (w / 2 - 0.75), (slit_lo + slit_hi) / 2, front), (1.0, slit_hi - slit_lo, wall),
+            concrete)
+    box("roof", (0, h + roof / 2, 0), (w + 0.4, roof, d + 0.4), material("metal_dark", METAL_DARK))
+    box("stripe", (0, slit_lo - 0.1, d / 2 + 0.01), (w, 0.2, 0.02), material("stripe", STRIPE))
+    export("bunker")
+
+
+PROPS = {"crate": make_crate, "crate_stack": make_crate_stack, "barrier": make_barrier, "tower": make_tower,
+         "ramp": make_ramp, "pillar": make_pillar, "bunker": make_bunker}
+
 if __name__ == "__main__":
-    for make in (make_crate, make_crate_stack, make_barrier, make_tower, make_ramp, make_pillar):
-        make()
+    names = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else list(PROPS)
+    for name in names:
+        if name not in PROPS:
+            sys.exit(f"make_props: no prop '{name}' (props: {', '.join(PROPS)})")
+        PROPS[name]()
     sys.exit(0)

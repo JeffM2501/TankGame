@@ -8,6 +8,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <set>
 #include <sstream>
 
@@ -70,8 +71,11 @@ TEST_CASE("Scripts round-trip through the editor's document, unknown fields and 
         // What the file says survives saving, in its own order.
         CHECK(DocJson::parse(doc->text()) == original);
         // The editor's positions and comments are kept, and the game still loads it.
+        // Every node without a position gets one (scripts drawn in the editor have them all).
+        const auto unplaced = std::count_if(graphNodes(*doc).begin(), graphNodes(*doc).end(),
+                                            [](const DocJson& n) { return !n.contains("position"); });
         auto placed = layoutUnplacedNodes(*doc, [](const script::Node&) { return glm::vec2(200, 80); });
-        CHECK(placed.size() == graphNodes(*doc).size());
+        CHECK(placed.size() == static_cast<std::size_t>(unplaced));
         REQUIRE(doc->applyAsLoaded(placed));
         CHECK_FALSE(doc->dirty());
         REQUIRE(doc->set("comment", DocPointer("/comments"),
@@ -151,6 +155,14 @@ TEST_CASE("Links are checked as scriptc checks them, and invalid ones are refuse
     CHECK_FALSE(refused(doc, score + ".then", score + ".exec").empty());       // itself
     CHECK_FALSE(refused(doc, destroyed + ".then", score + ".exec").empty());   // twice
     CHECK_FALSE(refused(doc, destroyed + ".nope", score + ".exec").empty());   // no such pin
+    CHECK(graphLinks(doc).size() == 2);
+
+    // A link that leaves another input to fill is fine: the first tank into an Equal makes
+    // its other side need a tank, which is the next link to draw, not a fault.
+    const std::string equal = add(doc, "compare.equal");
+    link(doc, destroyed + ".victim", equal + ".a");
+    link(doc, destroyed + ".killer", equal + ".b");
+    REQUIRE(doc.apply("remove", removeGraphNodes(doc, {equal}).edits));
     CHECK(graphLinks(doc).size() == 2);
 
     // A data input takes one link, an exec output one: a new one replaces it.

@@ -9,6 +9,7 @@ run, and how to test one. The shipped scripts are worked examples:
 |---|---|
 | `data/scripts/modes/ffa.json`, `tdm.json`, `ctf.json` | The stock rules: scoring, flags, ending the match |
 | `data/scripts/maps/gatehouse.json` | A map script: a timer, a trigger zone and a loop over tanks |
+| `data/scripts/maps/crossroads.json` | A map script made in the editor: a room variable holding a tank, comparing tanks, branches |
 | `data/scripts/examples/kill_streak.json` | Per-tank variables and messages |
 | `data/scripts/examples/kill_points.json` | Adding to a stock rule from an override |
 | `data/scripts/examples/sudden_death.json` | A hook that overrules the stock rules |
@@ -18,7 +19,7 @@ run, and how to test one. The shipped scripts are worked examples:
 The editor edits scripts as node graphs: File > Open script (or New script,
 or "Edit the map's script" / the map inspector's Script row for
 `maps/<map>.json`), or `editor data/scripts/examples/kill_streak.json`.
-The viewport becomes a canvas:
+The viewport becomes a canvas ([EDITOR.md](EDITOR.md) covers it in full):
 
 - **Add nodes** from the Add panel (drag them in, or click then click), or
   right-click the canvas for a searchable list. Variables have their own

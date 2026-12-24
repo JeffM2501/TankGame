@@ -1,0 +1,309 @@
+{
+  "format": 1,
+  "name": "Juggernaut",
+  "variables": [
+    {
+      "name": "juggernaut",
+      "type": "tank",
+      "scope": "room",
+      "description": "The tank that is the Juggernaut (nobody until the first kill)"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "tank_destroyed",
+      "type": "event.tank_destroyed",
+      "position": [
+        -176,
+        -544
+      ]
+    },
+    {
+      "id": "sequence",
+      "type": "flow.sequence",
+      "position": [
+        0,
+        -544
+      ]
+    },
+    {
+      "id": "branch",
+      "type": "flow.branch",
+      "position": [
+        192,
+        -544
+      ]
+    },
+    {
+      "id": "branch_2",
+      "type": "flow.branch",
+      "position": [
+        272,
+        -96
+      ]
+    },
+    {
+      "id": "and",
+      "type": "logic.and",
+      "position": [
+        32,
+        -336
+      ]
+    },
+    {
+      "id": "is_a_tank",
+      "type": "tank.is_valid",
+      "position": [
+        -176,
+        -208
+      ]
+    },
+    {
+      "id": "or",
+      "type": "logic.or",
+      "position": [
+        -224,
+        -336
+      ]
+    },
+    {
+      "id": "equal",
+      "type": "compare.equal",
+      "position": [
+        -384,
+        -384
+      ]
+    },
+    {
+      "id": "not",
+      "type": "logic.not",
+      "position": [
+        -384,
+        -240
+      ]
+    },
+    {
+      "id": "get_variable",
+      "type": "var.get",
+      "settings": {
+        "variable": "juggernaut"
+      },
+      "position": [
+        -624,
+        -336
+      ]
+    },
+    {
+      "id": "is_a_tank_2",
+      "type": "tank.is_valid",
+      "position": [
+        -400,
+        -112
+      ]
+    },
+    {
+      "id": "set_variable",
+      "type": "var.set",
+      "settings": {
+        "variable": "juggernaut"
+      },
+      "position": [
+        -368,
+        64
+      ]
+    },
+    {
+      "id": "message_everyone",
+      "type": "message.all",
+      "position": [
+        -160,
+        96
+      ]
+    },
+    {
+      "id": "join_text",
+      "type": "text.join",
+      "position": [
+        -192,
+        288
+      ],
+      "inputs": {
+        "b": " is the Juggernaut! Destroy it for a bonus point."
+      }
+    },
+    {
+      "id": "name",
+      "type": "tank.name",
+      "position": [
+        -256,
+        464
+      ]
+    },
+    {
+      "id": "add_tank_score",
+      "type": "score.add_tank",
+      "position": [
+        64,
+        128
+      ]
+    },
+    {
+      "id": "equal_2",
+      "type": "compare.equal",
+      "position": [
+        48,
+        -144
+      ]
+    },
+    {
+      "id": "heal",
+      "type": "tank.heal",
+      "position": [
+        320,
+        272
+      ],
+      "inputs": {
+        "amount": 25
+      }
+    },
+    {
+      "id": "and_2",
+      "type": "logic.and",
+      "position": [
+        16,
+        32
+      ]
+    },
+    {
+      "id": "not_equal",
+      "type": "compare.not_equal",
+      "position": [
+        -208,
+        0
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "tank_destroyed.then",
+      "to": "sequence.exec"
+    },
+    {
+      "from": "sequence.then1",
+      "to": "branch.exec"
+    },
+    {
+      "from": "sequence.then2",
+      "to": "branch_2.exec"
+    },
+    {
+      "from": "and.result",
+      "to": "branch.condition"
+    },
+    {
+      "from": "or.result",
+      "to": "and.a"
+    },
+    {
+      "from": "tank_destroyed.killer",
+      "to": "is_a_tank.tank"
+    },
+    {
+      "from": "equal.result",
+      "to": "or.a"
+    },
+    {
+      "from": "not.result",
+      "to": "or.b"
+    },
+    {
+      "from": "tank_destroyed.victim",
+      "to": "equal.a"
+    },
+    {
+      "from": "get_variable.value",
+      "to": "equal.b"
+    },
+    {
+      "from": "is_a_tank_2.result",
+      "to": "not.value"
+    },
+    {
+      "from": "get_variable.value",
+      "to": "is_a_tank_2.tank"
+    },
+    {
+      "from": "branch.true",
+      "to": "set_variable.exec"
+    },
+    {
+      "from": "tank_destroyed.killer",
+      "to": "set_variable.value"
+    },
+    {
+      "from": "set_variable.then",
+      "to": "message_everyone.exec"
+    },
+    {
+      "from": "join_text.result",
+      "to": "message_everyone.text"
+    },
+    {
+      "from": "name.result",
+      "to": "join_text.a"
+    },
+    {
+      "from": "set_variable.value",
+      "to": "name.tank"
+    },
+    {
+      "from": "message_everyone.then",
+      "to": "add_tank_score.exec"
+    },
+    {
+      "from": "set_variable.value",
+      "to": "add_tank_score.tank"
+    },
+    {
+      "from": "equal_2.result",
+      "to": "branch_2.condition"
+    },
+    {
+      "from": "tank_destroyed.killer",
+      "to": "equal_2.a"
+    },
+    {
+      "from": "get_variable.value",
+      "to": "equal_2.b"
+    },
+    {
+      "from": "branch_2.true",
+      "to": "heal.exec"
+    },
+    {
+      "from": "tank_destroyed.killer",
+      "to": "heal.tank"
+    },
+    {
+      "from": "and_2.result",
+      "to": "and.b"
+    },
+    {
+      "from": "is_a_tank.result",
+      "to": "and_2.a"
+    },
+    {
+      "from": "not_equal.result",
+      "to": "and_2.b"
+    },
+    {
+      "from": "tank_destroyed.killer",
+      "to": "not_equal.a"
+    },
+    {
+      "from": "tank_destroyed.victim",
+      "to": "not_equal.b"
+    }
+  ],
+  "description": "Crossroads' twist: the first kill crowns a Juggernaut. Destroy the Juggernaut to take the crown and a bonus point; the Juggernaut is repaired a little with every kill."
+}

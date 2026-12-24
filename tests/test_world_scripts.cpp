@@ -787,6 +787,52 @@ TEST_CASE("Shipped scripts: Gatehouse's hill, kill points, sudden death")
         CHECK(w.scriptErrorCount() == 0);
     }
 
+    SUBCASE("The Juggernaut on Crossroads")
+    {
+        World w(defs(), arena(), rules(GameMode::FreeForAll));
+        const auto scripts = roomScripts(arena(), "crossroads", {});
+        REQUIRE(scripts.size() == 1);
+        CHECK(scripts[0]->name == "Juggernaut");
+        w.setScripts(scripts);
+        const std::uint32_t a = tank(w, 0);
+        const std::uint32_t b = tank(w, 0);
+        const std::uint32_t c = tank(w, 0);
+        const auto awayAndAlive = [&](std::uint32_t id, glm::vec3 at) {
+            for (int i = 0; i < 1200 && !w.findTank(id)->alive; ++i)
+                w.step(kDt);
+            REQUIRE(w.findTank(id)->alive);
+            w.setTankState(id, at, 0.0f);
+        };
+        const auto messagesSince = [&] { return w.takeScriptMessages(); };
+
+        // The first kill crowns the killer, with a bonus point (1 for the kill, 1 more).
+        awayAndAlive(c, {40, 0, 40});
+        REQUIRE(shoot(w, a, b));
+        auto said1 = messagesSince();
+        CHECK(said(said1, "is the Juggernaut"));
+        CHECK(w.findTank(a)->score == 2);
+
+        // The Juggernaut's own kills score as usual and crown nobody.
+        awayAndAlive(b, {-40, 0, -40});
+        REQUIRE(shoot(w, a, c));
+        CHECK_FALSE(said(messagesSince(), "is the Juggernaut"));
+        CHECK(w.findTank(a)->score == 3);
+
+        // Destroying the Juggernaut takes the crown, and the bonus.
+        awayAndAlive(c, {40, 0, 40});
+        REQUIRE(shoot(w, c, a));
+        CHECK(said(messagesSince(), "is the Juggernaut"));
+        CHECK(w.findTank(c)->score == 2);
+        CHECK(w.findTank(a)->score == 3);
+
+        // Anyone else's kills are just kills.
+        awayAndAlive(a, {-40, 0, 40});
+        REQUIRE(shoot(w, b, a));
+        CHECK_FALSE(said(messagesSince(), "is the Juggernaut"));
+        CHECK(w.findTank(b)->score == 1);
+        CHECK(w.scriptErrorCount() == 0);
+    }
+
     SUBCASE("Kill points: an enemy kill is worth 2, for the team too")
     {
         World w(defs(), arena(), rules(GameMode::TeamDeathmatch));

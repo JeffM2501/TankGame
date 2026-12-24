@@ -275,6 +275,8 @@ private:
     // Edits that put the .glb's colliders in the sidecar (none if it has its own).
     [[nodiscard]] std::vector<edit::DocEdit> adoptNodeColliders() const;
     [[nodiscard]] std::optional<std::string> primaryModelItem() const;
+    void selectAllModel(); // Ctrl+A in the model inspector: its colliders and points
+    void selectAll();      // Ctrl+A and Edit > Select all, in whichever mode is open
     [[nodiscard]] std::optional<std::size_t> primaryModelCollider() const;
 
     // The node-graph editor (EditorGraph.cpp).

@@ -1388,6 +1388,24 @@ pause one room's scripts for stepping, on local no-auth servers only.
 7. **Content and playtest**: build a new map, set up a model and write a
    mode script entirely in the editor; docs (`docs/EDITOR.md`); Windows and
    Linux.
+   *Done:* Crossroads (`data/maps/crossroads.json`, 140 m, four roads
+   round a central tower) was placed in the editor. Its bunker prop's
+   geometry comes from `make_props.py` (which now builds just the props
+   named after `--`); its seven colliders were set up in the model
+   inspector (`bunker.model.json`). Its map script, the Juggernaut
+   (`data/scripts/maps/crossroads.json`), was drawn in the graph editor: the
+   first kill crowns the killer, destroying the Juggernaut takes the crown
+   and a bonus point, and its own kills repair it. A test plays it through.
+   Fixes from the walkthrough:
+   - a link is no longer refused for leaving another input to fill (a
+     tank into one side of Equal);
+   - Enter in the node list adds the best match;
+   - Ctrl+A and Edit > Select all select in whichever mode is open;
+   - a click on a number field types into it;
+   - team fields are lists of team names;
+   - Save As names a new map's file after it;
+   - shrinking the window no longer trips SDL's viewport checks.
+   `docs/EDITOR.md` is the editor's guide, with this walkthrough.
 
 *Not in Phase 10:* editing terrain or meshes (models come from Blender or
 similar), texture painting, the editor in the web build, collaborative

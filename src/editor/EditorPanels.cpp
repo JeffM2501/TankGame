@@ -556,6 +556,20 @@ void Editor::inspectComponent(std::size_t index, const sim::ComponentSpec& spec)
         }
         case sim::FieldType::Integer: {
             int v = value.is_number() ? value.get<int>() : 0;
+            if (f.key == "team") {
+                // Teams by name, not number; -1 (triggers) is any team.
+                const auto label = [](int t) {
+                    return t < 0 ? std::string("Any team") : t < 4 ? std::string(kTeamNames[t]) : std::to_string(t);
+                };
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo("##v", label(v).c_str())) {
+                    for (int t = static_cast<int>(lo); t <= static_cast<int>(hi); ++t)
+                        if (ImGui::Selectable(label(t).c_str(), t == v) && t != v)
+                            set(edit::DocJson(t), 0);
+                    ImGui::EndCombo();
+                }
+                break;
+            }
             if (ImGui::DragInt("##v", &v, 0.1f, static_cast<int>(lo), static_cast<int>(hi), "%d",
                                ImGuiSliderFlags_AlwaysClamp))
                 set(edit::DocJson(v), itemToken());

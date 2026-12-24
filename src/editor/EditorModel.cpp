@@ -308,6 +308,18 @@ std::optional<std::string> Editor::primaryModelItem() const
     return std::nullopt;
 }
 
+void Editor::selectAllModel()
+{
+    m_selection.clear();
+    if (!m_modelView || !m_modelView->setup)
+        return;
+    if (sidecarHasColliders())
+        for (std::size_t i = 0; i < m_modelView->setup->colliders->size(); ++i)
+            m_selection.push_back(colliderKey(i));
+    for (const auto& p : m_modelView->setup->points)
+        m_selection.push_back(pointKey(p.name));
+}
+
 void Editor::frameModel()
 {
     const edit::ModelInfo& info = m_modelView->info;

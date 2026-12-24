@@ -115,6 +115,24 @@ bool matches(const std::string& text, const char* filter)
     return a.find(b) != std::string::npos;
 }
 
+// How well a title answers a search, for the node Enter adds: 3 the whole title, 2 its start,
+// 1 a word's start, 0 elsewhere ("or" means Or, not For each).
+int matchRank(const std::string& title, const char* filter)
+{
+    std::string a = title, b = filter;
+    for (char& c : a)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (char& c : b)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (b.empty())
+        return 0;
+    if (a == b)
+        return 3;
+    if (a.starts_with(b))
+        return 2;
+    return a.find(" " + b) != std::string::npos ? 1 : 0;
+}
+
 ImU32 typeColor(script::ValueType t, float alpha = 1.0f)
 {
     ImVec4 c;
@@ -1243,7 +1261,15 @@ void Editor::drawGraphPalette()
     };
     ImGui::BeginChild("##list", ImVec2(0, 340), ImGuiChildFlags_None);
     std::optional<std::string> chosen;
-    std::string first;
+    std::string first, firstTitle;
+    int firstRank = -1;
+    // Enter adds the best match: the first of those that rank highest.
+    const auto offer = [&](const std::string& what, const std::string& title) {
+        const int rank = matchRank(title, g.paletteFilter);
+        if (rank > firstRank) {
+            first = what, firstTitle = title, firstRank = rank;
+        }
+    };
     // Variables first: their get and set nodes, ready set.
     const edit::DocJson& vars = m_doc.json().contains("variables") && m_doc.json()["variables"].is_array()
                                     ? m_doc.json()["variables"]
@@ -1260,8 +1286,7 @@ void Editor::drawGraphPalette()
                 header = true;
             }
             const std::string what = std::string(type) + ":" + name;
-            if (first.empty())
-                first = what;
+            offer(what, label);
             if (ImGui::Selectable(label.c_str()))
                 chosen = what;
         }
@@ -1275,8 +1300,7 @@ void Editor::drawGraphPalette()
             category = d.category;
             ImGui::SeparatorText(category.c_str());
         }
-        if (first.empty())
-            first = d.type;
+        offer(d.type, d.title);
         ImGui::PushID(d.type.c_str());
         if (ImGui::Selectable(d.title.c_str()))
             chosen = d.type;
@@ -1287,6 +1311,8 @@ void Editor::drawGraphPalette()
     if (first.empty())
         ImGui::TextDisabled("No node matches");
     ImGui::EndChild();
+    if (!first.empty() && g.paletteFilter[0])
+        ImGui::TextDisabled("Enter adds %s", firstTitle.c_str());
     if (enter && !first.empty())
         chosen = first;
     if (chosen) {

@@ -410,6 +410,10 @@ GraphEdits linkGraphPins(const MapDocument& doc, const GraphPin& a, const GraphP
     for (const script::Diagnostic& d : after.diagnostics) {
         if (d.severity != script::Diagnostic::Severity::Error || before.count(d.text()))
             continue;
+        // An input left to fill is unfinished, not wrong: linking a tank into one side of an
+        // Equal makes its other side "need a link (tank)" until that is linked too.
+        if (!d.pin.empty() && (d.message.starts_with("needs a value") || d.message.starts_with("needs a link")))
+            continue;
         // A new error elsewhere still comes from this link; name it as the checker does.
         return fail(d.node.empty() ? d.message : d.node + (d.pin.empty() ? "" : "." + d.pin) + ": " + d.message);
     }

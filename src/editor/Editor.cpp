@@ -97,6 +97,7 @@ bool Editor::init(SDL_Window* window, const EditorOptions& options, std::shared_
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigWindowsMoveFromTitleBarOnly = true; // a drag in the viewport is the view's
+    io.ConfigDragClickToInputText = true;        // a click (no drag) on a number field types into it
     if (char* pref = SDL_GetPrefPath(kGameName, "editor")) {
         m_iniPath = std::string(pref) + "imgui.ini";
         SDL_free(pref);
@@ -196,10 +197,16 @@ void Editor::setupStyle(float scale)
     style.FontScaleDpi = scale;
 }
 
-void Editor::renderUi(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, std::uint32_t, std::uint32_t)
+void Editor::renderUi(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, std::uint32_t width, std::uint32_t height)
 {
     ImDrawData* data = ImGui::GetDrawData();
     if (!data || data->DisplaySize.x <= 0.0f || data->DisplaySize.y <= 0.0f)
+        return;
+    // The window shrank after this frame was laid out: its panels would draw
+    // past the smaller swapchain image. Skip them this once; the next frame
+    // is laid out at the new size.
+    if (data->DisplaySize.x * data->FramebufferScale.x > static_cast<float>(width) + 0.5f ||
+        data->DisplaySize.y * data->FramebufferScale.y > static_cast<float>(height) + 0.5f)
         return;
     ImGui_ImplSDLGPU3_PrepareDrawData(data, cmd);
     SDL_GPUColorTargetInfo color{};
@@ -349,11 +356,8 @@ void Editor::drawMenuBar()
             duplicateSelection();
         if (ImGui::MenuItem("Delete", "Del", false, any))
             deleteSelection();
-        if (ImGui::MenuItem("Select all", "Ctrl+A")) {
-            m_selection.clear();
-            for (const edit::DocJson& e : m_doc.entities())
-                m_selection.push_back(edit::describeEntity(e).id);
-        }
+        if (ImGui::MenuItem("Select all", "Ctrl+A"))
+            selectAll();
         if (ImGui::MenuItem("Select none", "Esc"))
             m_selection.clear();
         ImGui::Separator();
@@ -412,12 +416,8 @@ void Editor::handleShortcuts()
                 newMap();
         } else if (pressed(ImGuiKey_D)) {
             duplicateSelection();
-        } else if (pressed(ImGuiKey_A) && inGraph()) {
-            selectAllGraph();
         } else if (pressed(ImGuiKey_A)) {
-            m_selection.clear();
-            for (const edit::DocJson& e : m_doc.entities())
-                m_selection.push_back(edit::describeEntity(e).id);
+            selectAll();
         } else if (pressed(ImGuiKey_R)) {
             reloadAssets();
         }
@@ -632,11 +632,38 @@ void Editor::showOpenScriptDialog()
         this, m_window, filters, 1, where.c_str(), false);
 }
 
+void Editor::selectAll()
+{
+    if (inGraph())
+        return selectAllGraph();
+    if (inModel())
+        return selectAllModel();
+    m_selection.clear();
+    for (const edit::DocJson& e : m_doc.entities())
+        m_selection.push_back(edit::describeEntity(e).id);
+}
+
 void Editor::showSaveDialog()
 {
+    // A new map is offered a file named after it: "Twin Bases" saves as twin_bases.json.
+    std::string file;
+    const edit::DocJson& doc = m_doc.json();
+    if (!inGraph() && !inModel() && doc.contains("header") && doc["header"].is_object() &&
+        doc["header"].contains("name") && doc["header"]["name"].is_string()) {
+        for (const char c : doc["header"]["name"].get<std::string>()) {
+            if (std::isalnum(static_cast<unsigned char>(c)))
+                file += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            else if (!file.empty() && file.back() != '_')
+                file += '_';
+        }
+        while (!file.empty() && file.back() == '_')
+            file.pop_back();
+        if (!file.empty())
+            file += ".json";
+    }
     const std::string where = !m_doc.path().empty() ? m_doc.path().string()
                               : inGraph()           ? (m_dataDir / "scripts").string() + "/"
-                                                    : (m_dataDir / "maps").string() + "/";
+                                                    : (m_dataDir / "maps").string() + "/" + file;
     SDL_ShowSaveFileDialog(
         [](void* self, const char* const* files, int) {
             if (!files || !files[0])

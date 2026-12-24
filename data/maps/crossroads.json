@@ -1,0 +1,508 @@
+{
+  "format": 2,
+  "header": {
+    "name": "Crossroads",
+    "author": "TankGame",
+    "license": "CC0-1.0",
+    "url": ""
+  },
+  "size": [
+    140,
+    140
+  ],
+  "entities": [
+    {
+      "id": "45976349-d1be-4faa-9371-355e50787c1b",
+      "name": "north wall",
+      "transform": {
+        "position": [
+          0,
+          0,
+          70
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          142,
+          5,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "d35dd551-6cc5-42f6-baa6-b1e6c3272d50",
+      "name": "south wall",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -70
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          142,
+          5,
+          2
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "26fbddf9-8bac-487e-9ccb-e485c421d2f4",
+      "name": "east wall",
+      "transform": {
+        "position": [
+          70,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          2,
+          5,
+          142
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "1148af28-05d0-46cd-9cdc-8a5fd35346c9",
+      "name": "west wall",
+      "transform": {
+        "position": [
+          -70,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          2,
+          5,
+          142
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "a5607cbe-f05c-4a71-953f-4dc677862cee",
+      "name": "north-east block",
+      "transform": {
+        "position": [
+          38,
+          0,
+          38
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          36,
+          4,
+          36
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "27c77dcf-6591-4e47-afd4-1dd846bb7cd2",
+      "name": "north-west block",
+      "transform": {
+        "position": [
+          -38,
+          0,
+          38
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          36,
+          4,
+          36
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "f711000f-021e-438f-8818-a8aae2380f94",
+      "name": "south-west block",
+      "transform": {
+        "position": [
+          -38,
+          0,
+          -38
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          36,
+          4,
+          36
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "3fe6d021-b75a-4157-96e0-d6f097d67f08",
+      "name": "south-east block",
+      "transform": {
+        "position": [
+          38,
+          0,
+          -38
+        ],
+        "yaw": 0
+      },
+      "shape": {
+        "type": "box",
+        "size": [
+          36,
+          4,
+          36
+        ],
+        "material": "wall"
+      }
+    },
+    {
+      "id": "93861a07-369f-4580-9582-e88d3a607089",
+      "name": "centre tower",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/tower"
+      }
+    },
+    {
+      "id": "d21c5080-0b4e-470b-8183-241e5fd8ecee",
+      "name": "north bunker",
+      "transform": {
+        "position": [
+          0,
+          0,
+          46
+        ],
+        "yaw": 180
+      },
+      "model": {
+        "name": "props/bunker"
+      }
+    },
+    {
+      "id": "41575f4a-d908-4483-bfd4-2d66ffac4500",
+      "name": "south bunker",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -46
+        ],
+        "yaw": 0
+      },
+      "model": {
+        "name": "props/bunker"
+      }
+    },
+    {
+      "id": "2c7d12c1-1517-4a7e-9def-ecc0f02318a2",
+      "name": "east bunker",
+      "transform": {
+        "position": [
+          46,
+          0,
+          0
+        ],
+        "yaw": 270
+      },
+      "model": {
+        "name": "props/bunker"
+      }
+    },
+    {
+      "id": "6dbe07c3-a86f-4afa-aed2-b8d8b175abfb",
+      "name": "west bunker",
+      "transform": {
+        "position": [
+          -46,
+          0,
+          0
+        ],
+        "yaw": 90
+      },
+      "model": {
+        "name": "props/bunker"
+      }
+    },
+    {
+      "id": "f2615890-5163-4e52-ab4f-63552cf37112",
+      "name": "red spawn west",
+      "transform": {
+        "position": [
+          -62,
+          0,
+          62
+        ],
+        "yaw": 180
+      },
+      "spawn": {
+        "team": 0,
+        "radius": 10
+      }
+    },
+    {
+      "id": "f356c16e-d44a-4065-b5f6-7b2714b3c4e7",
+      "name": "red spawn east",
+      "transform": {
+        "position": [
+          62,
+          0,
+          62
+        ],
+        "yaw": 180
+      },
+      "spawn": {
+        "team": 0,
+        "radius": 10
+      }
+    },
+    {
+      "id": "7ca36540-12b3-4790-8e11-b54dfd2a50bf",
+      "name": "red spawn centre",
+      "transform": {
+        "position": [
+          0,
+          0,
+          60
+        ],
+        "yaw": 180
+      },
+      "spawn": {
+        "team": 0,
+        "radius": 10
+      }
+    },
+    {
+      "id": "332c41c5-2eda-4fa3-a978-2231c714f5ff",
+      "name": "blue spawn centre",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -60
+        ],
+        "yaw": 0
+      },
+      "spawn": {
+        "team": 1,
+        "radius": 10
+      }
+    },
+    {
+      "id": "14f5d917-62a6-4741-9018-4efafb707ec1",
+      "name": "blue spawn west",
+      "transform": {
+        "position": [
+          -62,
+          0,
+          -62
+        ],
+        "yaw": 0
+      },
+      "spawn": {
+        "team": 1,
+        "radius": 10
+      }
+    },
+    {
+      "id": "52f82821-3804-435d-830b-21c35f2606b0",
+      "name": "blue spawn east",
+      "transform": {
+        "position": [
+          62,
+          0,
+          -61
+        ],
+        "yaw": 0
+      },
+      "spawn": {
+        "team": 1,
+        "radius": 10
+      }
+    },
+    {
+      "id": "2418f8e4-8aff-478a-86c6-b2466a1fd8c9",
+      "name": "red flag",
+      "transform": {
+        "position": [
+          0,
+          0,
+          54
+        ],
+        "yaw": 0
+      },
+      "flag": {
+        "team": 0
+      }
+    },
+    {
+      "id": "ced79dc9-7ebe-4c54-9979-58e6a8f89793",
+      "name": "blue flag",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -54
+        ],
+        "yaw": 0
+      },
+      "flag": {
+        "team": 1
+      }
+    },
+    {
+      "id": "acc6fd1c-b0b9-4956-8dfd-d3311aaec713",
+      "name": "east armor",
+      "transform": {
+        "position": [
+          62,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "7afa25ac-dc6c-43be-a4b8-a10470535f67",
+      "name": "west armor",
+      "transform": {
+        "position": [
+          -62,
+          0,
+          0
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "armor",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "a671be1b-a442-4ed2-a1a7-00a52dfa6ed6",
+      "name": "ammo south-east",
+      "transform": {
+        "position": [
+          12,
+          0,
+          -12
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "ammo",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "e676fdb4-5663-4546-9b5d-51dff823743d",
+      "name": "ammo north-west",
+      "transform": {
+        "position": [
+          -12,
+          0,
+          12
+        ],
+        "yaw": 0
+      },
+      "pickup": {
+        "type": "ammo",
+        "respawn": 20
+      }
+    },
+    {
+      "id": "5b34b92c-50d5-4695-a3a4-e8bbfb8e506d",
+      "name": "crates north",
+      "transform": {
+        "position": [
+          8,
+          0,
+          28
+        ],
+        "yaw": 30
+      },
+      "model": {
+        "name": "props/crate_stack"
+      }
+    },
+    {
+      "id": "9581a6c0-072b-4989-93f8-0dcff6eadd8c",
+      "name": "crates south",
+      "transform": {
+        "position": [
+          -8,
+          0,
+          -28
+        ],
+        "yaw": 210
+      },
+      "model": {
+        "name": "props/crate_stack"
+      }
+    },
+    {
+      "id": "8782b4b8-01bb-4357-acf6-c5de0427bcda",
+      "name": "crates east",
+      "transform": {
+        "position": [
+          28,
+          0,
+          -8
+        ],
+        "yaw": 120
+      },
+      "model": {
+        "name": "props/crate_stack"
+      }
+    },
+    {
+      "id": "db2cea52-1bb9-41c1-8dc2-f2d1bf0c1aae",
+      "name": "crates west",
+      "transform": {
+        "position": [
+          -28,
+          0,
+          8
+        ],
+        "yaw": 300
+      },
+      "model": {
+        "name": "props/crate_stack"
+      }
+    }
+  ]
+}
