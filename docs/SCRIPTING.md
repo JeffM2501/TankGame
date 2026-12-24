@@ -13,6 +13,34 @@ run, and how to test one. The shipped scripts are worked examples:
 | `data/scripts/examples/kill_points.json` | Adding to a stock rule from an override |
 | `data/scripts/examples/sudden_death.json` | A hook that overrules the stock rules |
 
+## Editing scripts
+
+The editor edits scripts as node graphs: File > Open script (or New script,
+or "Edit the map's script" / the map inspector's Script row for
+`maps/<map>.json`), or `editor data/scripts/examples/kill_streak.json`.
+The viewport becomes a canvas:
+
+- **Add nodes** from the Add panel (drag them in, or click then click), or
+  right-click the canvas for a searchable list. Variables have their own
+  Get and Set entries.
+- **Link** by dragging from a pin to a pin. Each link is checked as you
+  draw it, with the same checks as `scriptc` and the server: the pin under
+  the mouse turns green or red, and the reason shows over the canvas. A link
+  dropped on empty canvas opens the list, filtered to nodes that can take
+  it, and links the node it adds. Alt+click a pin to break its links.
+- **Values**: click the value next to an unlinked input to edit it, or use
+  the inspector. Teams, entities (when the script was opened from its map)
+  and pins with set options are chosen from lists.
+- **Comments** (the toolbar's Comment button) frame the selected nodes;
+  moving a comment moves what is inside it.
+- Wheel zooms, a right or middle drag pans, F frames the selection, Delete
+  deletes, Ctrl+D duplicates and Ctrl+Z undoes. The Problems panel and the
+  toolbar show what the game would say about the script as it stands.
+
+The editor keeps node positions and comments in the file (fields the game
+ignores) and leaves everything else as written. Scripts written by hand open
+laid out by their links.
+
 ## Where scripts come from
 
 A room runs its scripts in layers, bottom to top:

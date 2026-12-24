@@ -68,6 +68,7 @@ scriptc --diagram SCRIPT [-o FILE] # draw a script as an HTML page
 scriptc --nodes [--json]           # list every node type (the scripting API)
 editor [MAP]                       # the map editor (a map or prefab .json; none starts a new map); F5 play-tests
 editor MODEL.glb                   # the model inspector: colliders and attachment points, saved to MODEL.model.json
+editor SCRIPT.json                 # the node-graph editor for a script in data/scripts/
 tests                              # doctest unit tests
 ```
 
@@ -220,7 +221,7 @@ Script messages show in the players' message feed; script errors go to the serve
 map's scripts too. Shipped: Gatehouse's map script makes its plateau a hill (tanks on
 top score every 5 s); overrides `examples/kill_streak`, `examples/kill_points` (a kill
 is worth 2) and `examples/sudden_death` (a level match plays on until someone leads).
-[docs/SCRIPTING.md](docs/SCRIPTING.md) is the guide to writing your own.
+[docs/SCRIPTING.md](docs/SCRIPTING.md) is the guide to writing your own; the editor edits them as node graphs.
 The server picks the map; the client loads its own copy and refuses to play if
 its data (defs + map) hashes differently. Online, the window title shows
 snapshot stats and the size of the last prediction correction.
@@ -290,8 +291,8 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `src/online` | The client's side of the central service: signing in (loopback browser flow with PKCE), the OS credential store |
 | `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots, loadout editor rules |
 | `src/server`, `src/client`, `src/editor` | Applications |
-| `src/edit` | The editor's documents (key order and unknown fields kept), undo and redo, the edits it makes, mapc's checks, scene and picking, camera |
-| `src/editor` | The map editor's Dear ImGui panels (entities, Add, inspector, problems, log) and its viewport (camera, ImGuizmo handles, placing) |
+| `src/edit` | The editor's documents (key order and unknown fields kept), undo and redo, the edits it makes (map, model setup and script graph), mapc's checks, scene and picking, camera |
+| `src/editor` | The editor's Dear ImGui panels (entities, Add, inspector, problems, log), its viewport (camera, ImGuizmo handles, placing), the model inspector and the node-graph editor for scripts |
 | `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tools/scriptc` | Script checker (`scriptc`): checks, lists and draws node-graph scripts |
 | `tests/` | Unit tests |

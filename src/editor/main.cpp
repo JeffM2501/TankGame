@@ -9,15 +9,42 @@
 
 #include <SDL3/SDL.h>
 
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
 
+namespace {
+
+// Says why the editor stopped, if it stops by an exception nothing caught.
+void onTerminate()
+{
+    std::string why = "unknown";
+    if (const std::exception_ptr e = std::current_exception()) {
+        try {
+            std::rethrow_exception(e);
+        } catch (const std::exception& ex) {
+            why = ex.what();
+        } catch (...) {
+            why = "not a std::exception";
+        }
+    } else {
+        why = "no exception (std::terminate called)";
+    }
+    TG_ERROR("the editor stopped: uncaught exception: {}", why);
+    spdlog::default_logger()->flush();
+    std::abort();
+}
+
+} // namespace
+
 int main(int argc, char** argv)
 {
+    std::set_terminate(onTerminate);
     tg::editor::EditorOptions options;
     bool verbose = false;
     std::uint64_t maxFrames = 0; // 0: until closed (a number makes a quick smoke test)

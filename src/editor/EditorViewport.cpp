@@ -104,6 +104,15 @@ void Editor::drawViewport()
         m_viewHovered = false;
         return;
     }
+    if (inGraph()) { // the viewport is the node-graph canvas
+        const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+        ImGui::GetWindowDrawList()->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y),
+                                                  ImGui::GetColorU32(ImGuiCol_WindowBg, 1.0f));
+        drawGraphToolbar();
+        drawGraphCanvas();
+        ImGui::End();
+        return;
+    }
     drawViewportToolbar();
 
     // The rest of the window is the 3D view, drawn under ImGui into this
@@ -391,6 +400,8 @@ void Editor::flyCamera(float dt)
 
 std::optional<glm::mat4> Editor::handleMatrix() const
 {
+    if (inGraph())
+        return std::nullopt;
     if (inModel())
         return modelHandleMatrix();
     const auto indices = selectedIndices();
@@ -568,6 +579,8 @@ const render::Model& Editor::model(const std::string& name)
 
 void Editor::drawScene()
 {
+    if (inGraph())
+        return; // the canvas covers the view
     if (inModel())
         return drawModelScene();
     const bool prefab = isPrefabDocument();

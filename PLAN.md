@@ -1336,6 +1336,28 @@ pause one room's scripts for stepping, on local no-auth servers only.
    live validation with scriptc's checks; graphs saved as today's JSON with
    editor positions (unknown fields kept). Tests: graphs round-trip; every
    registry node can be placed; invalid links are refused.
+   *Done:* File > Open script (or New script, "Edit the map's script", the
+   map inspector's Script row, or `editor some_script.json`) parks the map
+   and makes the viewport a canvas (drawn with ImGui's draw lists, no node
+   library): wheel zoom about the mouse, right or middle drag to pan, a grid
+   that snaps. Nodes come from the Add panel (by category, searchable,
+   dragged or clicked in) or a right-click palette; variables have Get and
+   Set entries. Pins are coloured by type (exec triangles, lists squares)
+   and take wildcard types from the checker. A link is checked as it is
+   drawn by `edit::linkGraphPins`: refused if the graph with it has an error
+   the graph without it hadn't, so the reason is scriptc's own; a data input
+   or exec output that has a link has it replaced; a link dropped on the
+   canvas opens the palette filtered to nodes that can take it and links
+   the new node. Literals are edited on the pins (a popup) or in the
+   inspector, with team, entity (from the parked map) and option lists.
+   Comments frame groups: moving one moves the nodes inside it; they and
+   node positions are kept in the file in fields the game ignores, and
+   unplaced graphs are laid out by link depth (`script::layoutGraph`, shared
+   with `scriptc --diagram`). The inspector edits the script's name,
+   description and variables (renaming one renames it in its nodes), and a
+   node's id, variable and inputs; the Problems panel and the toolbar show
+   the checker's diagnostics as you edit. Undo, delete, duplicate, select
+   all and frame work as for maps.
 6. **Script debugging**: the editor connects to a local no-auth server's
    debug port and picks a room; the server streams which nodes ran and
    their pin values (sampled, capped); breakpoints pause that room's

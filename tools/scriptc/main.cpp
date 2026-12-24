@@ -1,5 +1,5 @@
-// scriptc: checks node-graph scripts and shows them in readable forms, until
-// the Phase 10 editor exists (see script/Graph.h for the file format).
+// scriptc: checks node-graph scripts and shows them in readable forms (see
+// script/Graph.h for the file format; the editor edits them as graphs).
 //
 //   scriptc --check SCRIPT... [--map MAP]   check scripts (exit 1 if any has errors);
 //                                           with a map, entity ids must exist in it

@@ -236,6 +236,24 @@ bool MapDocument::cancel(std::uint64_t mergeToken)
     return true;
 }
 
+bool MapDocument::applyAsLoaded(const std::vector<DocEdit>& edits)
+{
+    if (!m_undo.empty() || !m_redo.empty() || dirty())
+        return false; // only for a document as it was opened
+    DocJson json = m_json;
+    for (const DocEdit& edit : edits) {
+        try {
+            if (!make(json, edit))
+                return false;
+        } catch (const DocJson::exception&) {
+            return false;
+        }
+    }
+    m_json = std::move(json);
+    ++m_revision;
+    return true;
+}
+
 bool MapDocument::apply(const std::string& label, const std::vector<DocEdit>& edits, std::uint64_t mergeToken)
 {
     // Replacing the last step: take it back first, and put it back if the new edits fail.

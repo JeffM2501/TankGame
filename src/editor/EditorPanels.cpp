@@ -171,6 +171,11 @@ void Editor::drawOutliner()
         ImGui::End();
         return;
     }
+    if (inGraph()) {
+        drawGraphOutliner();
+        ImGui::End();
+        return;
+    }
     static char filter[128] = {};
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##filter", "Filter", filter, sizeof(filter));
@@ -246,6 +251,11 @@ void Editor::drawAddPanel()
         ImGui::End();
         return;
     }
+    if (inGraph()) {
+        drawGraphAddPanel();
+        ImGui::End();
+        return;
+    }
     static char filter[128] = {};
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##filter", "Filter", filter, sizeof(filter));
@@ -312,7 +322,9 @@ void Editor::drawInspector()
         ImGui::End();
         return;
     }
-    if (inModel())
+    if (inGraph())
+        inspectGraph();
+    else if (inModel())
         inspectModel();
     else if (const auto primary = primaryIndex())
         inspectEntity(*primary);
@@ -368,6 +380,20 @@ void Editor::inspectMap()
             ImGui::PopID();
         }
         ImGui::EndTable();
+    }
+
+    ImGui::SeparatorText("Script");
+    if (m_doc.path().empty()) {
+        ImGui::TextDisabled("Save the map to give it a script.");
+    } else {
+        const std::string name = "maps/" + m_doc.path().stem().string();
+        std::error_code ec;
+        const bool exists = std::filesystem::exists(script::scriptPath(m_dataDir, name), ec);
+        ImGui::TextUnformatted(name.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton(exists ? "Edit" : "Create"))
+            openScript(script::scriptPath(m_dataDir, name), name);
+        ImGui::TextDisabled(exists ? "Runs in every room that plays this map." : "None yet: runs in every room that plays this map.");
     }
 
     ImGui::SeparatorText("Teams");
@@ -671,14 +697,21 @@ void Editor::drawProblems()
     }
     if (m_problems.empty())
         ImGui::TextColored(ImVec4(0.48f, 0.89f, 0.58f, 1.0f),
-                           inModel() ? "No problems: the game would load this setup."
+                           inGraph()   ? "No problems: the game would load this script."
+                           : inModel() ? "No problems: the game would load this setup."
                                      : "No problems: mapc would accept this.");
     for (std::size_t i = 0; i < m_problems.size(); ++i) {
         const edit::Problem& p = m_problems[i];
         ImGui::PushID(static_cast<int>(i));
         ImGui::PushStyleColor(ImGuiCol_Text, p.error ? ImVec4(1.0f, 0.48f, 0.42f, 1.0f) : ImVec4(0.91f, 0.76f, 0.35f, 1.0f));
         const bool clicked = ImGui::Selectable(std::format("{}  {}", p.error ? "error" : "warning", p.text).c_str());
-        if (clicked && p.source && inModel()) {
+        if (clicked && p.source && inGraph()) {
+            const edit::DocJson& nodes = edit::graphNodes(m_doc);
+            if (*p.source < nodes.size() && nodes[*p.source].contains("id")) {
+                m_selection = {"node:" + nodes[*p.source]["id"].get<std::string>()};
+                frameSelection();
+            }
+        } else if (clicked && p.source && inModel()) {
             m_selection = {"collider:" + std::to_string(*p.source)};
             frameSelection();
         } else if (clicked && p.source && *p.source < m_doc.entityCount()) {

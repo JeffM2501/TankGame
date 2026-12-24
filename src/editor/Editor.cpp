@@ -307,6 +307,19 @@ void Editor::drawMenuBar()
             showOpenModelDialog();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
             ImGui::SetTooltip("Inspect a .glb: its colliders and attachment points, kept in a sidecar beside it");
+        ImGui::Separator();
+        if (ImGui::MenuItem("New script"))
+            newScript();
+        if (ImGui::MenuItem("Open script..."))
+            showOpenScriptDialog();
+        const bool onMap = !inGraph() && !inModel() && !isPrefabDocument() && !m_doc.path().empty();
+        if (ImGui::MenuItem("Edit the map's script", nullptr, false, onMap)) {
+            const std::string name = "maps/" + m_doc.path().stem().string();
+            openScript(script::scriptPath(m_dataDir, name), name);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("data/scripts/maps/<map>.json: runs in every room that plays this map");
+        ImGui::Separator();
         if (ImGui::MenuItem("Save", "Ctrl+S"))
             save();
         if (ImGui::MenuItem("Save as...", "Ctrl+Shift+S"))
@@ -328,7 +341,7 @@ void Editor::drawMenuBar()
         if (ImGui::MenuItem(redoText.c_str(), "Ctrl+Y", false, m_doc.canRedo()))
             redo();
         ImGui::Separator();
-        const bool any = inModel() ? !m_selection.empty() : !selectedIndices().empty();
+        const bool any = inModel() || inGraph() ? !m_selection.empty() : !selectedIndices().empty();
         if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, any))
             duplicateSelection();
         if (ImGui::MenuItem("Delete", "Del", false, any))
@@ -341,7 +354,8 @@ void Editor::drawMenuBar()
         if (ImGui::MenuItem("Select none", "Esc"))
             m_selection.clear();
         ImGui::Separator();
-        if (ImGui::MenuItem("Make prefab from selection...", nullptr, false, any && m_editingPrefab.empty() && !inModel()))
+        if (ImGui::MenuItem("Make prefab from selection...", nullptr, false,
+                            any && m_editingPrefab.empty() && !inModel() && !inGraph()))
             m_openMakePrefab = true;
         ImGui::EndMenu();
     }
@@ -395,6 +409,8 @@ void Editor::handleShortcuts()
                 newMap();
         } else if (pressed(ImGuiKey_D)) {
             duplicateSelection();
+        } else if (pressed(ImGuiKey_A) && inGraph()) {
+            selectAllGraph();
         } else if (pressed(ImGuiKey_A)) {
             m_selection.clear();
             for (const edit::DocJson& e : m_doc.entities())
@@ -453,6 +469,14 @@ void Editor::takeDialogResults()
                 playTest();
         } else if (r.model) {
             openModel(r.path);
+        } else if (r.script) {
+            const std::filesystem::path file = r.path;
+            std::error_code ec;
+            const auto relative = std::filesystem::relative(file, m_dataDir / "scripts", ec);
+            std::filesystem::path name = relative;
+            openScript(file, !ec && !relative.empty() && relative.native()[0] != '.'
+                                 ? name.replace_extension().generic_string()
+                                 : file.filename().string());
         } else {
             openFile(r.path);
         }
@@ -466,6 +490,8 @@ void Editor::takeDialogResults()
 void Editor::newMap()
 {
     m_parked.clear();
+    m_modelView.reset();
+    m_graphView.reset();
     m_editingPrefab.clear();
     m_doc = edit::MapDocument::blank();
     m_selection.clear();
@@ -486,7 +512,19 @@ bool Editor::openFile(const std::filesystem::path& file)
         setStatus("Could not open " + file.filename().string(), true);
         return false;
     }
+    if (isScriptJson(doc->json())) { // a script: the node-graph editor, over the map
+        if (m_doc.json().is_null())
+            newMap(); // opened at start-up: a new map to go back to
+        std::error_code ec;
+        const auto relative = std::filesystem::relative(std::filesystem::absolute(file), m_dataDir / "scripts", ec);
+        std::filesystem::path name = relative;
+        openScript(file, !ec && !relative.empty() && relative.native()[0] != '.' ? name.replace_extension().generic_string()
+                                                                                : file.filename().string());
+        return inGraph();
+    }
     m_parked.clear();
+    m_modelView.reset();
+    m_graphView.reset();
     m_editingPrefab.clear();
     m_doc = std::move(*doc);
     m_selection.clear();
@@ -515,6 +553,13 @@ bool Editor::saveFile(const std::filesystem::path& file)
         m_prefabCache.erase(m_editingPrefab);
     if (inModel())
         m_colliderCache.erase(m_modelView->name);
+    if (inGraph()) { // saved somewhere new: named as the game names it
+        std::error_code ec;
+        const auto relative = std::filesystem::relative(std::filesystem::absolute(file), m_dataDir / "scripts", ec);
+        std::filesystem::path name = relative;
+        if (!ec && !relative.empty() && relative.native()[0] != '.')
+            m_graphView->name = name.replace_extension().generic_string();
+    }
     return true;
 }
 
@@ -535,7 +580,7 @@ void Editor::showOpenDialog()
                 return; // cancelled, or failed
             auto* editor = static_cast<Editor*>(self);
             std::lock_guard lock(editor->m_dialogMutex);
-            editor->m_dialogResults.push_back({false, false, files[0]});
+            editor->m_dialogResults.push_back({false, false, false, files[0]});
         },
         this, m_window, kMapFilters, 2, where.c_str(), false);
 }
@@ -550,21 +595,38 @@ void Editor::showOpenModelDialog()
                 return;
             auto* editor = static_cast<Editor*>(self);
             std::lock_guard lock(editor->m_dialogMutex);
-            editor->m_dialogResults.push_back({false, true, files[0]});
+            editor->m_dialogResults.push_back({false, true, false, files[0]});
+        },
+        this, m_window, filters, 1, where.c_str(), false);
+}
+
+void Editor::showOpenScriptDialog()
+{
+    static const SDL_DialogFileFilter filters[] = {{"Scripts", "json"}};
+    const std::string where = (m_dataDir / "scripts").string();
+    SDL_ShowOpenFileDialog(
+        [](void* self, const char* const* files, int) {
+            if (!files || !files[0])
+                return;
+            auto* editor = static_cast<Editor*>(self);
+            std::lock_guard lock(editor->m_dialogMutex);
+            editor->m_dialogResults.push_back({false, false, true, files[0]});
         },
         this, m_window, filters, 1, where.c_str(), false);
 }
 
 void Editor::showSaveDialog()
 {
-    const std::string where = m_doc.path().empty() ? (m_dataDir / "maps").string() + "/" : m_doc.path().string();
+    const std::string where = !m_doc.path().empty() ? m_doc.path().string()
+                              : inGraph()           ? (m_dataDir / "scripts").string() + "/"
+                                                    : (m_dataDir / "maps").string() + "/";
     SDL_ShowSaveFileDialog(
         [](void* self, const char* const* files, int) {
             if (!files || !files[0])
                 return;
             auto* editor = static_cast<Editor*>(self);
             std::lock_guard lock(editor->m_dialogMutex);
-            editor->m_dialogResults.push_back({true, false, files[0]});
+            editor->m_dialogResults.push_back({true, false, false, files[0]});
         },
         this, m_window, kMapFilters, 2, where.c_str());
 }
@@ -573,7 +635,8 @@ bool Editor::confirmDiscard()
 {
     if (!m_doc.dirty())
         return true;
-    const std::string name = inModel()                 ? "the setup of model " + m_modelView->name
+    const std::string name = inGraph()                 ? "script " + m_graphView->name
+                             : inModel()               ? "the setup of model " + m_modelView->name
                              : !m_editingPrefab.empty() ? "prefab " + m_editingPrefab
                              : m_doc.path().empty()     ? std::string("the new map")
                                                         : m_doc.path().filename().string();
@@ -607,10 +670,20 @@ void Editor::requestQuit()
             return;
         if (m_parked.empty())
             break;
-        m_doc = std::move(m_parked.back().doc);
-        m_editingPrefab = m_parked.back().editingPrefab;
+        // Back to the document under it, whole: the frames drawn before the
+        // window closes must not see a script's or model's selection on a map.
+        Parked parked = std::move(m_parked.back());
         m_parked.pop_back();
         m_modelView.reset();
+        m_modelHover.reset();
+        m_graphView.reset();
+        m_problems.clear();
+        m_doc = std::move(parked.doc);
+        m_selection = std::move(parked.selection);
+        m_camera = parked.camera;
+        m_editingPrefab = parked.editingPrefab;
+        m_sceneRevision = ~0ull;
+        m_checkedRevision = ~0ull;
     }
     m_quit = true;
 }
@@ -656,7 +729,7 @@ void Editor::reloadAssets()
 
 bool Editor::isPrefabDocument() const
 {
-    if (inModel())
+    if (inModel() || inGraph())
         return false;
     const edit::DocJson& j = m_doc.json();
     return !m_editingPrefab.empty() || (j.contains("name") && !j.contains("header") && !j.contains("size"));
@@ -664,7 +737,8 @@ bool Editor::isPrefabDocument() const
 
 std::string Editor::documentTitle() const
 {
-    std::string title = inModel()                 ? "Model " + m_modelView->name
+    std::string title = inGraph()                 ? "Script " + m_graphView->name
+                        : inModel()               ? "Model " + m_modelView->name
                         : !m_editingPrefab.empty() ? "Prefab " + m_editingPrefab
                         : m_doc.path().empty()   ? std::string("New map")
                                                  : m_doc.path().filename().string();
@@ -694,7 +768,7 @@ bool Editor::applyEdits(const std::string& label, const edit::Edits& edits, cons
 
 void Editor::playTest()
 {
-    if (!m_editingPrefab.empty() || isPrefabDocument() || inModel()) {
+    if (!m_editingPrefab.empty() || isPrefabDocument() || inModel() || inGraph()) {
         setStatus("Play-test plays a map: go back to the map first", true);
         return;
     }
@@ -762,6 +836,8 @@ void Editor::deleteSelection()
 {
     if (inModel())
         return deleteModelSelection();
+    if (inGraph())
+        return deleteGraphSelection();
     const auto indices = selectedIndices();
     if (indices.empty())
         return;
@@ -775,6 +851,8 @@ void Editor::duplicateSelection()
 {
     if (inModel())
         return duplicateModelSelection();
+    if (inGraph())
+        return duplicateGraphSelection();
     const auto indices = selectedIndices();
     if (indices.empty())
         return;
@@ -890,6 +968,8 @@ void Editor::backToMap()
         m_modelView.reset();
         m_modelHover.reset();
     }
+    m_graphView.reset();
+    m_problems.clear();
     Parked parked = std::move(m_parked.back());
     m_parked.pop_back();
     m_doc = std::move(parked.doc);
@@ -985,6 +1065,8 @@ std::optional<std::size_t> Editor::primaryIndex() const
 
 void Editor::frameSelection()
 {
+    if (inGraph())
+        return frameGraph(true);
     if (inModel()) {
         if (const auto m = modelHandleMatrix()) {
             const glm::vec3 at(m->operator[](3));
@@ -1013,6 +1095,8 @@ void Editor::frameMap()
 {
     if (inModel())
         return frameModel();
+    if (inGraph())
+        return frameGraph(false);
     const glm::vec2 size = m_scene.valid() && !isPrefabDocument() ? m_scene.map().size : glm::vec2(60.0f);
     m_camera.yaw = 0.6f;
     m_camera.pitch = 0.75f;
@@ -1065,6 +1149,8 @@ void Editor::rebuildScene()
     m_sceneRevision = m_doc.revision();
     if (inModel())
         return refreshModelSetup();
+    if (inGraph())
+        return refreshGraph();
     std::string error;
     edit::Scene scene = buildScene(m_doc.json(), &error);
     if (scene.valid()) {
@@ -1086,6 +1172,8 @@ void Editor::rebuildScene()
 
 void Editor::checkProblems()
 {
+    if (inGraph())
+        return refreshGraph();
     if (inModel()) {
         if (m_checkedRevision != m_doc.revision() && !m_handleDrag) {
             m_checkedRevision = m_doc.revision();

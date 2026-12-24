@@ -235,6 +235,64 @@ std::string describeGraph(const Graph& graph)
     return Lister(graph).run();
 }
 
+std::vector<glm::vec2> layoutGraph(const Graph& g, const std::function<glm::vec2(const Node&)>& size, float gapX,
+                                   float gapY)
+{
+    const std::size_t count = g.nodes.size();
+    std::vector<glm::vec2> pos(count);
+    // Columns by depth (longest path, back edges ignored).
+    std::vector<std::vector<std::size_t>> next(count);
+    for (const Link& l : g.links)
+        next[l.from.node].push_back(l.to.node);
+    std::vector<int> depth(count, 0), colour(count, 0);
+    std::vector<std::size_t> order;
+    std::function<void(std::size_t)> visit = [&](std::size_t n) {
+        colour[n] = 1;
+        for (std::size_t m : next[n])
+            if (colour[m] == 0)
+                visit(m);
+        colour[n] = 2;
+        order.push_back(n);
+    };
+    for (std::size_t i = 0; i < count; ++i)
+        if (colour[i] == 0)
+            visit(i);
+    std::reverse(order.begin(), order.end()); // topological where acyclic
+    std::vector<std::size_t> rank(count);
+    for (std::size_t i = 0; i < order.size(); ++i)
+        rank[order[i]] = i;
+    for (std::size_t n : order)
+        for (std::size_t m : next[n])
+            if (rank[m] > rank[n])
+                depth[m] = std::max(depth[m], depth[n] + 1);
+    // Pure nodes sit just left of the first node that uses them.
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        const std::size_t n = *it;
+        if (!g.nodes[n].decl || g.nodes[n].decl->kind != NodeKind::Pure || next[n].empty())
+            continue;
+        int use = 1 << 30;
+        for (std::size_t m : next[n])
+            use = std::min(use, depth[m]);
+        depth[n] = std::max(0, use - 1);
+    }
+    std::map<int, float> columnWidth;
+    for (std::size_t i = 0; i < count; ++i)
+        columnWidth[depth[i]] = std::max(columnWidth[depth[i]], size(g.nodes[i]).x);
+    std::map<int, float> columnX;
+    float x = 0.0f;
+    for (const auto& [column, width] : columnWidth) {
+        columnX[column] = x;
+        x += width + gapX;
+    }
+    std::map<int, float> columnY;
+    for (std::size_t i = 0; i < count; ++i) {
+        float& y = columnY[depth[i]];
+        pos[i] = {columnX[depth[i]], y};
+        y += size(g.nodes[i]).y + gapY;
+    }
+    return pos;
+}
+
 std::string graphDiagramHtml(const Graph& g, const std::vector<Diagnostic>& diagnostics)
 {
     constexpr float kWidth = 230.0f, kHeader = 24.0f, kRow = 18.0f, kGapX = 70.0f, kGapY = 24.0f;
@@ -243,7 +301,7 @@ std::string graphDiagramHtml(const Graph& g, const std::vector<Diagnostic>& diag
         return kHeader + kRow * static_cast<float>(std::max(n.decl->inputs.size(), n.decl->outputs.size())) + 8.0f;
     };
 
-    // Positions: the file's, or columns by depth (longest path, back edges ignored).
+    // Positions: the file's, or columns by depth.
     std::vector<glm::vec2> pos(count);
     const bool placed = count > 0 && std::all_of(g.nodes.begin(), g.nodes.end(), [](const Node& n) {
         return n.position.has_value();
@@ -252,46 +310,7 @@ std::string graphDiagramHtml(const Graph& g, const std::vector<Diagnostic>& diag
         for (std::size_t i = 0; i < count; ++i)
             pos[i] = *g.nodes[i].position;
     } else {
-        std::vector<std::vector<std::size_t>> next(count);
-        for (const Link& l : g.links)
-            next[l.from.node].push_back(l.to.node);
-        std::vector<int> depth(count, 0), colour(count, 0);
-        std::vector<std::size_t> order;
-        std::function<void(std::size_t)> visit = [&](std::size_t n) {
-            colour[n] = 1;
-            for (std::size_t m : next[n])
-                if (colour[m] == 0)
-                    visit(m);
-            colour[n] = 2;
-            order.push_back(n);
-        };
-        for (std::size_t i = 0; i < count; ++i)
-            if (colour[i] == 0)
-                visit(i);
-        std::reverse(order.begin(), order.end()); // topological where acyclic
-        std::vector<std::size_t> rank(count);
-        for (std::size_t i = 0; i < order.size(); ++i)
-            rank[order[i]] = i;
-        for (std::size_t n : order)
-            for (std::size_t m : next[n])
-                if (rank[m] > rank[n])
-                    depth[m] = std::max(depth[m], depth[n] + 1);
-        // Pure nodes sit just left of the first node that uses them.
-        for (auto it = order.rbegin(); it != order.rend(); ++it) {
-            const std::size_t n = *it;
-            if (g.nodes[n].decl->kind != NodeKind::Pure || next[n].empty())
-                continue;
-            int use = 1 << 30;
-            for (std::size_t m : next[n])
-                use = std::min(use, depth[m]);
-            depth[n] = std::max(0, use - 1);
-        }
-        std::map<int, float> columnY;
-        for (std::size_t i = 0; i < count; ++i) {
-            float& y = columnY[depth[i]];
-            pos[i] = {static_cast<float>(depth[i]) * (kWidth + kGapX), y};
-            y += height(g.nodes[i]) + kGapY;
-        }
+        pos = layoutGraph(g, [&](const Node& n) { return glm::vec2(kWidth, height(n)); }, kGapX, kGapY);
     }
     glm::vec2 lo{0.0f}, hi{0.0f};
     for (std::size_t i = 0; i < count; ++i) {

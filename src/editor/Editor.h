@@ -11,8 +11,11 @@
 // EditorPanels.cpp: the other panels and the inspector.
 // EditorModel.cpp: the model inspector (a .glb's colliders and attachment
 // points, kept in its sidecar), which takes the panels over while it is open.
+// EditorGraph.cpp: the node-graph editor for scripts, likewise: the viewport
+// becomes a canvas of nodes and links.
 
 #include "edit/Camera.h"
+#include "edit/GraphEdits.h"
 #include "edit/MapDocument.h"
 #include "edit/MapEdits.h"
 #include "edit/ModelInfo.h"
@@ -44,7 +47,7 @@ struct ImDrawList;
 namespace tg::editor {
 
 struct EditorOptions {
-    std::string file; // a map or prefab to open, or a .glb to inspect; empty starts a new map
+    std::string file; // a map, prefab or script to open, or a .glb to inspect; empty starts a new map
 };
 
 class Editor {
@@ -65,6 +68,7 @@ private:
     struct DialogResult {
         bool save = false;  // a Save As answer (else Open)
         bool model = false; // an Open model answer
+        bool script = false; // an Open script answer
         std::string path;
     };
     struct CachedPrefab {
@@ -82,6 +86,50 @@ private:
         std::vector<std::string> selection;
         edit::OrbitCamera camera;
         std::string editingPrefab; // what was being edited then ("" for the map)
+    };
+    // A script open in the node-graph editor (the map is parked meanwhile).
+    struct GraphView {
+        std::string name;            // "maps/gatehouse", or the file's name
+        script::CheckResult checked; // as the game would load it, at checkedRevision
+        std::uint64_t checkedRevision = ~0ull;
+        std::map<std::string, std::pair<glm::vec2, glm::vec2>> boxes; // node id -> (position, size)
+        glm::vec2 pan{0.0f}; // the canvas point at the view's top-left
+        float zoom = 1.0f;
+        bool framed = false;      // framed once the view's size is known
+        int framesShown = 0;
+        bool laidOut = false;     // nodes the file doesn't place, placed (needs a frame: text sizes)
+        // A link being drawn from a pin, and the verdict on the pin under the mouse.
+        std::optional<edit::GraphPin> linking;
+        std::string verdictFor;
+        edit::GraphEdits verdict;
+        // Dragging nodes and comments (or resizing a comment).
+        struct Drag {
+            std::uint64_t token = 0;
+            glm::vec2 mouseStart{0.0f};
+            std::vector<std::pair<std::string, glm::vec2>> nodes;
+            std::vector<std::pair<std::size_t, glm::vec2>> comments;
+            std::optional<std::size_t> resizing;
+            glm::vec2 sizeStart{0.0f};
+            glm::vec2 applied{0.0f}; // the move last made
+        };
+        std::optional<Drag> drag;
+        bool pressed = false; // a left press on the canvas not yet a drag or a click
+        glm::vec2 pressAt{0.0f};
+        std::string pressHit; // what it was on
+        bool boxSelecting = false;
+        bool panning = false;
+        glm::vec2 rightPressAt{0.0f};
+        // The node palette (right click, or a link dropped on nothing).
+        bool openPalette = false;
+        glm::vec2 paletteAt{0.0f};
+        std::optional<edit::GraphPin> paletteFrom;
+        char paletteFilter[64] = {};
+        // A pin's literal being edited in a popup.
+        std::optional<edit::GraphPin> literalPin;
+        bool openLiteral = false;
+        // The parked map's entities, for entity pins: id -> name.
+        std::vector<std::pair<std::string, std::string>> entities;
+        bool checkEntities = false; // a map's script: entity literals must name one
     };
     // What the Add panel hands the viewport: dragged, or clicked then placed.
     struct Placeable {
@@ -134,6 +182,7 @@ private:
     void save();
     void showOpenDialog();
     void showOpenModelDialog();
+    void showOpenScriptDialog();
     void showSaveDialog();
     // If the document has unsaved changes, asks what to do. True: go on.
     bool confirmDiscard();
@@ -226,6 +275,36 @@ private:
     [[nodiscard]] std::optional<std::string> primaryModelItem() const;
     [[nodiscard]] std::optional<std::size_t> primaryModelCollider() const;
 
+    // The node-graph editor (EditorGraph.cpp).
+    [[nodiscard]] bool inGraph() const { return m_graphView.has_value(); }
+    void openScript(const std::filesystem::path& file, const std::string& name);
+    void newScript();
+    [[nodiscard]] static bool isScriptJson(const edit::DocJson& json);
+    void refreshGraph();
+    [[nodiscard]] script::CheckOptions graphCheckOptions() const;
+    [[nodiscard]] glm::vec2 graphNodeSize(const script::NodeDecl* decl, const edit::DocJson& node) const;
+    void drawGraphToolbar();
+    void drawGraphCanvas();
+    void drawGraphPalette();
+    void drawGraphLiteralPopup();
+    void drawGraphOutliner();
+    void drawGraphAddPanel();
+    void inspectGraph();
+    void inspectGraphNode(const std::string& id);
+    void inspectGraphComment(std::size_t index);
+    void inspectGraphLink(std::size_t index);
+    // A widget for a literal of this type; true when it changed `value`.
+    bool graphLiteralWidget(const char* id, script::ValueType type, const std::vector<std::string>& options,
+                            edit::DocJson& value);
+    [[nodiscard]] std::string graphLiteralText(script::ValueType type, const edit::DocJson& value) const;
+    void placeGraphNode(const std::string& type, glm::vec2 at, const std::optional<edit::GraphPin>& linkFrom = {});
+    void deleteGraphSelection();
+    void duplicateGraphSelection();
+    void selectAllGraph();
+    void frameGraph(bool selectionOnly);
+    [[nodiscard]] std::vector<std::string> selectedGraphNodes() const;
+    bool applyGraph(const std::string& label, const edit::GraphEdits& edits, std::uint64_t token = 0);
+
     // The panels (EditorPanels.cpp).
     void drawOutliner();
     void drawAddPanel();
@@ -268,6 +347,7 @@ private:
     std::optional<ModelView> m_modelView; // while a model is inspected (the map is parked)
     std::optional<std::string> m_modelHover; // the collider or point under the mouse
     bool m_modelXray = true;                 // the model drawn see-through
+    std::optional<GraphView> m_graphView;    // while a script is edited (the map is parked)
 
     std::vector<std::string> m_selection; // entity ids; the last is the one the inspector shows
     std::optional<std::size_t> m_hover;

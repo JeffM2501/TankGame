@@ -75,6 +75,11 @@ public:
     bool insert(const std::string& label, const DocPointer& path, DocJson value);
     bool remove(const std::string& label, const DocPointer& path);
 
+    // Makes edits as part of the file as loaded: no undo step, and the
+    // document stays saved (the edits are written with the next save). For
+    // what the editor fills in on opening, such as a graph's node positions.
+    bool applyAsLoaded(const std::vector<DocEdit>& edits);
+
     bool undo();
     bool redo();
     [[nodiscard]] bool canUndo() const { return !m_undo.empty(); }
