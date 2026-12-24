@@ -319,6 +319,7 @@ struct Ui::Impl {
     Rml::DataModelHandle statsModel;
     bool statsLoading = false, hasMine = false, statsNoteBad = false, statsAvailable = false;
     Rml::String graphics = "High"; // the in-game menu's Graphics button
+    bool fxBloom = true, fxFxaa = true, fxSsao = true, fxLights = true, fxDecals = true; // its effect switches
     std::vector<Rml::String> seasons;
     Rml::String season, seasonInfo, tierName, tierColor, headline, placement, statsNote;
     std::vector<StatsLineModel> mine;
@@ -689,12 +690,24 @@ struct Ui::Impl {
         c.Bind("friends_available", &friendsAvailable);
         c.Bind("stats_available", &statsAvailable);
         c.Bind("graphics", &graphics);
+        c.Bind("fx_bloom", &fxBloom);
+        c.Bind("fx_fxaa", &fxFxaa);
+        c.Bind("fx_ssao", &fxSsao);
+        c.Bind("fx_lights", &fxLights);
+        c.Bind("fx_decals", &fxDecals);
         c.BindEventCallback("act", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args) {
             if (args.empty())
                 return;
             const Rml::String what = args[0].Get<Rml::String>();
             if (what == "graphics") {
                 act(UiAction::Kind::CycleGraphics); // the menu stays open
+                return;
+            }
+            if (what == "effect" && args.size() > 1) {
+                UiAction a;
+                a.kind = UiAction::Kind::ToggleEffect;
+                a.text = args[1].Get<Rml::String>();
+                actions.push_back(std::move(a)); // the menu stays open
                 return;
             }
             gameMenuDoc->Hide();
@@ -1381,6 +1394,17 @@ void Ui::setGraphicsQuality(std::string label)
 {
     m->graphics = std::move(label);
     m->gameMenuModel.DirtyVariable("graphics");
+}
+
+void Ui::setEffectSwitches(bool bloom, bool fxaa, bool ssao, bool lights, bool decals)
+{
+    m->fxBloom = bloom;
+    m->fxFxaa = fxaa;
+    m->fxSsao = ssao;
+    m->fxLights = lights;
+    m->fxDecals = decals;
+    for (const char* name : {"fx_bloom", "fx_fxaa", "fx_ssao", "fx_lights", "fx_decals"})
+        m->gameMenuModel.DirtyVariable(name);
 }
 
 void Ui::setFriendsAvailable(bool available)

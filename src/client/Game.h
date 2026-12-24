@@ -282,6 +282,14 @@ private:
     float m_damageFlash = 0.0f;
     std::vector<float> m_targetFlash; // per target, seconds remaining
     std::vector<Effect> m_effects;
+    // Short-lived lights (muzzle flashes, explosions, burning wrecks) and
+    // scorch marks, handed to the renderer each frame.
+    render::LightPool m_lightPool{64};
+    render::DecalPool m_decalPool{128};
+    std::vector<render::PointLight> m_frameLights;
+    std::vector<render::Decal> m_frameDecals;
+    // The effects the preset and the menu's switches give.
+    void applyEffects();
 };
 
 } // namespace tg::client

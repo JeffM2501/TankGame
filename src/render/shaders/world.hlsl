@@ -1,5 +1,5 @@
 // World shader: metallic-roughness (GGX) shading lit by the sun, with its
-// cascaded shadows, and by the sky (diffuse from its SH9 irradiance,
+// cascaded shadows, by up to 16 short-lived point lights (unshadowed), and by the sky (diffuse from its SH9 irradiance,
 // reflections from its prefiltered cube); an auto-repeating world-space grid
 // material for architecture (boxes, walls, ground); unlit colour for effects.
 // Every draw is instanced: the model matrix, colour and shading come from a
@@ -43,7 +43,34 @@ SamplerComparisonState s_shadow : register(s5, space2);
 TextureCube<float4> t_environment : register(t6, space2); // the sky, prefiltered by roughness
 SamplerState s_environment : register(s6, space2);
 
+// This frame's point lights (Renderer's LightUniforms, render/Effects).
+cbuffer FSLights : register(b2, space3)
+{
+    float4 u_lightCount;   // x: lights in use
+    float4 u_lightPos[16]; // xyz; w: radius
+    float4 u_lightColor[16];
+};
+
 static const float PI = 3.14159265;
+
+// One light's reflected radiance per unit of its irradiance: GGX distribution,
+// height-correlated Smith visibility, Schlick Fresnel; times n.l.
+float3 shade(float3 n, float3 v, float3 l, float3 diffuseColor, float3 f0, float roughness)
+{
+    const float nl = saturate(dot(n, l));
+    if (nl <= 0.0)
+        return 0.0;
+    const float3 h = normalize(v + l);
+    const float nv = max(dot(n, v), 1e-4);
+    const float nh = saturate(dot(n, h));
+    const float vh = saturate(dot(v, h));
+    const float a = roughness * roughness;
+    const float a2 = a * a;
+    const float d = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
+    const float vis = 0.5 / max(nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2), 1e-5);
+    const float3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    return ((1.0 - f) * diffuseColor / PI + d * vis * f) * nl;
+}
 
 struct VSOutput
 {
@@ -185,22 +212,28 @@ float4 PSMain(VSOutput input) : SV_Target
     const float3 toEye = u_cameraPos.xyz - input.worldPos;
     const float3 v = normalize(toEye);
     const float3 l = -u_lightDir.xyz;
-    const float3 h = normalize(v + l);
-    const float nl = saturate(dot(n, l));
     const float nv = max(dot(n, v), 1e-4);
-    const float nh = saturate(dot(n, h));
-    const float vh = saturate(dot(v, h));
     const float3 f0 = lerp(0.04, base.rgb, metallic);
     const float3 diffuseColor = base.rgb * (1.0 - metallic);
 
-    // The sun: GGX distribution, height-correlated Smith visibility, Schlick Fresnel.
-    const float a = roughness * roughness;
-    const float a2 = a * a;
-    const float d = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
-    const float vis = 0.5 / max(nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2), 1e-5);
-    const float3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-    const float sun = nl > 0.0 ? sunVisibility(input.worldPos, geometric) : 0.0;
-    float3 color = ((1.0 - f) * diffuseColor / PI + d * vis * f) * u_sunColor.rgb * (nl * sun);
+    // The sun, shadowed.
+    const float sun = dot(n, l) > 0.0 ? sunVisibility(input.worldPos, geometric) : 0.0;
+    float3 color = shade(n, v, l, diffuseColor, f0, roughness) * u_sunColor.rgb * sun;
+
+    // Point lights: inverse-square, windowed to nothing at their radius.
+    const int lights = (int)u_lightCount.x;
+    for (int i = 0; i < lights; ++i)
+    {
+        const float3 toLight = u_lightPos[i].xyz - input.worldPos;
+        const float dist2 = dot(toLight, toLight);
+        const float radius = u_lightPos[i].w;
+        if (dist2 >= radius * radius)
+            continue;
+        const float window = saturate(1.0 - pow(dist2 / (radius * radius), 2.0));
+        const float falloff = window * window / (dist2 + 1.0);
+        color += shade(n, v, toLight * rsqrt(max(dist2, 1e-6)), diffuseColor, f0, roughness) * u_lightColor[i].rgb *
+                 falloff;
+    }
 
     // The sky: diffuse from its irradiance, reflections from its cube.
     const float3 r = reflect(-v, n);

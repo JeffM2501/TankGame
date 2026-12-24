@@ -592,6 +592,17 @@ void Game::applyGraphicsQuality(render::Quality quality)
     std::string label = render::qualityName(quality);
     label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
     m_ui.setGraphicsQuality(label);
+    applyEffects();
+}
+
+void Game::applyEffects()
+{
+    render::EffectSettings effects = render::effectsFor(m_renderer.quality());
+    for (const auto& [name, on] : m_settings.effectOverrides)
+        if (bool* flag = render::effectSwitch(effects, name))
+            *flag = on;
+    m_renderer.setEffects(effects);
+    m_ui.setEffectSwitches(effects.bloom, effects.fxaa, effects.ssao, effects.lights, effects.decals);
 }
 
 void Game::saveSettings()
@@ -1074,13 +1085,19 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
         switch (e.type) {
         case Type::ShotFired:
             m_effects.push_back({Effect::Kind::Flash, e.position, {}, glm::vec4(wc, 1.0f), 0.5f, 0.0f, 0.08f});
+            m_lightPool.add(e.position, glm::mix(wc, glm::vec3(1.0f, 0.75f, 0.45f), 0.5f) * 30.0f, 7.0f, 0.09f);
             break;
         case Type::ProjectileHit:
             m_effects.push_back({Effect::Kind::Flash, e.position, {}, glm::vec4(wc, 1.0f), 0.9f, 0.0f, 0.2f});
+            m_lightPool.add(e.position, wc * 14.0f, 4.0f, 0.18f);
+            m_decalPool.add(e.position, 0.8f);
             break;
         case Type::Explosion:
             m_effects.push_back({Effect::Kind::Sphere, e.position, {}, {1.0f, 0.55f, 0.2f, 0.55f}, e.amount * 2.0f,
                                  0.0f, 0.45f});
+            m_lightPool.add(e.position + glm::vec3(0, 0.5f, 0), glm::vec3(1.0f, 0.55f, 0.22f) * 90.0f,
+                            std::max(e.amount * 3.0f, 6.0f), 0.5f);
+            m_decalPool.add(e.position, std::clamp(e.amount * 0.7f, 1.0f, 4.0f));
             break;
         case Type::Beam: {
             const sim::WeaponDef* w = m_defs.weaponByIndex(e.weapon);
@@ -1137,9 +1154,15 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
                 m_damageFlash = 0.25f;
             break;
         case Type::TankDestroyed:
-            if (e.index != sim::SimEvent::kUnseen) // out of sight: the kill list only
+            if (e.index != sim::SimEvent::kUnseen) { // out of sight: the kill list only
                 m_effects.push_back({Effect::Kind::Sphere, e.position + glm::vec3(0, 1, 0), {},
                                      {1.0f, 0.4f, 0.1f, 0.6f}, 7.0f, 0.0f, 0.6f});
+                m_lightPool.add(e.position + glm::vec3(0, 1, 0), glm::vec3(1.0f, 0.5f, 0.2f) * 120.0f, 14.0f, 0.6f);
+                // The wreck burns on a while.
+                m_lightPool.add(e.position + glm::vec3(0, 1.6f, 0), glm::vec3(1.0f, 0.42f, 0.12f) * 22.0f, 8.0f, 6.0f,
+                                true);
+                m_decalPool.add(e.position, 3.2f);
+            }
             if (e.b == me && e.a != me)
                 notify(ui::MessageKind::Good, "You destroyed " + tankName(e.a));
             else if (e.a == me)
@@ -1402,6 +1425,8 @@ void Game::resetRoomView()
     m_flags.clear();
     m_viewTanks.clear();
     m_effects.clear();
+    m_lightPool.clear();
+    m_decalPool.clear();
     m_hitMarker = 0.0f;
     m_damageFlash = 0.0f;
     m_aimInitialized = false;
@@ -1828,9 +1853,25 @@ void Game::handleUiActions()
             const render::Quality next = m_renderer.quality() == render::Quality::Low      ? render::Quality::Medium
                                          : m_renderer.quality() == render::Quality::Medium ? render::Quality::High
                                                                                            : render::Quality::Low;
+            m_settings.effectOverrides.clear(); // a preset sets every switch
             applyGraphicsQuality(next);
             m_settings.graphicsQuality = render::qualityName(next);
             saveSettings();
+            break;
+        }
+        case ui::UiAction::Kind::ToggleEffect: {
+            render::EffectSettings effects = m_renderer.effects();
+            if (bool* flag = render::effectSwitch(effects, a.text)) {
+                const bool on = !*flag;
+                // An override only where it differs from the preset.
+                render::EffectSettings preset = render::effectsFor(m_renderer.quality());
+                if (*render::effectSwitch(preset, a.text) == on)
+                    m_settings.effectOverrides.erase(a.text);
+                else
+                    m_settings.effectOverrides[a.text] = on;
+                applyEffects();
+                saveSettings();
+            }
             break;
         }
         case ui::UiAction::Kind::LeaveRoom:
@@ -1984,6 +2025,8 @@ bool Game::frame(double elapsedSeconds)
     for (Effect& fx : m_effects)
         fx.age += dt;
     std::erase_if(m_effects, [](const Effect& fx) { return fx.age >= fx.duration; });
+    m_lightPool.update(dt);
+    m_decalPool.update(dt);
 
     const float alpha = static_cast<float>(m_clock.alpha());
     // Movers are drawn between the last two ticks, like the tank they carry.
@@ -2255,6 +2298,14 @@ void Game::draw(const game::ClientView& view)
         m_renderer.drawMesh(m_cube, glm::scale(glm::translate(glm::mat4(1.0f), p.position), glm::vec3(size)),
                             glm::vec4(c, 1.0f), render::Material::Unlit);
     }
+    m_frameLights.clear();
+    m_lightPool.collect(m_frameLights);
+    for (const render::PointLight& light : m_frameLights)
+        m_renderer.addLight(light);
+    m_frameDecals.clear();
+    m_decalPool.collect(m_frameDecals);
+    for (const render::Decal& decal : m_frameDecals)
+        m_renderer.addDecal(decal);
     for (const Effect& fx : m_effects) {
         const float t = fx.age / fx.duration;
         switch (fx.kind) {

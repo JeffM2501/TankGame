@@ -186,6 +186,7 @@ struct UiAction {
         StatsClosed,
         StatsSeason,   // text: the season to show
         CycleGraphics, // the in-game menu's Graphics button: the next quality preset
+        ToggleEffect,  // text: the effect (bloom, fxaa, ssao, lights, decals) to switch
     };
     Kind kind = Kind::Resume;
     std::string name, address, map, mode, provider;
@@ -324,6 +325,8 @@ public:
     void setStatsAvailable(bool available);
     // What the in-game menu's Graphics button shows ("High", ...).
     void setGraphicsQuality(std::string label);
+    // The in-game menu's effect switches, as on or off.
+    void setEffectSwitches(bool bloom, bool fxaa, bool ssao, bool lights, bool decals);
 
     // Any screen that takes the mouse and keys (everything but the HUD).
     [[nodiscard]] bool overlayOpen() const;

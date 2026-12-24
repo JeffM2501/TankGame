@@ -30,6 +30,10 @@ ClientSettings loadClientSettings(const std::filesystem::path& file, std::string
     get("graphicsQuality", s.graphicsQuality);
     if (s.graphicsQuality != "low" && s.graphicsQuality != "medium" && s.graphicsQuality != "high")
         s.graphicsQuality = "high";
+    if (const auto it = json->find("effects"); it != json->end() && it->is_object())
+        for (const auto& [name, on] : it->items())
+            if (on.is_boolean())
+                s.effectOverrides[name] = on.get<bool>();
     std::erase_if(s.blockedNames, [](const std::string& n) { return n.empty(); });
     s.reticleDistance = std::clamp(s.reticleDistance, 1.0f, 1000.0f);
     std::erase_if(s.recentServers, [](const std::string& a) { return a.empty(); });
@@ -51,6 +55,9 @@ bool saveClientSettings(const std::filesystem::path& file, const ClientSettings&
     json["knownServers"] = s.knownServers;
     json["centralUrl"] = s.centralUrl;
     json["graphicsQuality"] = s.graphicsQuality;
+    json["effects"] = Json::object();
+    for (const auto& [name, on] : s.effectOverrides)
+        json["effects"][name] = on;
     json["reticleDistance"] = s.reticleDistance;
     json["offlineMap"] = s.offlineMap;
     json["offlineMode"] = s.offlineMode;

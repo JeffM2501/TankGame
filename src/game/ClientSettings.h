@@ -27,7 +27,10 @@ struct ClientSettings {
     // The central service for signing in (https://..., or http:// on this
     // machine for development); empty: no accounts.
     std::string centralUrl;
-    std::string graphicsQuality = "high"; // low, medium or high: shadow size, cascades and distance
+    std::string graphicsQuality = "high"; // low, medium or high: shadow size, cascades and distance, effects
+    // Effects switched apart from the preset, by name (bloom, fxaa, ssao, lights,
+    // decals): on or off. Choosing a preset clears them.
+    std::map<std::string, bool> effectOverrides;
 
     bool operator==(const ClientSettings&) const = default;
 };

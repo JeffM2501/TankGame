@@ -1500,6 +1500,23 @@ Linux tarball; servers stay on Docker (`docs/OPERATIONS.md`).
    list); hit decals (a pool that fades); each with a switch, and the
    presets set them. Tests: the light and decal pools stay capped; the
    frame stays in budget at high with 32 tanks firing.
+   *Done:* `render/Effects` holds the switches, the presets (low: FXAA and
+   decals; medium: also bloom and lights; high: also SSAO), a light pool
+   (64, each fading; a burning wreck flickers for 6 s) and a decal pool
+   (128 scorches, 20 s, fading over the last 6, oldest replaced first). The
+   world shader takes the 16 lights that matter most to the view. The depth
+   buffer is kept for reading: half-size SSAO with a depth-aware blur
+   darkens the lit scene, then the decals are drawn over it as cubes that
+   rebuild each pixel's position from depth (a noisy radial scorch). The
+   transparent pass follows; bloom is a 13-tap downsample chain (Karis
+   average on the first step) and a tent upsample, mixed in before tone
+   mapping; FXAA runs on the tone-mapped image. The in-game menu has a
+   switch for each effect under Graphics; switching one apart from the
+   preset is saved, and choosing a preset clears it. The budget test runs a
+   minute of 32 tanks firing four shots a second: the pools stay capped, the
+   shader gets 16 lights, the decals stay one instanced draw, and the CPU
+   side costs well under a millisecond a frame. GPU time can't be measured
+   without a window; milestone 6 adds the on-screen timings.
 5. **Audio**: real sound effects from CC0 sources (each download asked
    first, with its licence recorded), in `data/sounds/`, decoded by a
    vendored decoder; several variations per sound; mixer buses (effects,

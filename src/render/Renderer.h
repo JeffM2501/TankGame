@@ -12,7 +12,14 @@
 // the window. Colours passed to drawMesh are display (sRGB) colours, as they
 // always were; glTF material factors are linear, as glTF defines them. HUD
 // rectangles and the UI layer are drawn after tone mapping, unchanged.
+//
+// Effects (render/Effects, each switched on by EffectSettings): up to 16
+// short-lived point lights in the world shader; SSAO from the depth buffer,
+// darkening the lit scene; hit decals drawn over it from the depth buffer;
+// bloom (a downsampled chain, mixed in before tone mapping); FXAA on the
+// tone-mapped image.
 
+#include "render/Effects.h"
 #include "render/Shadows.h"
 #include "render/Sky.h"
 
@@ -131,6 +138,11 @@ public:
     // own brightness and leaves the rest alone; teamMask is how far.
     void drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& color, Material material = Material::Lit,
                   float gridCellSize = 2.0f, MaterialId surface = kDefaultMaterial, float teamMask = 0.0f);
+    // A point light or a hit decal for this frame (render/Effects); dropped when
+    // its effect is switched off. The renderer shades the kMaxFrameLights that
+    // matter most and draws up to kMaxFrameDecals decals.
+    void addLight(const PointLight& light) { m_lights.push_back(light); }
+    void addDecal(const Decal& decal) { m_decals.push_back(decal); }
     // Screen-space rectangle in pixels (origin top-left).
     void drawRect(glm::vec2 minPx, glm::vec2 maxPx, const glm::vec4& color);
     // Screen-space parallelogram: corners origin, origin + u, origin + u + v, origin + v.
@@ -163,6 +175,12 @@ public:
     // on the next frame.
     void setQuality(Quality quality) { m_quality = quality; }
     [[nodiscard]] Quality quality() const { return m_quality; }
+    // Bloom, FXAA, SSAO, lights and decals, each on or off (effectsFor gives a preset's).
+    void setEffects(const EffectSettings& effects) { m_effects = effects; }
+    [[nodiscard]] const EffectSettings& effects() const { return m_effects; }
+    // Lights shaded and decals drawn in the last frame.
+    [[nodiscard]] std::size_t lastLightCount() const { return m_lastLights; }
+    [[nodiscard]] std::size_t lastDecalCount() const { return m_lastDecals; }
 
     [[nodiscard]] SDL_GPUDevice* device() const { return m_device; }
     [[nodiscard]] SDL_Window* window() const { return m_window; }
@@ -223,6 +241,18 @@ private:
     SDL_GPUGraphicsPipeline* m_tonemapPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_skyPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_shadowPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_ssaoPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_aoBlurPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_aoApplyPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_decalPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_bloomDownPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_bloomUpPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_fxaaPipeline = nullptr;
+    EffectSettings m_effects;
+    std::vector<PointLight> m_lights;
+    std::vector<Decal> m_decals;
+    std::size_t m_lastLights = 0;
+    std::size_t m_lastDecals = 0;
     SDL_GPUTexture* m_shadowMap = nullptr; // the cascades side by side
     int m_shadowFormat = 0;
     int m_shadowMapSize = 0;
@@ -237,6 +267,14 @@ private:
     glm::vec3 m_skyBuiltFor{-1.0f}, m_skyLightFor{0.0f}; // what m_sky was made from
     SDL_GPUTexture* m_depth = nullptr;
     SDL_GPUTexture* m_hdr = nullptr; // the lit scene, linear, before tone mapping
+    SDL_GPUTexture* m_ao = nullptr;     // SSAO, half size
+    SDL_GPUTexture* m_aoBlur = nullptr; // and smoothed
+    SDL_GPUTexture* m_ldr = nullptr;    // tone-mapped, FXAA's input
+    std::vector<SDL_GPUTexture*> m_bloom; // half size, then halving
+    int m_swapchainFormat = 0;
+    SDL_GPUSampler* m_pointSampler = nullptr; // clamped, nearest: the depth buffer
+    TextureId m_black = kInvalidTexture;      // no bloom
+    MeshId m_cube = kInvalidMesh;             // decal volumes
     std::uint32_t m_targetWidth = 0;
     std::uint32_t m_targetHeight = 0;
     int m_depthFormat = 0;
