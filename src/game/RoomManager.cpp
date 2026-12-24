@@ -6,6 +6,7 @@
 #include "game/Protocol.h"
 #include "net/Net.h"
 #include "net/Messages.h"
+#include "script/Graph.h"
 #include "script/Program.h"
 #include "sim/RoomScripts.h"
 #include "sim/SimConfig.h"
@@ -22,6 +23,18 @@
 namespace tg::game {
 
 namespace {
+
+// Each file's last write time (the earliest time for a missing one).
+std::vector<std::filesystem::file_time_type> fileTimes(const std::vector<std::filesystem::path>& files)
+{
+    std::vector<std::filesystem::file_time_type> times;
+    for (const auto& f : files) {
+        std::error_code ec;
+        const auto t = std::filesystem::last_write_time(f, ec);
+        times.push_back(ec ? std::filesystem::file_time_type::min() : t);
+    }
+    return times;
+}
 
 std::string limitText(int score, float seconds)
 {
@@ -160,11 +173,7 @@ std::unique_ptr<HostedRoom> HostedRoom::build(const sim::Defs& defs, const std::
     hosted->m_compiled = std::move(*compiled);
     hosted->m_spec = spec;
     hosted->m_mapFile = mapPath;
-    {
-        std::error_code ec;
-        hosted->m_mapTime = std::filesystem::last_write_time(mapPath, ec);
-        hosted->m_seenTime = hosted->m_mapTime;
-    }
+    hosted->m_watched = {mapPath, script::scriptPath(dataDir, "maps/" + mapPath.stem().string())};
     const sim::Map& map = hosted->m_compiled.map;
     lines.push_back(std::format("content: map {} bytes + {} model{}, {} KB in all, hash {}",
                                 hosted->m_compiled.bytes.size(), map.assets.size(), map.assets.size() == 1 ? "" : "s",
@@ -203,6 +212,10 @@ std::unique_ptr<HostedRoom> HostedRoom::build(const sim::Defs& defs, const std::
             lines.push_back("  warning: " + w);
     }
     config.scripts = sim::programsOf(*scripts);
+    for (const sim::RoomScript& s : *scripts)
+        if (std::find(hosted->m_watched.begin(), hosted->m_watched.end(), s.file) == hosted->m_watched.end())
+            hosted->m_watched.push_back(s.file);
+    hosted->m_stamp = hosted->m_seenStamp = fileTimes(hosted->m_watched);
     hosted->m_room = std::make_unique<ServerRoom>(defs, map, std::move(config));
     ServerRoom& room = *hosted->m_room;
     if (room.config().mode == sim::GameMode::CaptureTheFlag && room.world().flags().size() < 2)
@@ -1194,15 +1207,12 @@ bool RoomManager::reloadRoom(std::size_t index, std::string* error)
         return false;
     }
     HostedRoom& old = *m_rooms[index];
-    std::error_code ec;
-    const auto time = std::filesystem::last_write_time(old.m_mapFile, ec);
-    old.m_mapTime = old.m_seenTime = time; // a failed build is tried again on the next save
+    old.m_stamp = old.m_seenStamp = fileTimes(old.m_watched); // a failed build is tried again on the next save
     auto hosted = HostedRoom::build(m_defs, m_dataDir, old.m_spec, m_contentBytesPerSecond, error);
     if (!hosted)
         return false;
     hosted->m_id = m_nextRoomId++;
     hosted->m_owner = old.m_owner;
-    hosted->m_mapTime = hosted->m_seenTime = time;
 
     // Everyone in the old room leaves it (loadouts kept), the new one takes its
     // place, and they join that as if they had moved rooms.
@@ -1243,18 +1253,17 @@ void RoomManager::reloadChangedMaps()
         HostedRoom& r = *m_rooms[i];
         if (!r.permanent() || r.m_mapFile.extension() != ".json")
             continue;
-        std::error_code ec;
-        const auto time = std::filesystem::last_write_time(r.m_mapFile, ec);
-        if (ec || time == r.m_mapTime)
+        const auto stamp = fileTimes(r.m_watched);
+        if (stamp == r.m_stamp)
             continue;
-        if (time != r.m_seenTime) { // still being written, perhaps: look again next time
-            r.m_seenTime = time;
+        if (stamp != r.m_seenStamp) { // still being written, perhaps: look again next time
+            r.m_seenStamp = stamp;
             continue;
         }
         std::string error;
         if (!reloadRoom(i, &error))
-            TG_WARN("[{}] {} changed but does not load; the room carries on as it was: {}", r.name(),
-                    r.m_mapFile.generic_string(), error);
+            TG_WARN("[{}] its map or a script changed but does not load; the room carries on as it was: {}", r.name(),
+                    error);
     }
 }
 

@@ -8,6 +8,7 @@
 #include "core/Version.h"
 #include "game/Protocol.h"
 #include "game/RoomManager.h"
+#include "game/ScriptDebug.h"
 #include "game/ServerRoom.h"
 #include "net/Net.h"
 #include "net/Ticket.h"
@@ -87,6 +88,7 @@ struct Options {
     std::string serverName = "TankGame Server"; // as listed
     std::string publicHost;          // where players reach this server; empty: the address the service sees
     bool watchMaps = false;          // reload a room when its map file is saved (the editor's play-test)
+    std::uint16_t debugPort = 0;     // script debugging for the editor (no-auth only); 0: none
     bool verbose = false;
 };
 
@@ -162,6 +164,9 @@ bool parseOptions(int argc, char** argv, Options& opt)
             opt.scripts.push_back(argv[++i]);
         } else if (arg == "--watch-maps") {
             opt.watchMaps = true;
+        } else if (arg == "--debug-port" && hasValue) {
+            if (!parseNumber(std::string_view(argv[++i]), opt.debugPort) || opt.debugPort == 0)
+                return false;
         } else if (arg == "--friendly-fire") {
             opt.friendlyFire = true;
         } else if (arg == "--sim-latency" && hasValue) {
@@ -195,6 +200,11 @@ int main(int argc, char** argv)
                    stderr);
         return 2;
     }
+    if (parsed && opt.debugPort != 0 && !opt.noAuth) {
+        std::fputs("server: --debug-port is for a local server: it needs --no-auth (script debugging pauses rooms)\n",
+                   stderr);
+        return 2;
+    }
     if (!parsed) {
         std::fputs("usage: server --central URL [--server-name NAME] [--public-host HOST] | --no-auth\n"
                    "       server [--port N] [--workers N] [--config FILE]   (rooms from a config file; see game/RoomManager.h)\n"
@@ -206,7 +216,8 @@ int main(int argc, char** argv)
                    "              [--max-per-address N]   (connections from one IP address; default 8)\n"
                    "              [--identity FILE]   (the server's private key; made if missing; default server_identity.key)\n"
                    "              [--dm-contacts FILE]   (who may DM whom this season, with --central; default dm_contacts.json)\n"
-                   "              [--watch-maps]   (reload a room when its JSON map file is saved)\n"
+                   "              [--watch-maps]   (reload a room when its JSON map file or a script of it is saved)\n"
+                   "              [--debug-port N]   (script debugging for the editor; --no-auth only)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT] [-v]\n",
                    stderr);
         return 2;
@@ -351,6 +362,15 @@ int main(int argc, char** argv)
         }
         rooms.setDmContacts(std::move(*contacts));
     }
+    std::unique_ptr<tg::game::ScriptDebugServer> debug;
+    if (opt.debugPort != 0) {
+        debug = std::make_unique<tg::game::ScriptDebugServer>(rooms, *dataDir);
+        if (!debug->listen(opt.debugPort, *identity)) {
+            TG_ERROR("failed to listen for the script debugger on UDP port {}", opt.debugPort);
+            return 1;
+        }
+        TG_WARN("script debugging on UDP port {}: an editor there can pause this server's rooms", opt.debugPort);
+    }
     double lastFigures = -1e9;
     double lastContactsSave = tg::monotonicSeconds();
     const auto saveContacts = [&] {
@@ -465,6 +485,8 @@ int main(int argc, char** argv)
             }
         }
 
+        if (debug)
+            debug->poll(now);
         for (const auto& packet : rooms.takeOutgoing()) {
             transport.send(packet.clientId, packet.bytes, packet.reliable);
             if (packet.disconnectAfter)

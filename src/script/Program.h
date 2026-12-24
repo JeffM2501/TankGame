@@ -15,6 +15,7 @@
 #include "script/Graph.h"
 #include "script/Value.h"
 
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
@@ -88,8 +89,24 @@ struct Entry {
     std::int32_t node = -1;
 };
 
+// A graph node's data pins and the registers that hold them, for debugging:
+// a trace reads a node's values from a run's registers.
+struct PinSlot {
+    std::string pin;
+    ValueType type;
+    std::int32_t reg = -1;
+};
+
+struct NodeSlots {
+    std::string type;
+    bool pure = false;
+    std::vector<PinSlot> inputs;  // data inputs, in declared order
+    std::vector<PinSlot> outputs; // data outputs, in declared order
+};
+
 struct Program {
     std::string name;
+    std::filesystem::path source; // the file it was compiled from, if any
     std::vector<Variable> variables;
     std::vector<Value> initialVariables; // room variables' starting values (and per-tank ones' defaults)
     std::vector<Instr> code;
@@ -100,6 +117,7 @@ struct Program {
     std::map<std::string, std::vector<Entry>, std::less<>> events; // event type -> entries, in node order
     std::map<std::string, Entry, std::less<>> hooks;               // hook type -> entry
     std::vector<std::string> nodeIds;
+    std::vector<NodeSlots> nodes; // [graph node]
 
     [[nodiscard]] bool handlesEvent(std::string_view type) const { return events.find(type) != events.end(); }
     [[nodiscard]] bool handlesHook(std::string_view type) const { return hooks.find(type) != hooks.end(); }

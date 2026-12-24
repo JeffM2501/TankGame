@@ -23,6 +23,7 @@
 #include "edit/Validate.h"
 #include "editor/LogSink.h"
 #include "editor/PlayTest.h"
+#include "editor/ScriptDebugClient.h"
 #include "render/MapDraw.h"
 #include "render/Model.h"
 #include "render/Renderer.h"
@@ -90,6 +91,7 @@ private:
     // A script open in the node-graph editor (the map is parked meanwhile).
     struct GraphView {
         std::string name;            // "maps/gatehouse", or the file's name
+        std::string showNode;        // to centre on once laid out (the debugger opened it there)
         script::CheckResult checked; // as the game would load it, at checkedRevision
         std::uint64_t checkedRevision = ~0ull;
         std::map<std::string, std::pair<glm::vec2, glm::vec2>> boxes; // node id -> (position, size)
@@ -302,6 +304,7 @@ private:
     void duplicateGraphSelection();
     void selectAllGraph();
     void frameGraph(bool selectionOnly);
+    void centerGraphOn(const std::string& node);
     [[nodiscard]] std::vector<std::string> selectedGraphNodes() const;
     bool applyGraph(const std::string& label, const edit::GraphEdits& edits, std::uint64_t token = 0);
 
@@ -312,6 +315,17 @@ private:
     void drawProblems();
     void drawLog();
     void drawPlayTestPanel();
+    // Script debugging (EditorDebug.cpp).
+    void updateDebugger();
+    void drawDebugPanel();
+    void drawDebugControls(bool compact);
+    void debugCommand(const char* command);
+    // A script's key as the debug server names it (see game/ScriptDebug.h).
+    [[nodiscard]] std::string debugKeyFor(const std::filesystem::path& file) const;
+    [[nodiscard]] std::string graphDebugKey() const;
+    void toggleGraphBreakpoints();
+    void showDebugStop();
+    void openDebugScript(const ScriptDebugClient::Script& script, const std::string& node);
     void drawMakePrefabPopup();
     void inspectMap();
     void inspectEntity(std::size_t index);
@@ -347,6 +361,11 @@ private:
     std::optional<ModelView> m_modelView; // while a model is inspected (the map is parked)
     std::optional<std::string> m_modelHover; // the collider or point under the mouse
     bool m_modelXray = true;                 // the model drawn see-through
+    ScriptDebugClient m_debugger;
+    char m_debugAddress[128] = "";
+    bool m_debugFollowPlayTest = true; // connect to the play-test's server and debug its room
+    bool m_debugTriedPlayTest = false; // ... once per server start
+    int m_debugRoomPick = 0;
     std::optional<GraphView> m_graphView;    // while a script is edited (the map is parked)
 
     std::vector<std::string> m_selection; // entity ids; the last is the one the inspector shows

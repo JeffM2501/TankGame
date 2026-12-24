@@ -230,6 +230,7 @@ bool Editor::frame(double dt)
         if (const std::string why = m_playTest->takeFailure(); !why.empty())
             setStatus("The play-test server stopped: " + why, true);
     }
+    updateDebugger();
 
     ImGui_ImplSDLGPU3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
@@ -244,6 +245,7 @@ bool Editor::frame(double dt)
     drawProblems();
     drawLog();
     drawPlayTestPanel();
+    drawDebugPanel();
     drawViewport();
     drawMakePrefabPopup();
     handleShortcuts();
@@ -281,6 +283,7 @@ void Editor::drawDockSpace()
         ImGui::DockBuilderDockWindow("Problems", bottom);
         ImGui::DockBuilderDockWindow("Log", bottom);
         ImGui::DockBuilderDockWindow("Play-test", bottom);
+        ImGui::DockBuilderDockWindow("Debug", bottom);
         ImGui::DockBuilderDockWindow("Viewport", main);
         ImGui::DockBuilderFinish(dockspace);
         m_resetLayout = false;
@@ -425,6 +428,20 @@ void Editor::handleShortcuts()
             stopPlayTest();
         else
             playTest();
+        return;
+    }
+    // The script debugger: F9 breakpoint, F8 continue (or pause), F10 step over, F11 step.
+    if (pressed(ImGuiKey_F9)) {
+        toggleGraphBreakpoints();
+        return;
+    }
+    if (pressed(ImGuiKey_F8)) {
+        debugCommand(m_debugger.stop() ? "continue" : "pause");
+        return;
+    }
+    if (pressed(ImGuiKey_F10) || pressed(ImGuiKey_F11)) {
+        if (m_debugger.stop())
+            debugCommand(pressed(ImGuiKey_F10) ? "step_over" : "step");
         return;
     }
     if (m_cameraDrag == CameraDrag::Fly)

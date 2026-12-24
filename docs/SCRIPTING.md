@@ -185,6 +185,37 @@ most every 10 s, with a count of repeats. Random numbers (`math.random_int`, `ma
 `list.random`) come from the room's own generator, so a match replays the
 same way.
 
+## Debugging
+
+The editor's Debug panel watches a room's scripts run. Play-test (F5) starts
+its server with a debug port, and the panel connects and attaches to the
+Play-test room by itself ("Debug the play-test"). Any other local server
+started with `server --no-auth --debug-port N` works too: type its address
+and pick a room. A server with accounts refuses `--debug-port`, because a
+breakpoint stops a room for everyone in it.
+
+- **Trace** (on by default): nodes that ran glow green for a moment, show
+  how many times they ran (`x12`) and the latest value on each output.
+  Values are sampled ten times a second and long ones are cut short, so
+  it is a picture of what the room is doing, not a full log.
+- **Breakpoints**: F9 (or the inspector's Breakpoint box) toggles one on
+  the selected nodes; they show as a red dot. When a script reaches one,
+  the room pauses there: the editor comes to the front with the node
+  outlined in yellow and its input values beside it. The room's
+  simulation waits while paused (players stay connected and see the game
+  frozen), and events that happen meanwhile wait their turn.
+- **Stepping**: F11 steps to the next node, F10 steps over (stays in this
+  event, skipping pure nodes and what nested sequences run), F8
+  continues, or pauses a running room. Detaching, disconnecting or
+  closing the editor lets the room carry on.
+- Hooks (the nodes that answer the game, such as `hook.can_pick_up`) run
+  in the middle of the simulation and can't wait, so a breakpoint inside
+  one is noted in the log and passed over.
+
+Breakpoints are kept per script while the editor runs, and are sent again
+when the play-test restarts. Saving a script during a play-test reloads
+the room with it.
+
 ## Checking and testing
 
 ```

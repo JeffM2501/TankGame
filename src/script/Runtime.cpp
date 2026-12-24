@@ -46,12 +46,19 @@ struct Runtime::Frame {
     Value* answer = nullptr;        // where hook.return writes (null once delayed)
     bool* answered = nullptr;
     std::size_t used = 0;           // instructions this run
+    std::int32_t node = -1;         // the node it is in (for the debugger)
+    std::uint64_t run = 0;
 };
 
 struct Runtime::Pending {
     Frame frame;
     double wake = 0.0;
     std::uint64_t sequence = 0;
+};
+
+struct Runtime::Paused {
+    std::size_t layer = 0;
+    Frame frame;
 };
 
 struct Runtime::Instance {
@@ -164,15 +171,101 @@ void Runtime::forgetTank(std::uint32_t id)
 
 void Runtime::raise(std::string_view event, const std::vector<Value>& args)
 {
+    // Programs stay as long as the runtime (shared), so their entries can be pointed at.
+    std::deque<Start> starts;
     for (std::size_t layer = 0; layer < m_layers.size(); ++layer) {
-        // The program outlives the run (shared), so its entries can be walked directly.
-        const auto program = m_layers[layer]->program;
+        const auto& program = m_layers[layer]->program;
         const auto it = program->events.find(event);
         if (it == program->events.end())
             continue;
         for (const Entry& entry : it->second)
-            start(layer, entry, args, event, nullptr, nullptr);
+            starts.push_back({layer, &entry, args, std::string(event)});
     }
+    runStarts(std::move(starts));
+}
+
+void Runtime::runStarts(std::deque<Start> starts)
+{
+    while (!starts.empty()) {
+        if (m_paused) { // held, ahead of anything held later
+            while (!starts.empty()) {
+                m_held.push_front(std::move(starts.back()));
+                starts.pop_back();
+            }
+            return;
+        }
+        Start s = std::move(starts.front());
+        starts.pop_front();
+        start(s.layer, *s.entry, s.args, s.what, nullptr, nullptr);
+    }
+}
+
+void Runtime::resume()
+{
+    if (!m_paused)
+        return;
+    const std::unique_ptr<Paused> paused = std::move(m_paused);
+    ++m_depth;
+    executeRun(paused->layer, paused->frame);
+    --m_depth;
+    runStarts(std::exchange(m_held, {}));
+}
+
+bool Runtime::enterNode(std::size_t layer, Frame& frame, std::int32_t node)
+{
+    if (!m_debugger) {
+        frame.node = node;
+        return false;
+    }
+    if (frame.node >= 0)
+        leaveNode(layer, frame);
+    frame.node = node;
+    if (node < 0)
+        return false;
+    NodeVisit v;
+    v.layer = layer;
+    v.program = m_layers[layer]->program.get();
+    v.node = node;
+    v.regs = &frame.regs;
+    v.what = frame.what;
+    v.run = frame.run;
+    v.depth = frame.returns.size();
+    v.canPause = !m_paused && frame.answer == nullptr && m_depth == 1;
+    if (!m_debugger->beforeNode(v) || !v.canPause)
+        return false;
+    m_paused = std::make_unique<Paused>();
+    m_paused->layer = layer;
+    m_paused->frame = std::move(frame);
+    v.regs = &m_paused->frame.regs;
+    v.what = m_paused->frame.what;
+    m_debugger->paused(v);
+    return true;
+}
+
+void Runtime::leaveNode(std::size_t layer, const Frame& frame)
+{
+    if (!m_debugger || frame.node < 0)
+        return;
+    NodeVisit v;
+    v.layer = layer;
+    v.program = m_layers[layer]->program.get();
+    v.node = frame.node;
+    v.regs = &frame.regs;
+    v.what = frame.what;
+    v.run = frame.run;
+    v.depth = frame.returns.size();
+    m_debugger->afterNode(v);
+}
+
+void Runtime::executeRun(std::size_t layer, Frame& frame)
+{
+    m_pausedNow = false;
+    execute(layer, frame);
+    if (m_pausedNow) { // the frame has moved into m_paused
+        m_pausedNow = false;
+        return;
+    }
+    leaveNode(layer, frame);
 }
 
 Value Runtime::hook(std::string_view hook, const std::vector<Value>& args)
@@ -216,6 +309,7 @@ void Runtime::start(std::size_t layer, const Entry& entry, const std::vector<Val
         frame.regs[static_cast<std::size_t>(entry.args[k])] = args[k];
     frame.pc = entry.pc;
     frame.what = std::string(what);
+    frame.run = ++m_runs;
     if (answer) {
         frame.hookName = std::string(what);
         frame.hookArgs = args;
@@ -223,16 +317,17 @@ void Runtime::start(std::size_t layer, const Entry& entry, const std::vector<Val
         frame.answered = answered;
     }
     ++m_depth;
-    execute(layer, frame);
+    if (!enterNode(layer, frame, entry.node)) // the event node itself
+        executeRun(layer, frame);
     --m_depth;
 }
 
 void Runtime::update(float dt)
 {
-    if (!(dt > 0.0f))
+    if (!(dt > 0.0f) || m_paused) // time stands still while paused
         return;
     m_time += static_cast<double>(dt);
-    for (std::size_t layer = 0; layer < m_layers.size(); ++layer) {
+    for (std::size_t layer = 0; layer < m_layers.size() && !m_paused; ++layer) {
         Instance& inst = *m_layers[layer];
         // Timers that are due, earliest first.
         std::vector<std::pair<std::pair<double, std::uint64_t>, std::string>> due;
@@ -241,6 +336,8 @@ void Runtime::update(float dt)
                 due.push_back({{t.due, t.sequence}, name});
         std::sort(due.begin(), due.end());
         for (const auto& [key, name] : due) {
+            if (m_paused)
+                break; // the rest stay due
             auto it = inst.timers.find(name);
             if (it == inst.timers.end())
                 continue; // stopped by an earlier timer's run
@@ -251,12 +348,16 @@ void Runtime::update(float dt)
             } else {
                 inst.timers.erase(it);
             }
-            const auto program = inst.program;
-            const auto entries = program->events.find("event.timer");
-            if (entries != program->events.end())
+            const auto entries = inst.program->events.find("event.timer");
+            if (entries != inst.program->events.end()) {
+                std::deque<Start> starts;
                 for (const Entry& entry : entries->second)
-                    start(layer, entry, {Value::text(name)}, "event.timer", nullptr, nullptr);
+                    starts.push_back({layer, &entry, {Value::text(name)}, "event.timer"});
+                runStarts(std::move(starts));
+            }
         }
+        if (m_paused)
+            break;
         // Delays that are due, earliest first.
         std::vector<Pending> ready;
         for (auto it = inst.pending.begin(); it != inst.pending.end();) {
@@ -270,12 +371,18 @@ void Runtime::update(float dt)
         std::sort(ready.begin(), ready.end(), [](const Pending& a, const Pending& b) {
             return a.wake != b.wake ? a.wake < b.wake : a.sequence < b.sequence;
         });
-        for (Pending& p : ready) {
+        for (std::size_t k = 0; k < ready.size(); ++k) {
+            Pending& p = ready[k];
+            if (m_paused) { // the rest wait on
+                for (; k < ready.size(); ++k)
+                    inst.pending.push_back(std::move(ready[k]));
+                break;
+            }
             if (m_tickExhausted)
                 break;
             p.frame.used = 0;
             ++m_depth;
-            execute(layer, p.frame);
+            executeRun(layer, p.frame);
             --m_depth;
         }
     }
@@ -323,6 +430,20 @@ std::string formatFloat(float f)
 }
 
 } // namespace
+
+std::string Runtime::format(ValueType type, const Value& v) const
+{
+    if (type.list)
+        return "[" + std::to_string(v.size()) + " items]";
+    switch (type.base) {
+    case BaseType::Bool: return v.asBool() ? "true" : "false";
+    case BaseType::Int: return std::to_string(v.i);
+    case BaseType::Float: return formatFloat(v.f);
+    case BaseType::Vec3: return "(" + formatFloat(v.v.x) + ", " + formatFloat(v.v.y) + ", " + formatFloat(v.v.z) + ")";
+    case BaseType::String: return v.str();
+    default: return m_host.describe(type, v);
+    }
+}
 
 void Runtime::evalCall(Instance& inst, Frame& frame, const Call& call)
 {
@@ -453,22 +574,7 @@ void Runtime::evalCall(Instance& inst, Frame& frame, const Call& call)
         return;
     }
     case Core::TextFrom: {
-        const Value& v = in(0);
-        std::string s;
-        if (t.list)
-            s = "[" + std::to_string(v.size()) + " items]";
-        else
-            switch (t.base) {
-            case BaseType::Bool: s = v.asBool() ? "true" : "false"; break;
-            case BaseType::Int: s = std::to_string(v.i); break;
-            case BaseType::Float: s = formatFloat(v.f); break;
-            case BaseType::Vec3:
-                s = "(" + formatFloat(v.v.x) + ", " + formatFloat(v.v.y) + ", " + formatFloat(v.v.z) + ")";
-                break;
-            case BaseType::String: s = v.str(); break;
-            default: s = m_host.describe(t, v); break;
-            }
-        out(0) = Value::text(std::move(s));
+        out(0) = Value::text(format(t, in(0)));
         return;
     }
     case Core::ListLength: out(0) = Value::integer(static_cast<std::int32_t>(in(0).size())); return;
@@ -543,6 +649,11 @@ void Runtime::execute(std::size_t layer, Frame& frame)
     for (;;) {
         if (frame.pc < 0 || frame.pc >= codeSize) {
             report(layer, -1, frame.what, "jumped outside the program (a compiler bug); stopped");
+            return;
+        }
+        if (const std::int32_t node = p.code[static_cast<std::size_t>(frame.pc)].node;
+            m_debugger && node >= 0 && node != frame.node && enterNode(layer, frame, node)) {
+            m_pausedNow = true; // the frame has moved into m_paused: don't touch it
             return;
         }
         if (++frame.used > m_limits.runInstructions) {

@@ -61,6 +61,7 @@ public:
         allocateInputs();
         if (!m_errors.empty())
             return finish();
+        describeSlots();
         for (std::size_t i = 0; i < m_g.nodes.size(); ++i) {
             const Node& n = m_g.nodes[i];
             if (n.decl->kind == NodeKind::Event || n.decl->kind == NodeKind::Hook)
@@ -130,6 +131,23 @@ private:
             const Node& n = m_g.nodes[i];
             for (std::size_t p = 0; p < n.decl->outputs.size(); ++p)
                 m_outReg[i].push_back(n.decl->outputs[p].type.isExec() ? -1 : newRegister(Value::zero(n.outputType(p))));
+        }
+    }
+
+    void describeSlots()
+    {
+        m_p.nodes.resize(m_g.nodes.size());
+        for (std::size_t i = 0; i < m_g.nodes.size(); ++i) {
+            const Node& n = m_g.nodes[i];
+            NodeSlots& s = m_p.nodes[i];
+            s.type = n.decl->type;
+            s.pure = n.decl->kind == NodeKind::Pure;
+            for (std::size_t p = 0; p < n.decl->inputs.size(); ++p)
+                if (!n.decl->inputs[p].type.isExec())
+                    s.inputs.push_back({n.decl->inputs[p].name, n.inputType(p), m_inReg[i][p]});
+            for (std::size_t p = 0; p < n.decl->outputs.size(); ++p)
+                if (!n.decl->outputs[p].type.isExec())
+                    s.outputs.push_back({n.decl->outputs[p].name, n.outputType(p), m_outReg[i][p]});
         }
     }
 
@@ -401,7 +419,10 @@ CompileResult compile(const CheckResult& checked, const CompileOptions& options)
 
 CompileResult compileFile(const std::filesystem::path& file, const CompileOptions& options, const CheckOptions& check)
 {
-    return compile(loadGraphFile(file, check), options);
+    CompileResult r = compile(loadGraphFile(file, check), options);
+    if (r.program)
+        r.program->source = file;
+    return r;
 }
 
 } // namespace tg::script

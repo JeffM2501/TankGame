@@ -416,13 +416,14 @@ project "editor"
     files { "src/editor/**.h", "src/editor/**.cpp" }
     includedirs { "vendor/imgui", "vendor/imgui/backends", "vendor/imguizmo" }
     -- Dependents before their dependencies (GNU ld resolves static libraries in order).
-    links { "edit", "render", "sim", "script", "imgui" }
+    links { "edit", "render", "net", "sim", "script", "imgui" }
     filter "system:windows"
         prebuildcommands { 'python "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
     filter "system:linux"
         prebuildcommands { 'python3 "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
     filter {}
     useSDL3()
+    useEnet()
     useCore()
 
 group ""

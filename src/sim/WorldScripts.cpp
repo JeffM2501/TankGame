@@ -187,6 +187,18 @@ void WorldScripts::beginTick()
     m_logsThisTick = 0;
 }
 
+bool WorldScripts::held()
+{
+    if (!m_runtime.paused())
+        return false;
+    script::Debugger* debugger = m_runtime.debugger();
+    if (!debugger || debugger->shouldResume()) {
+        beginTick();
+        m_runtime.resume();
+    }
+    return m_runtime.paused();
+}
+
 void WorldScripts::queue(ScriptEvent event, std::vector<Value> args)
 {
     m_queue.emplace_back(event, std::move(args));
@@ -199,7 +211,7 @@ void WorldScripts::raiseNow(ScriptEvent event, std::vector<Value> args)
 
 void WorldScripts::flush()
 {
-    if (m_flushing)
+    if (m_flushing || m_runtime.paused()) // paused: the queue waits
         return;
     m_flushing = true;
     std::size_t handled = 0;
@@ -217,6 +229,8 @@ void WorldScripts::flush()
         auto [event, args] = std::move(m_queue.front());
         m_queue.pop_front();
         m_runtime.raise(kEventTypes[static_cast<std::size_t>(event)], args);
+        if (m_runtime.paused())
+            break;
     }
     m_flushing = false;
 }

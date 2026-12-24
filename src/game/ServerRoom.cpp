@@ -808,7 +808,14 @@ void ServerRoom::tick()
         m_world.setInput(bot.tankId, botInput(bot));
 
     const bool wasPlaying = m_world.match().phase == sim::MatchPhase::Playing;
+    const bool wasHeld = m_world.scriptsPaused();
     m_world.step(static_cast<float>(1.0 / sim::kTickRate));
+    if (wasHeld && m_world.scriptsPaused()) {
+        // A debugger holds the scripts: the world waits. Players see it frozen.
+        if (++m_heldTicks % kSnapshotInterval == 0)
+            sendSnapshots();
+        return;
+    }
     sendHudMessages();
     sendContent();
     const auto& events = m_world.events();

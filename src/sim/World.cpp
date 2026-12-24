@@ -298,6 +298,16 @@ const script::Runtime* World::scriptRuntime() const
     return m_scripts ? &m_scripts->runtime() : nullptr;
 }
 
+script::Runtime* World::scriptRuntime()
+{
+    return m_scripts ? &m_scripts->runtime() : nullptr;
+}
+
+bool World::scriptsPaused() const
+{
+    return m_scripts && m_scripts->runtime().paused();
+}
+
 void World::flushScripts()
 {
     if (m_scripts)
@@ -939,6 +949,10 @@ void World::step(float dt)
 {
     m_events.clear();
     m_inStep = true;
+    if (m_scripts && m_scripts->held()) { // paused by a debugger: the world waits
+        m_inStep = false;
+        return;
+    }
     if (m_scripts) {
         m_scripts->beginTick();
         m_scripts->flush(); // what happened between steps (joins, the first match_started)

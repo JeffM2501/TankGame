@@ -8,6 +8,7 @@
 
 #include "editor/Editor.h"
 
+#include "core/FixedTimestep.h"
 #include "core/Guid.h"
 #include "core/Log.h"
 #include "edit/EntityFields.h"
@@ -451,6 +452,18 @@ void Editor::selectAllGraph()
         m_selection.push_back(nodeKey(id));
 }
 
+void Editor::centerGraphOn(const std::string& node)
+{
+    GraphView& g = *m_graphView;
+    const auto it = g.boxes.find(node);
+    if (it == g.boxes.end())
+        return;
+    m_selection = {nodeKey(node)};
+    const glm::vec2 view = glm::max(m_viewMax - m_viewMin, glm::vec2(64.0f));
+    g.zoom = std::max(g.zoom, 0.6f);
+    g.pan = it->second.first + it->second.second * 0.5f - view * 0.5f / g.zoom;
+}
+
 void Editor::frameGraph(bool selectionOnly)
 {
     GraphView& g = *m_graphView;
@@ -538,6 +551,15 @@ void Editor::drawGraphToolbar()
         ImGui::TextColored(ImVec4(0.91f, 0.76f, 0.35f, 1.0f), "%zu warning%s", checked.warnings(),
                            checked.warnings() == 1 ? "" : "s");
     }
+    if (m_debugger.state() == ScriptDebugClient::State::Attached) { // the script debugger
+        ImGui::SameLine(0.0f, 18.0f);
+        if (m_debugger.stop())
+            ImGui::TextColored(ImVec4(1.0f, 0.83f, 0.3f, 1.0f), "Paused");
+        else
+            ImGui::TextDisabled("Debugging %s", m_debugger.room().c_str());
+        ImGui::SameLine();
+        drawDebugControls(true);
+    }
     ImGui::EndGroup();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
 }
@@ -561,6 +583,10 @@ void Editor::drawGraphCanvas()
     if (!g.framed && ++g.framesShown >= 3) {
         g.framed = true;
         frameGraph(false);
+    }
+    if (g.framed && !g.showNode.empty() && g.boxes.count(g.showNode)) {
+        centerGraphOn(g.showNode);
+        g.showNode.clear();
     }
     const glm::vec2 mouse = gv(io.MousePos);
     const float zoom = g.zoom;
@@ -959,11 +985,28 @@ void Editor::drawGraphCanvas()
     std::set<std::string> errorNodes, warningNodes;
     for (const script::Diagnostic& d : g.checked.diagnostics)
         (d.severity == script::Diagnostic::Severity::Error ? errorNodes : warningNodes).insert(d.node);
+    // The script debugger: breakpoints, what ran (glowing for two seconds,
+    // with its latest values) and the node a paused room stopped at.
+    const std::string debugKey = graphDebugKey();
+    const auto& debugTrace = m_debugger.trace(debugKey);
+    const auto& debugStop = m_debugger.stop();
+    const double debugNow = monotonicSeconds();
     for (const DrawNode& d : nodes) {
         const glm::vec2 lo = toScreen(d.pos), hi = toScreen(d.pos + d.size);
         if (hi.x < m_viewMin.x || hi.y < m_viewMin.y || lo.x > m_viewMax.x || lo.y > m_viewMax.y)
             continue;
         const float r = 6.0f * zoom;
+        const auto run = debugTrace.find(d.id);
+        const bool ran = run != debugTrace.end();
+        const bool stoppedHere = debugStop && debugStop->script == debugKey && debugStop->node == d.id;
+        if (ran && !stoppedHere) {
+            const float age = static_cast<float>(debugNow - run->second.lastSeen);
+            if (age < 2.0f) {
+                const auto alpha = static_cast<int>(170.0f * (1.0f - age / 2.0f));
+                const glm::vec2 grow(3.0f * zoom);
+                draw->AddRect(iv(lo - grow), iv(hi + grow), IM_COL32(90, 230, 120, alpha), r + 3.0f * zoom, 0, 3.0f);
+            }
+        }
         draw->AddRectFilled(iv(lo), iv(hi), IM_COL32(36, 38, 44, 240), r);
         draw->AddRectFilled(iv(lo), ImVec2(hi.x, lo.y + header * zoom), kindColor(d.decl), r, ImDrawFlags_RoundCornersTop);
         const bool sel = selected(nodeKey(d.id));
@@ -973,8 +1016,22 @@ void Editor::drawGraphCanvas()
                              : hit.kind == Hit::Kind::Node && hit.node == d.id ? IM_COL32(255, 255, 255, 110)
                                                                                : IM_COL32(0, 0, 0, 160);
         draw->AddRect(iv(lo), iv(hi), border, r, 0, sel || errorNodes.count(d.id) ? 2.0f : 1.0f);
+        if (stoppedHere) {
+            const glm::vec2 grow(3.0f * zoom);
+            draw->AddRect(iv(lo - grow), iv(hi + grow), IM_COL32(255, 212, 76, 255), r + 3.0f * zoom, 0, 3.0f);
+            const float y = lo.y + header * zoom * 0.5f, x = lo.x - 24.0f * zoom, s = 7.0f * std::max(zoom, 0.6f);
+            draw->AddTriangleFilled(ImVec2(x - s, y - s), ImVec2(x - s, y + s), ImVec2(x + s, y), IM_COL32(255, 212, 76, 255));
+        }
+        if (m_debugger.hasBreakpoint(debugKey, d.id))
+            draw->AddCircleFilled(ImVec2(lo.x - 10.0f * zoom, lo.y + header * zoom * 0.5f), 5.5f * std::max(zoom, 0.6f),
+                                  IM_COL32(230, 60, 55, 255));
         if (labels)
             text(lo + glm::vec2(10.0f, 5.0f) * zoom, IM_COL32(255, 255, 255, 255), titleOf(d.decl, *d.json));
+        if (labels && ran) {
+            const std::string count = "x" + std::to_string(run->second.count);
+            const float w = ImGui::CalcTextSize(count.c_str()).x * zoom;
+            text({hi.x - w - 8.0f * zoom, lo.y + 5.0f * zoom}, IM_COL32(150, 240, 170, 255), count);
+        }
         if (!d.decl)
             continue;
         const auto drawPin = [&](bool output, std::size_t i, const script::PinDecl& p) {
@@ -1004,6 +1061,24 @@ void Editor::drawGraphCanvas()
             }
             if (!labels)
                 return;
+            // Debugger values: what an output last held, what a paused node's inputs hold.
+            if (!t.isExec() && ((output && ran) || (!output && stoppedHere))) {
+                const auto& list = output ? run->second.outputs : debugStop->inputs;
+                for (const auto& v : list) {
+                    if (v.pin != p.name)
+                        continue;
+                    std::string shown = v.value;
+                    if (shown.size() > 18)
+                        shown = shown.substr(0, 17) + "...";
+                    const float w = ImGui::CalcTextSize(shown.c_str()).x * zoom;
+                    const float x = output ? at.x + 10.0f * zoom : at.x - w - 10.0f * zoom;
+                    const float y = at.y - font * zoom * 0.5f;
+                    draw->AddRectFilled(ImVec2(x - 3.0f * zoom, y - 1.0f), ImVec2(x + w + 3.0f * zoom, y + font * zoom + 1.0f),
+                                        IM_COL32(18, 30, 22, 230), 3.0f * zoom);
+                    text({x, y}, output ? IM_COL32(150, 240, 170, 255) : IM_COL32(255, 212, 76, 255), shown);
+                    break;
+                }
+            }
             const bool showName = !(t.isExec() && (p.name == "exec" || p.name == "then"));
             if (output) {
                 if (showName) {
@@ -1100,8 +1175,19 @@ void Editor::drawGraphCanvas()
                                   p.description.c_str());
             }
         } else if (hit.kind == Hit::Kind::Node) {
-            if (const DrawNode* d = findDraw(hit.node); d && d->decl)
-                ImGui::SetTooltip("%s (%s)\n%s", d->decl->title.c_str(), d->decl->type.c_str(), d->decl->description.c_str());
+            if (const DrawNode* d = findDraw(hit.node); d && d->decl) {
+                std::string tip = d->decl->title + " (" + d->decl->type + ")\n" + d->decl->description;
+                if (const auto run = debugTrace.find(d->id); run != debugTrace.end()) {
+                    tip += "\n\nRan " + std::to_string(run->second.count) + " times since the debugger attached; last:";
+                    for (const auto& v : run->second.inputs)
+                        tip += "\n  " + v.pin + " = " + v.value;
+                    for (const auto& v : run->second.outputs)
+                        tip += "\n  -> " + v.pin + " = " + v.value;
+                }
+                if (m_debugger.hasBreakpoint(debugKey, d->id))
+                    tip += "\n\nBreakpoint (F9 to remove)";
+                ImGui::SetTooltip("%s", tip.c_str());
+            }
         }
     }
     drawGraphPalette();
@@ -1613,6 +1699,15 @@ void Editor::inspectGraphNode(const std::string& id)
     ImGui::SameLine();
     if (ImGui::SmallButton("Duplicate"))
         duplicateGraphSelection();
+    ImGui::SameLine();
+    {
+        const std::string key = graphDebugKey(), nodeId = str(node, "id");
+        bool breakpoint = m_debugger.hasBreakpoint(key, nodeId);
+        if (ImGui::Checkbox("Breakpoint", &breakpoint))
+            m_debugger.toggleBreakpoint(key, nodeId);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("Pause the room's scripts here, with the debugger attached (F9)");
+    }
     ImGui::TextDisabled("%s%s", str(node, "type").c_str(), decl ? (std::string("  (") + script::kindName(decl->kind) + ")").c_str() : "");
     if (!decl) {
         ImGui::TextColored(ImVec4(1.0f, 0.48f, 0.42f, 1.0f), "Unknown node type");
@@ -1623,8 +1718,10 @@ void Editor::inspectGraphNode(const std::string& id)
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (const auto renamed = textField("##id", id, script::Limits{}.idLength))
-        if (applyGraph("rename a node", edit::renameGraphNode(m_doc, id, *renamed)))
+        if (applyGraph("rename a node", edit::renameGraphNode(m_doc, id, *renamed))) {
             m_selection = {nodeKey(*renamed)};
+            m_debugger.renameBreakpoint(graphDebugKey(), id, *renamed);
+        }
     if (decl->special == script::NodeSpecial::VariableGet || decl->special == script::NodeSpecial::VariableSet) {
         ImGui::TextDisabled("Variable");
         ImGui::SameLine();

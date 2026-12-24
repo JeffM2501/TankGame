@@ -2,7 +2,8 @@
 
 // The editor's play-test: a local no-auth server on the map being edited
 // (watching it, so each save reloads the room) and the game client joined to
-// it, both run as child processes whose output goes to the editor's log.
+// it, both run as child processes whose output goes to the editor's log. The
+// server takes the script debugger on the port after the game's.
 
 #include "editor/LogSink.h"
 
@@ -46,6 +47,9 @@ public:
 
     [[nodiscard]] bool serverRunning() const { return m_server.process != nullptr; }
     [[nodiscard]] bool clientRunning() const { return m_client.process != nullptr; }
+    // The server is up and taking players (and the script debugger, on port + 1).
+    [[nodiscard]] bool serverListening() const { return m_server.process && m_listening; }
+    [[nodiscard]] int port() const { return m_settings.port; }
     // Where it stands, for the panel ("" when nothing ran yet).
     [[nodiscard]] const std::string& state() const { return m_state; }
     [[nodiscard]] bool stateBad() const { return m_stateBad; }

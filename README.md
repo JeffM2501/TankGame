@@ -51,7 +51,7 @@ server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--score-limit N] [--time-limit MINUTES]
        [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]
        [--script NAME|FILE]... [--content-rate KB/S] [--max-per-address N]
-       [--identity FILE] [--dm-contacts FILE] [--watch-maps] [-v]
+       [--identity FILE] [--dm-contacts FILE] [--watch-maps] [--debug-port N] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
        [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
@@ -68,7 +68,7 @@ scriptc --diagram SCRIPT [-o FILE] # draw a script as an HTML page
 scriptc --nodes [--json]           # list every node type (the scripting API)
 editor [MAP]                       # the map editor (a map or prefab .json; none starts a new map); F5 play-tests
 editor MODEL.glb                   # the model inspector: colliders and attachment points, saved to MODEL.model.json
-editor SCRIPT.json                 # the node-graph editor for a script in data/scripts/
+editor SCRIPT.json                 # the node-graph editor for a script in data/scripts/; its Debug panel traces and breakpoints a running room's scripts
 tests                              # doctest unit tests
 ```
 
@@ -286,13 +286,13 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `src/render` | SDL_GPU renderer, glTF model loading, HLSL shaders |
 | `src/ui` | RmlUi integration: HUD panel, message feed, match bar, scoreboard, loadout screen |
 | `src/audio` | Positional sound: software mixer on an SDL3 audio stream, synthesized placeholder sounds |
-| `src/script` | Node-graph scripts: value types, the node registry (the scripting API), loading and checking graphs, text listings and HTML diagrams, the bytecode compiler and the VM that runs scripts in layers |
+| `src/script` | Node-graph scripts: value types, the node registry (the scripting API), loading and checking graphs, text listings and HTML diagrams, the bytecode compiler and the VM that runs scripts in layers, and its debugger (traces, breakpoints, stepping) |
 | `src/net` | Protocol messages, encrypted ENet transports and the link simulator |
 | `src/online` | The client's side of the central service: signing in (loopback browser flow with PKCE), the OS credential store |
-| `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots, loadout editor rules |
+| `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots, loadout editor rules, the script debugger's service (`--debug-port`) |
 | `src/server`, `src/client`, `src/editor` | Applications |
 | `src/edit` | The editor's documents (key order and unknown fields kept), undo and redo, the edits it makes (map, model setup and script graph), mapc's checks, scene and picking, camera |
-| `src/editor` | The editor's Dear ImGui panels (entities, Add, inspector, problems, log), its viewport (camera, ImGuizmo handles, placing), the model inspector and the node-graph editor for scripts |
+| `src/editor` | The editor's Dear ImGui panels (entities, Add, inspector, problems, log), its viewport (camera, ImGuizmo handles, placing), the model inspector, the node-graph editor for scripts and its debugger client |
 | `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tools/scriptc` | Script checker (`scriptc`): checks, lists and draws node-graph scripts |
 | `tests/` | Unit tests |

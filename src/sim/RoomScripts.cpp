@@ -36,6 +36,8 @@ std::optional<std::vector<RoomScript>> loadRoomScripts(const std::filesystem::pa
     auto add = [&](RoomScript::Layer layer, const std::filesystem::path& file) {
         const script::CheckResult checked = script::loadGraphFile(file, check);
         script::CompileResult compiled = script::compile(checked, compileOptions);
+        if (compiled.program)
+            compiled.program->source = file;
         if (!compiled.program) {
             std::string text = "script " + file.generic_string() + ":";
             std::size_t shown = 0;

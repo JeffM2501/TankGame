@@ -408,6 +408,9 @@ public:
     void setScriptLog(std::function<void(bool error, const std::string& line)> sink);
     [[nodiscard]] std::size_t scriptErrorCount() const;
     [[nodiscard]] const script::Runtime* scriptRuntime() const;
+    [[nodiscard]] script::Runtime* scriptRuntime();
+    // A debugger has the scripts paused: step() does nothing until they resume.
+    [[nodiscard]] bool scriptsPaused() const;
 
     // Distance along the ray to the first solid hit (map boxes, live targets,
     // tanks other than `ignoreTank`, the ground), capped at maxDistance.

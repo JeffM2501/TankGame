@@ -13,10 +13,18 @@
 // hook) up to a depth limit. Delays keep the run's values and resume it later;
 // timers raise event.timer. Everything is deterministic: random numbers come
 // from the host, and nothing depends on wall-clock time or memory addresses.
+//
+// Debugging: with a Debugger set, the runtime tells it about each node a run
+// reaches and has run, and pauses where it asks. A paused run is kept like a
+// delay; while paused, events raised are held (in order), time stands still
+// and hooks still answer (without pausing). resume() carries on: the paused
+// run, then the held events, until one pauses again. Only an event's run can
+// pause: a hook's caller needs its answer now, and so does a nested run.
 
 #include "script/Program.h"
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -44,6 +52,30 @@ public:
     virtual std::string describe(ValueType type, const Value& value);
     // debug.log.
     virtual void log(const std::string& script, const std::string& text);
+};
+
+// A node a run has reached (Debugger::beforeNode) or has run (afterNode).
+struct NodeVisit {
+    std::size_t layer = 0;
+    const Program* program = nullptr;
+    std::int32_t node = -1;
+    const std::vector<Value>* regs = nullptr; // the run's registers (see Program::nodes)
+    std::string_view what;                    // the event or hook
+    std::uint64_t run = 0;                    // which run (kept across delays and pauses)
+    std::size_t depth = 0;                    // sequences and loops it is inside
+    bool canPause = false;
+};
+
+class Debugger {
+public:
+    virtual ~Debugger() = default;
+    // True: pause before this node (honoured only if visit.canPause).
+    virtual bool beforeNode(const NodeVisit& visit) = 0;
+    virtual void afterNode(const NodeVisit& visit) = 0;
+    // The runtime has paused before `at`.
+    virtual void paused(const NodeVisit& at) = 0;
+    // Asked while paused, once per simulation tick: true resumes.
+    virtual bool shouldResume() = 0;
 };
 
 struct RuntimeLimits {
@@ -103,10 +135,25 @@ public:
     // Called for each error (budget overruns, nesting too deep, too many delays...).
     std::function<void(const ScriptError&)> onError;
 
+    // Debugging (see the top of this file). The debugger must outlive its use.
+    void setDebugger(Debugger* debugger) { m_debugger = debugger; }
+    [[nodiscard]] Debugger* debugger() const { return m_debugger; }
+    [[nodiscard]] bool paused() const { return m_paused != nullptr; }
+    void resume();
+    // A value as text, as text.from writes it.
+    [[nodiscard]] std::string format(ValueType type, const Value& value) const;
+
 private:
     struct Frame;
     struct Instance;
     struct Pending;
+    struct Paused;
+    struct Start { // a run waiting to start (held while paused)
+        std::size_t layer = 0;
+        const Entry* entry = nullptr;
+        std::vector<Value> args;
+        std::string what;
+    };
 
     Host& m_host;
     RuntimeLimits m_limits;
@@ -117,9 +164,18 @@ private:
     bool m_tickExhausted = false;
     std::size_t m_depth = 0;
     std::size_t m_errorCount = 0;
+    Debugger* m_debugger = nullptr;
+    std::unique_ptr<Paused> m_paused;
+    std::deque<Start> m_held;
+    std::uint64_t m_runs = 0;
+    bool m_pausedNow = false; // set when the run being executed has just paused
 
     void start(std::size_t layer, const Entry& entry, const std::vector<Value>& args, std::string_view what,
                Value* answer, bool* answered);
+    void runStarts(std::deque<Start> starts); // in order; what is left when one pauses is held
+    bool enterNode(std::size_t layer, Frame& frame, std::int32_t node); // true: paused before it
+    void leaveNode(std::size_t layer, const Frame& frame);
+    void executeRun(std::size_t layer, Frame& frame); // execute(), then the last node's visit
     Value hookBelow(std::size_t layerEnd, std::string_view hook, const std::vector<Value>& args);
     void execute(std::size_t layer, Frame& frame);
     void evalCall(Instance& inst, Frame& frame, const Call& call);

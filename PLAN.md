@@ -1364,6 +1364,27 @@ pause one room's scripts for stepping, on local no-auth servers only.
    scripts at a node, then step, step over and continue; the room's
    simulation waits while paused. Refused on servers with accounts.
    Tests: traces and breakpoints against a scripted room in-process.
+   *Done:* `server --debug-port N` (only with `--no-auth`; the editor's
+   play-test passes its port + 1) takes encrypted JSON messages from one
+   editor per room (`src/game/ScriptDebug.h` lists them). The VM calls a
+   `script::Debugger` before and after each node; `script::DebugSession`
+   counts runs and keeps each node's latest pin values (sent every 0.1 s,
+   at most 200 nodes, values cut to 80 characters) and decides where to
+   stop. A pause doesn't block a thread: the paused run's frame is kept
+   like a delay, events and timers raised meanwhile are queued in order,
+   and `World::step` returns early, so the room's simulation and clock
+   wait while it still sends snapshots and keeps its players. Step goes to
+   the next node, step over to the next non-pure node at the same or a
+   shallower depth of the same run, continue to the next breakpoint.
+   Hooks answer mid-simulation and never pause (a breakpoint there is
+   reported once). The editor's Debug panel follows the play-test
+   (connects and attaches by itself) or any local server; the graph shows
+   run glows, counts and output values, breakpoint dots, the paused node
+   and its inputs; F9/F8/F10/F11. `--watch-maps` now also reloads a room
+   when one of its scripts is saved, and the debugger follows the new
+   room. Tests: traces, breakpoints, stepping, pause, detach, one editor
+   per room, version and room errors, queued events, reload on a script
+   save.
 7. **Content and playtest**: build a new map, set up a model and write a
    mode script entirely in the editor; docs (`docs/EDITOR.md`); Windows and
    Linux.

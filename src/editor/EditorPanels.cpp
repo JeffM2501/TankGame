@@ -805,7 +805,7 @@ void Editor::drawPlayTestPanel()
             m_playSettings.playerName = *name;
         row("Port", "The local server's UDP port.");
         ImGui::InputInt("##port", &m_playSettings.port, 0);
-        m_playSettings.port = std::clamp(m_playSettings.port, 1024, 65535);
+        m_playSettings.port = std::clamp(m_playSettings.port, 1024, 65534); // the debugger takes the next
         ImGui::EndTable();
     }
     if (ImGui::Button(running ? "Save and reload (F5)" : "Play (F5)"))

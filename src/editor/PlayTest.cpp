@@ -120,7 +120,9 @@ PlayTest::Started PlayTest::play(const std::filesystem::path& map, const PlayTes
                                      "--bot-skill",
                                      m_settings.botSkill,
                                      "--workers",
-                                     "1"};
+                                     "1",
+                                     "--debug-port", // the editor's script debugger (Debug panel)
+                                     std::to_string(m_settings.port + 1)};
     if (m_settings.mode != "ffa") {
         args.push_back("--teams");
         args.push_back(std::to_string(std::clamp(m_settings.teams, 2, 4)));

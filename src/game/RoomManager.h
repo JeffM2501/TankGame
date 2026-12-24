@@ -151,8 +151,11 @@ private:
     std::string m_name;
     RoomSpec m_spec;                              // what it was built from (to build it again)
     std::filesystem::path m_mapFile;              // the map file it loaded
-    std::filesystem::file_time_type m_mapTime{};  // that file's time when it was loaded
-    std::filesystem::file_time_type m_seenTime{}; // a newer time seen (reloaded once it holds still)
+    // What a reload watches: the map file, its script (there or not) and the
+    // room's scripts; their times when loaded, and newer ones seen (it
+    // reloads once they hold still).
+    std::vector<std::filesystem::path> m_watched;
+    std::vector<std::filesystem::file_time_type> m_stamp, m_seenStamp;
     sim::CompiledMap m_compiled;
     std::unique_ptr<ServerRoom> m_room;
     std::vector<std::string> m_description;
@@ -176,8 +179,9 @@ public:
     // played as it is saved. False (and *error) if it won't build: the old
     // room carries on.
     bool reloadRoom(std::size_t index, std::string* error);
-    // Reload a server-config room whenever its JSON map file is saved (the
-    // editor's play-test). Checked twice a second, once the file holds still.
+    // Reload a server-config room whenever its JSON map file, the map's
+    // script or one of its scripts is saved (the editor's play-test). Checked
+    // twice a second, once the files hold still.
     void setWatchMaps(bool watch) { m_watchMaps = watch; }
 
     // connectionKey: the client's exchange key (the transport's Connected

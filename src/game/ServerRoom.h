@@ -109,6 +109,8 @@ public:
     std::vector<OutgoingPacket> takeOutgoing();
 
     [[nodiscard]] const sim::World& world() const { return m_world; }
+    // The room's scripts, for a debugger (game/ScriptDebug.h); null without scripts.
+    [[nodiscard]] script::Runtime* scriptRuntime() { return m_world.scriptRuntime(); }
     [[nodiscard]] const RoomConfig& config() const { return m_config; }
     // Who sees whom and radar contacts, refreshed at the snapshot rate.
     [[nodiscard]] const sim::Visibility& visibility() const { return m_visibility; }
@@ -227,6 +229,7 @@ private:
     std::map<std::int64_t, MatchEntry> m_matchPlayers; // by account
     std::vector<MatchResult> m_results;
     std::uint32_t m_rng = 12345;
+    std::uint64_t m_heldTicks = 0; // ticks a debugger has held the scripts paused
     int m_botCount = 0;
 };
 

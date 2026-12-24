@@ -65,11 +65,15 @@ public:
     bool allowLoadout(std::uint32_t tank);
 
     void beginTick();
+    // A debugger has paused the scripts: true while they stay paused (it
+    // resumes them first if the debugger says so).
+    bool held();
     void update(float dt) { m_runtime.update(dt); }
     void resetMatch() { m_runtime.resetMatch(); }
     void forgetTank(std::uint32_t id) { m_runtime.forgetTank(id); }
 
     [[nodiscard]] const script::Runtime& runtime() const { return m_runtime; }
+    [[nodiscard]] script::Runtime& runtime() { return m_runtime; }
     [[nodiscard]] std::size_t errorCount() const { return m_runtime.errorCount() + m_ownErrors; }
     std::function<void(bool error, const std::string& line)> sink;
 
