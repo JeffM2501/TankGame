@@ -51,7 +51,7 @@ const Data& data()
         auto package = buildContentPackage(out.map, "proving_ground", sim::modelDirForMap(file), &error);
         REQUIRE_MESSAGE(package, error);
         out.package = std::make_shared<const ContentPackage>(std::move(*package));
-        out.contentHash = *hashGameContent(out.dataDir, out.map);
+        out.contentHash = *hashGameContent(out.dataDir, out.defs, out.map);
         return out;
     }();
     return d;
@@ -241,7 +241,7 @@ TEST_CASE("A client downloads what it lacks over a lossy link, at the server's r
             std::string error;
             const auto map = sim::loadCompiledMap(download->file(0), &error);
             REQUIRE_MESSAGE(map, error);
-            CHECK(hashGameContent(d.dataDir, *map) == client.welcome().contentHash);
+            CHECK(hashGameContent(d.dataDir, d.defs, *map) == client.welcome().contentHash);
             CHECK(room.world().tanks().empty());
             up.send(now, client.start(map->map), true);
         }

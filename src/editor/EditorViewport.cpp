@@ -142,6 +142,8 @@ void Editor::drawViewport()
     ImGuizmo::SetGizmoSizeClipSpace(0.16f);
     drawHandles();
     viewportInput(mouse, hovered);
+    if (inModel())
+        drawModelLabels(draw);
 
     // What is going on, over the view.
     const float pad = 8.0f;
@@ -217,8 +219,17 @@ void Editor::drawViewportToolbar()
     if (ImGui::Button("Frame"))
         frameSelection();
     ImGui::SameLine();
-    if (ImGui::Button("Whole map"))
+    if (ImGui::Button(inModel() ? "Whole model" : "Whole map"))
         frameMap();
+    if (inModel()) {
+        ImGui::SameLine(0.0f, 18.0f);
+        ImGui::Checkbox("X-ray", &m_modelXray);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("Draw the model see-through, so colliders and points inside it show");
+        ImGui::EndGroup();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+        return; // a model is not played
+    }
     ImGui::SameLine(0.0f, 18.0f);
     const bool playing = m_playTest && m_playTest->serverRunning();
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.42f, 0.22f, 1.0f));
@@ -243,6 +254,8 @@ void Editor::drawViewportToolbar()
 
 std::optional<std::size_t> Editor::pickAt(glm::vec2 mouse) const
 {
+    if (inModel())
+        return std::nullopt; // the model inspector picks with pickModelAt
     const glm::vec2 size = glm::max(m_viewMax - m_viewMin, glm::vec2(1.0f));
     const edit::Ray ray = m_camera.ray(mouse - m_viewMin, size);
     if (const auto hit = m_scene.pick(ray.origin, ray.dir))
@@ -252,6 +265,8 @@ std::optional<std::size_t> Editor::pickAt(glm::vec2 mouse) const
 
 std::optional<glm::vec3> Editor::groundPoint(glm::vec2 mouse) const
 {
+    if (inModel())
+        return modelGroundPoint(mouse);
     const glm::vec2 size = glm::max(m_viewMax - m_viewMin, glm::vec2(1.0f));
     const edit::Ray ray = m_camera.ray(mouse - m_viewMin, size);
     std::optional<glm::vec3> at;
@@ -323,6 +338,8 @@ void Editor::viewportInput(glm::vec2 mouse, bool hovered)
                 if (!io.KeyShift)
                     m_placing.reset();
             }
+        } else if (inModel()) {
+            modelClickSelect(pickModelAt(mouse), io.KeyCtrl, io.KeyShift);
         } else {
             clickSelect(pickAt(mouse), io.KeyCtrl, io.KeyShift);
         }
@@ -330,8 +347,13 @@ void Editor::viewportInput(glm::vec2 mouse, bool hovered)
 
     // What is under the mouse.
     m_hover.reset();
-    if (!m_placing && hovered && m_cameraDrag == CameraDrag::None && !overHandle)
-        m_hover = pickAt(mouse);
+    m_modelHover.reset();
+    if (!m_placing && hovered && m_cameraDrag == CameraDrag::None && !overHandle) {
+        if (inModel())
+            m_modelHover = pickModelAt(mouse);
+        else
+            m_hover = pickAt(mouse);
+    }
     if (m_placing && hovered)
         m_ghostAt = groundPoint(mouse);
     else if (!m_dragging)
@@ -369,6 +391,8 @@ void Editor::flyCamera(float dt)
 
 std::optional<glm::mat4> Editor::handleMatrix() const
 {
+    if (inModel())
+        return modelHandleMatrix();
     const auto indices = selectedIndices();
     const auto primary = primaryIndex();
     if (indices.empty() || !primary)
@@ -393,8 +417,17 @@ void Editor::drawHandles()
     }
     ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
     ImGuizmo::MODE mode = ImGuizmo::WORLD;
-    if (m_tool == Tool::Turn) {
+    const bool point = inModel() && !modelItemResizable(); // points only move
+    if (point) {
+        // translate, whatever the tool
+    } else if (m_tool == Tool::Turn) {
         operation = ImGuizmo::ROTATE_Y;
+    } else if (m_tool == Tool::Resize && inModel()) {
+        const auto& c = (*m_modelView->setup->colliders)[*primaryModelCollider()];
+        operation = c.shape.type == sim::ShapeType::Cylinder
+                        ? static_cast<ImGuizmo::OPERATION>(ImGuizmo::SCALE_X | ImGuizmo::SCALE_Y)
+                        : ImGuizmo::SCALE;
+        mode = ImGuizmo::LOCAL;
     } else if (m_tool == Tool::Resize) {
         const auto primary = primaryIndex();
         const edit::DocJson& e = m_doc.entities()[*primary];
@@ -438,6 +471,11 @@ void Editor::startHandleDrag(const glm::mat4& matrix)
     HandleDrag drag;
     drag.token = m_nextToken++;
     drag.start = matrix;
+    if (inModel()) {
+        startModelDrag(drag);
+        m_handleDrag = std::move(drag);
+        return;
+    }
     for (const std::size_t i : selectedIndices())
         drag.placements.push_back(edit::placementOf(m_doc, i));
     if (m_tool == Tool::Resize) {
@@ -453,6 +491,8 @@ void Editor::startHandleDrag(const glm::mat4& matrix)
 
 void Editor::applyHandleDrag(const glm::mat4& matrix)
 {
+    if (inModel())
+        return applyModelDrag(matrix);
     HandleDrag& d = *m_handleDrag;
     if (d.placements.empty())
         return;
@@ -528,6 +568,8 @@ const render::Model& Editor::model(const std::string& name)
 
 void Editor::drawScene()
 {
+    if (inModel())
+        return drawModelScene();
     const bool prefab = isPrefabDocument();
     const glm::vec2 size = m_scene.valid() && !prefab ? m_scene.map().size : glm::vec2(prefab ? 60.0f : 200.0f);
     // The ground: the playable area, and a darker margin round it.

@@ -1,0 +1,250 @@
+// Model setup sidecars (tank_medium.model.json): colliders and attachment
+// points kept beside a .glb without rewriting it.
+
+#include "core/Guid.h"
+#include "core/Hash.h"
+#include "core/Paths.h"
+#include "game/Content.h"
+#include "net/Messages.h"
+#include "sim/Defs.h"
+#include "sim/MapBinary.h"
+#include "sim/ModelCollision.h"
+#include "sim/ModelSetup.h"
+#include "sim/World.h"
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+
+using namespace tg;
+using namespace tg::sim;
+
+namespace {
+
+std::filesystem::path dataDir()
+{
+    const auto dir = findDataDir();
+    REQUIRE(dir);
+    return *dir;
+}
+
+// A scratch folder laid out as data/ is: maps/ and models/ side by side.
+struct Scratch {
+    std::filesystem::path root;
+    explicit Scratch(const std::string& name) : root(std::filesystem::temp_directory_path() / name)
+    {
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root / "maps");
+        std::filesystem::create_directories(root / "models" / "props");
+    }
+    ~Scratch()
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+    [[nodiscard]] std::filesystem::path models() const { return root / "models"; }
+    void write(const std::filesystem::path& file, const Json& json) const { std::ofstream(file) << json.dump(2); }
+};
+
+Json crateMap()
+{
+    return {{"format", 2},
+            {"size", {200, 200}},
+            {"entities",
+             Json::array({{{"id", Guid::generate()},
+                           {"transform", {{"position", {0, 0, 10}}, {"yaw", 0}}},
+                           {"model", {{"name", "props/crate"}}}},
+                          {{"id", Guid::generate()},
+                           {"transform", {{"position", {0, 0, -80}}, {"yaw", 0}}},
+                           {"spawn", {{"team", 0}}}}})}};
+}
+
+const Defs& defs()
+{
+    static const Defs d = [] {
+        std::string error;
+        auto loaded = loadDefs(dataDir(), &error);
+        REQUIRE_MESSAGE(loaded, error);
+        return *loaded;
+    }();
+    return d;
+}
+
+} // namespace
+
+TEST_CASE("Model setups round-trip, and bad ones are errors")
+{
+    const Json file = Json::parse(R"({
+        "format": 1,
+        "colliders": [
+            { "type": "box", "position": [0, 0, 0.5], "size": [2, 1.5, 3] },
+            { "type": "ramp", "position": [1, 0, -2], "yaw": 90, "size": [2, 1, 4] },
+            { "type": "cylinder", "position": [0, 1.5, 0], "radius": 0.75, "height": 0.5 } ],
+        "points": { "turret": [0, 1.4, 0], "muzzle": [0, 1.6, 2.6], "exhaust_left": [-0.8, 1, -2] } })");
+    std::string error;
+    const auto setup = parseModelSetup(file, &error);
+    REQUIRE_MESSAGE(setup, error);
+    REQUIRE(setup->colliders);
+    REQUIRE(setup->colliders->size() == 3);
+    CHECK((*setup->colliders)[1].shape.type == ShapeType::Ramp);
+    CHECK((*setup->colliders)[1].transform.yawDegrees == 90.0f);
+    CHECK((*setup->colliders)[2].shape.size == glm::vec3(1.5f, 0.5f, 1.5f));
+    REQUIRE(setup->findPoint("muzzle"));
+    CHECK(setup->findPoint("muzzle")->position == glm::vec3(0.0f, 1.6f, 2.6f));
+    CHECK(setup->points.size() == 3);
+    CHECK_FALSE(setup->findPoint("nowhere"));
+
+    // Written and read again: the same setup (and the same text).
+    const Json written = modelSetupJson(*setup);
+    const auto again = parseModelSetup(written, &error);
+    REQUIRE_MESSAGE(again, error);
+    CHECK(modelSetupJson(*again) == written);
+    CHECK(again->points == setup->points);
+    CHECK(written == file);
+
+    // No colliders key: the .glb's nodes stay in charge. An empty list: none.
+    CHECK_FALSE(parseModelSetup(Json::parse(R"({"format": 1})"))->colliders);
+    CHECK(parseModelSetup(Json::parse(R"({"colliders": []})"))->colliders->empty());
+
+    for (const char* bad : {R"({"format": 2})", R"({"colliders": {}})", R"({"colliders": [{"type": "cone"}]})",
+                            R"({"colliders": [{"type": "box", "size": [1, 0, 1]}]})",
+                            R"({"colliders": [{"type": "cylinder", "radius": 1}]})",
+                            R"({"points": {"bad name": [0, 0, 0]}})", R"({"points": {"turret": [0, 0]}})",
+                            R"({"points": []})"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(parseModelSetup(Json::parse(bad)));
+    }
+    CHECK(modelSetupFile("models/tank_medium.glb") == std::filesystem::path("models/tank_medium.model.json"));
+}
+
+TEST_CASE("A sidecar's colliders replace the model's nodes, and collide as they would")
+{
+    Scratch s("tankgame_model_setup");
+    const auto glb = s.models() / "props" / "crate.glb";
+    std::filesystem::copy_file(sim::modelFile(dataDir() / "models", "props/crate"), glb);
+    std::string error;
+    const auto fromNodes = loadModelColliders(glb, &error);
+    REQUIRE_MESSAGE(fromNodes, error);
+    REQUIRE_FALSE(fromNodes->empty());
+
+    const auto worldFrom = [&]() {
+        auto map = parseMap(crateMap(), prefabFolder(s.root / "prefabs"), modelFolder(s.models()), &error);
+        REQUIRE_MESSAGE(map, error);
+        return World(defs(), *map, {});
+    };
+    const float nodesHit = worldFrom().raycastStatic({0, 1, 0}, {0, 0, 1}, 50.0f);
+    CHECK(nodesHit == doctest::Approx(9.2f)); // the crate's front face
+
+    // The same shapes in a sidecar: the same collision.
+    ModelSetup setup;
+    setup.colliders = *fromNodes;
+    s.write(modelSetupFile(glb), modelSetupJson(setup));
+    const auto fromSidecar = loadModelColliders(glb, &error);
+    REQUIRE_MESSAGE(fromSidecar, error);
+    CHECK(modelSetupJson({*fromSidecar, {}}) == modelSetupJson({*fromNodes, {}}));
+    CHECK(worldFrom().raycastStatic({0, 1, 0}, {0, 0, 1}, 50.0f) == doctest::Approx(nodesHit));
+
+    // A bigger box in the sidecar: tanks and shots meet that instead.
+    setup.colliders = std::vector<PlacedShape>{{{ShapeType::Box, {4, 2, 4}, "box"}, {}}};
+    s.write(modelSetupFile(glb), modelSetupJson(setup));
+    CHECK(worldFrom().raycastStatic({0, 1, 0}, {0, 0, 1}, 50.0f) == doctest::Approx(8.0f));
+    // None at all: nothing to hit.
+    setup.colliders = std::vector<PlacedShape>{};
+    s.write(modelSetupFile(glb), modelSetupJson(setup));
+    CHECK(worldFrom().raycastStatic({0, 1, 0}, {0, 0, 1}, 50.0f) == doctest::Approx(50.0f));
+    // A sidecar that doesn't load is the model's error.
+    std::ofstream(modelSetupFile(glb)) << "{ \"colliders\": [ { \"type\": \"cone\" } ] }";
+    CHECK_FALSE(loadModelColliders(glb, &error));
+    CHECK(error.find("crate.model.json") != std::string::npos);
+}
+
+TEST_CASE("The manifest lists sidecars, and they travel with their models")
+{
+    Scratch s("tankgame_model_manifest");
+    const auto glb = s.models() / "props" / "crate.glb";
+    std::filesystem::copy_file(sim::modelFile(dataDir() / "models", "props/crate"), glb);
+    s.write(s.root / "maps" / "crates.json", crateMap());
+    std::string error;
+
+    // Without a sidecar: just the model.
+    auto plain = compileMapFile(s.root / "maps" / "crates.json", &error);
+    REQUIRE_MESSAGE(plain, error);
+    REQUIRE(plain->map.assets.size() == 1);
+    CHECK(plain->map.assets[0].kind == AssetKind::Model);
+
+    // With one: the model, then its setup, hashed, and the map compiled with its colliders.
+    ModelSetup setup;
+    setup.colliders = std::vector<PlacedShape>{{{ShapeType::Box, {4, 2, 4}, "box"}, {}}};
+    setup.points = {{"top", {0, 2, 0}}};
+    s.write(modelSetupFile(glb), modelSetupJson(setup));
+    auto compiled = compileMapFile(s.root / "maps" / "crates.json", &error);
+    REQUIRE_MESSAGE(compiled, error);
+    REQUIRE(compiled->map.assets.size() == 2);
+    const AssetRef& ref = compiled->map.assets[1];
+    CHECK(ref.kind == AssetKind::ModelSetup);
+    CHECK(ref.name == "props/crate");
+    CHECK(ref.hash == *hashFile(modelSetupFile(glb)));
+    CHECK(ref.size == std::filesystem::file_size(modelSetupFile(glb)));
+    CHECK(compiled->hash != plain->hash);
+    // The compiled file keeps it.
+    const auto decoded = loadCompiledMap(compiled->bytes, &error);
+    REQUIRE_MESSAGE(decoded, error);
+    CHECK(decoded->map.assets == compiled->map.assets);
+
+    // The content a server offers: map, model, setup; and the Welcome carries the kinds.
+    const auto package = game::buildContentPackage(*compiled, "crates", s.models(), &error);
+    REQUIRE_MESSAGE(package, error);
+    REQUIRE(package->manifest.size() == 3);
+    CHECK(package->manifest[2].kind == net::ManifestEntry::Kind::ModelSetup);
+    CHECK(package->files[2].size() == ref.size);
+    net::Welcome welcome;
+    welcome.mapName = "crates";
+    welcome.manifest = package->manifest;
+    const auto back = net::decodeWelcome(net::encode(welcome));
+    REQUIRE(back);
+    REQUIRE(back->manifest.size() == 3);
+    CHECK(back->manifest[2].kind == net::ManifestEntry::Kind::ModelSetup);
+    CHECK(back->manifest[2].hash == ref.hash);
+    CHECK(game::checkManifest(back->manifest).empty());
+
+    // A sidecar changed after compiling is caught, as a changed model is.
+    setup.points.push_back({"side", {1, 1, 0}});
+    s.write(modelSetupFile(glb), modelSetupJson(setup));
+    CHECK_FALSE(game::buildContentPackage(*compiled, "crates", s.models(), &error));
+    CHECK(error.find("model setup") != std::string::npos);
+}
+
+TEST_CASE("Chassis take the turret pivot and muzzle from their model's sidecar")
+{
+    // A copy of the defs and mode scripts, with a sidecar beside the medium tank.
+    Scratch s("tankgame_chassis_setup");
+    std::filesystem::copy(dataDir() / "defs", s.root / "defs", std::filesystem::copy_options::recursive);
+    std::filesystem::copy(dataDir() / "scripts", s.root / "scripts", std::filesystem::copy_options::recursive);
+    std::string error;
+    {
+        const auto plain = loadDefs(s.root, &error);
+        REQUIRE_MESSAGE(plain, error);
+        CHECK(plain->chassis.at("medium").turretPivot == defs().chassis.at("medium").turretPivot);
+        CHECK(plain->setupFiles.empty());
+    }
+    ModelSetup setup;
+    setup.points = {{"muzzle", {0.0f, 1.5f, 3.0f}}, {"turret", {0.0f, 1.5f, 0.0f}}};
+    s.write(s.root / "models" / "tank_medium.model.json", modelSetupJson(setup));
+    const auto withSetup = loadDefs(s.root, &error);
+    REQUIRE_MESSAGE(withSetup, error);
+    const ChassisDef& medium = withSetup->chassis.at("medium");
+    CHECK(medium.turretPivot == glm::vec3(0.0f, 1.5f, 0.0f));
+    CHECK(medium.muzzleLength == doctest::Approx(3.0f));
+    CHECK(withSetup->chassis.at("light").turretPivot == defs().chassis.at("light").turretPivot);
+    REQUIRE(withSetup->setupFiles.size() == 1);
+    CHECK(withSetup->setupFiles[0] == std::filesystem::path("models/tank_medium.model.json"));
+
+    // A muzzle without a turret pivot is an error, as is a bad sidecar.
+    setup.points = {{"muzzle", {0.0f, 1.5f, 3.0f}}};
+    s.write(s.root / "models" / "tank_medium.model.json", modelSetupJson(setup));
+    CHECK_FALSE(loadDefs(s.root, &error));
+    CHECK(error.find("turret") != std::string::npos);
+    std::ofstream(s.root / "models" / "tank_medium.model.json") << "{ \"points\": [] }";
+    CHECK_FALSE(loadDefs(s.root, &error));
+}

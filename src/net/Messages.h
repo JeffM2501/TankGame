@@ -74,7 +74,7 @@ struct LoadoutResult {
 
 // One file a client needs to play: the compiled map, or a model it places.
 struct ManifestEntry {
-    enum class Kind : std::uint8_t { Map = 0, Model = 1 };
+    enum class Kind : std::uint8_t { Map = 0, Model = 1, ModelSetup = 2 }; // ModelSetup: a model's sidecar
     Kind kind = Kind::Map;
     std::string name; // the map's name (data/maps/<name>.json), or a model's under data/models/
     std::uint64_t size = 0;

@@ -2,6 +2,9 @@
 
 #include "core/Json.h"
 #include "script/Program.h"
+#include "sim/ModelSetup.h"
+
+#include <glm/geometric.hpp>
 
 #include <algorithm>
 #include <set>
@@ -144,8 +147,8 @@ ChassisDef parseChassis(const std::string& id, const Json& j)
     d.flexSlots = jsonGetOr(j, "flexSlots", 0);
     d.hitbox = j.at("hitbox").get<glm::vec3>();
     d.collisionRadius = j.at("collisionRadius").get<float>();
-    d.turretPivot = j.at("turretPivot").get<glm::vec3>();
-    d.muzzleLength = j.at("muzzleLength").get<float>();
+    d.turretPivot = jsonGetOr(j, "turretPivot", d.turretPivot); // the model's sidecar may set these (loadDefs)
+    d.muzzleLength = jsonGetOr(j, "muzzleLength", d.muzzleLength);
     d.model = jsonGetOr<std::string>(j, "model", "");
     return d;
 }
@@ -332,7 +335,36 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
     try {
         for (const auto& [id, j] : chassisJson.at("chassis").items()) {
             current = "chassis '" + id + "'";
-            defs.chassis.emplace(id, parseChassis(id, j));
+            ChassisDef chassis = parseChassis(id, j);
+            // The turret pivot and muzzle: from the model's sidecar points, else the JSON.
+            const ModelPoint* turret = nullptr;
+            const ModelPoint* muzzle = nullptr;
+            std::optional<ModelSetup> setup;
+            if (!chassis.model.empty()) {
+                std::string why;
+                setup = loadModelSetup(dataDir / chassis.model, &why);
+                if (!setup)
+                    throw std::runtime_error(why);
+                const std::filesystem::path sidecar = modelSetupFile(chassis.model);
+                std::error_code ec;
+                if (std::filesystem::exists(dataDir / sidecar, ec))
+                    defs.setupFiles.push_back(sidecar);
+                turret = setup->findPoint("turret");
+                muzzle = setup->findPoint("muzzle");
+            }
+            if (turret)
+                chassis.turretPivot = turret->position;
+            else if (!j.contains("turretPivot"))
+                throw std::runtime_error("no turretPivot (nor a \"turret\" point in its model's sidecar)");
+            if (muzzle && turret)
+                chassis.muzzleLength = glm::length(muzzle->position - turret->position);
+            else if (muzzle)
+                throw std::runtime_error("its model's sidecar has a \"muzzle\" point but no \"turret\" point");
+            else if (!j.contains("muzzleLength"))
+                throw std::runtime_error("no muzzleLength (nor \"turret\" and \"muzzle\" points in its model's sidecar)");
+            if (!(chassis.muzzleLength > 0.0f) || chassis.muzzleLength > 20.0f)
+                throw std::runtime_error("the muzzle must be 0-20 m from the turret pivot");
+            defs.chassis.emplace(id, std::move(chassis));
         }
         for (const auto& [id, j] : weaponsJson.at("weapons").items()) {
             current = "weapon '" + id + "'";

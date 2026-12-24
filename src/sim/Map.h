@@ -158,12 +158,12 @@ struct MapEntity {
     std::optional<TriggerComponent> trigger;
 };
 
-enum class AssetKind : std::uint8_t { Model = 0 };
+enum class AssetKind : std::uint8_t { Model = 0, ModelSetup = 1 }; // a model's .glb, its sidecar (sim/ModelSetup.h)
 
 // One file a map uses, as the manifest of a compiled map lists it.
 struct AssetRef {
     AssetKind kind = AssetKind::Model;
-    std::string name; // a model: its name under data/models/
+    std::string name; // the model's name under data/models/ (both kinds)
     std::uint64_t size = 0;
     ContentHash hash;
     auto operator<=>(const AssetRef&) const = default;

@@ -275,7 +275,7 @@ TEST_CASE("The placeholder props carry their collision")
     const auto compiled = compileMapFile(dataDir() / "maps" / "proving_ground.json", &error);
     REQUIRE_MESSAGE(compiled, error);
     CHECK(compiled->map.assets.size() == map->models.size());
-    CHECK(game::hashGameContent(dataDir(), *compiled));
+    CHECK(game::hashGameContent(dataDir(), defs(), *compiled));
 }
 
 TEST_CASE("Tanks and shots meet props by their colliders")

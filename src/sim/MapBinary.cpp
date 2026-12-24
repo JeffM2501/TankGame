@@ -1,5 +1,7 @@
 #include "sim/MapBinary.h"
 
+#include "sim/ModelSetup.h"
+
 #include "core/BinaryStream.h"
 #include "sim/ModelCollision.h"
 
@@ -127,6 +129,14 @@ bool buildManifest(Map& map, const std::filesystem::path& modelDir, std::string*
         if (!hash)
             return fail(error, "model '" + name + "': cannot read " + file.string());
         map.assets.push_back(AssetRef{AssetKind::Model, name, size, *hash});
+        const auto setup = modelSetupFile(file);
+        if (std::filesystem::exists(setup, ec)) {
+            const auto setupSize = std::filesystem::file_size(setup, ec);
+            const auto setupHash = ec ? std::nullopt : hashFile(setup);
+            if (!setupHash)
+                return fail(error, "model '" + name + "': cannot read " + setup.string());
+            map.assets.push_back(AssetRef{AssetKind::ModelSetup, name, setupSize, *setupHash});
+        }
     }
     std::sort(map.assets.begin(), map.assets.end(),
               [](const AssetRef& a, const AssetRef& b) { return std::tie(a.kind, a.name) < std::tie(b.kind, b.name); });
@@ -247,7 +257,7 @@ std::optional<Map> decodeMap(std::span<const std::uint8_t> bytes, std::string* e
     for (std::size_t i = 0; i < assets && d.ok(); ++i) {
         AssetRef a;
         const std::uint8_t kind = d.in().readU8();
-        if (kind != static_cast<std::uint8_t>(AssetKind::Model)) {
+        if (kind > static_cast<std::uint8_t>(AssetKind::ModelSetup)) {
             fail(error, "compiled map: unknown asset kind " + std::to_string(kind));
             return std::nullopt;
         }
@@ -262,7 +272,13 @@ std::optional<Map> decodeMap(std::span<const std::uint8_t> bytes, std::string* e
             fail(error, "compiled map: bad manifest entry '" + a.name + "'");
             return std::nullopt;
         }
-        map.models.push_back(a.name);
+        if (a.kind == AssetKind::Model) {
+            map.models.push_back(a.name);
+        } else if (!std::binary_search(map.models.begin(), map.models.end(), a.name)) {
+            // Models sort before setups, so a setup's model is already listed.
+            fail(error, "compiled map: a setup for model '" + a.name + "', which the map doesn't use");
+            return std::nullopt;
+        }
         map.assets.push_back(std::move(a));
     }
     const std::size_t prefabs = d.count(Map::kMaxAssets);

@@ -51,7 +51,7 @@ const GameData& gameData()
         auto compiled = sim::compileMapFile(d.mapPath, &error);
         REQUIRE_MESSAGE(compiled, error);
         d.map = compiled->map;
-        auto hash = hashGameContent(d.dataDir, *compiled);
+        auto hash = hashGameContent(d.dataDir, d.defs, *compiled);
         REQUIRE(hash);
         d.hash = *hash;
         return d;

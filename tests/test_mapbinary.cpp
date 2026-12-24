@@ -238,7 +238,7 @@ TEST_CASE("Compiled map files load as they are")
     CHECK(loaded->hash == compiled->hash);
     CHECK(loaded->bytes == compiled->bytes);
     checkSameMap(loaded->map, compiled->map);
-    CHECK(game::hashGameContent(dataDir(), *loaded) == game::hashGameContent(dataDir(), *compiled));
+    CHECK(game::hashGameContent(dataDir(), sim::Defs{}, *loaded) == game::hashGameContent(dataDir(), sim::Defs{}, *compiled));
 
     // A different model file means different content, even with the same map JSON.
     auto changed = compiled->map;
@@ -246,7 +246,7 @@ TEST_CASE("Compiled map files load as they are")
     changed.assets[0].hash.bytes[0] ^= 1;
     const auto other = loadCompiledMap(encodeMap(changed), &error);
     REQUIRE_MESSAGE(other, error);
-    CHECK(game::hashGameContent(dataDir(), *other) != game::hashGameContent(dataDir(), *compiled));
+    CHECK(game::hashGameContent(dataDir(), sim::Defs{}, *other) != game::hashGameContent(dataDir(), sim::Defs{}, *compiled));
 
     CHECK(resolveMapPath("data", "twin_bases") == std::filesystem::path("data") / "maps" / "twin_bases.json");
     CHECK(resolveMapPath("data", "x/y.tgmap") == std::filesystem::path("x/y.tgmap"));

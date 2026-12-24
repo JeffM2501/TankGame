@@ -5,6 +5,8 @@
 
 #include "sim/ModelCollision.h"
 
+#include "sim/ModelSetup.h"
+
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 #include <glm/vec3.hpp>
@@ -120,6 +122,11 @@ std::optional<std::vector<PlacedShape>> parseModelColliders(const void* data, st
 
 std::optional<std::vector<PlacedShape>> loadModelColliders(const std::filesystem::path& file, std::string* error)
 {
+    auto setup = loadModelSetup(file, error);
+    if (!setup)
+        return std::nullopt;
+    if (setup->colliders)
+        return std::move(*setup->colliders);
     std::ifstream in(file, std::ios::binary);
     if (!in) {
         fail(error, "cannot open " + file.generic_string());

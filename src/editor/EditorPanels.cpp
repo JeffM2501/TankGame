@@ -166,6 +166,11 @@ void Editor::drawOutliner()
         ImGui::End();
         return;
     }
+    if (inModel()) {
+        drawModelOutliner();
+        ImGui::End();
+        return;
+    }
     static char filter[128] = {};
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##filter", "Filter", filter, sizeof(filter));
@@ -211,6 +216,9 @@ void Editor::drawOutliner()
                 if (entities[i].contains("prefab") && entities[i]["prefab"].is_object() &&
                     ImGui::MenuItem("Edit prefab"))
                     editPrefab(entities[i]["prefab"].value("name", ""));
+                if (entities[i].contains("model") && entities[i]["model"].is_object() &&
+                    ImGui::MenuItem("Inspect model"))
+                    openModel(sim::modelFile(m_modelDir, entities[i]["model"].value("name", "")));
                 ImGui::EndPopup();
             }
             ImGui::SameLine();
@@ -230,6 +238,11 @@ void Editor::drawOutliner()
 void Editor::drawAddPanel()
 {
     if (!ImGui::Begin("Add")) {
+        ImGui::End();
+        return;
+    }
+    if (inModel()) {
+        drawModelAddPanel();
         ImGui::End();
         return;
     }
@@ -272,9 +285,16 @@ void Editor::drawAddPanel()
             ImGui::TextDisabled("None in %s", m_prefabDir.string().c_str());
     }
     if (ImGui::CollapsingHeader("Models", ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (const std::string& name : m_modelNames)
-            if (matches(name, filter))
-                item("model", name, name);
+        for (const std::string& name : m_modelNames) {
+            if (!matches(name, filter))
+                continue;
+            item("model", name, name);
+            if (ImGui::BeginPopupContextItem(name.c_str())) {
+                if (ImGui::MenuItem("Inspect model"))
+                    openModel(sim::modelFile(m_modelDir, name));
+                ImGui::EndPopup();
+            }
+        }
         if (m_modelNames.empty())
             ImGui::TextDisabled("None in %s", m_modelDir.string().c_str());
     }
@@ -292,7 +312,9 @@ void Editor::drawInspector()
         ImGui::End();
         return;
     }
-    if (const auto primary = primaryIndex())
+    if (inModel())
+        inspectModel();
+    else if (const auto primary = primaryIndex())
         inspectEntity(*primary);
     else
         inspectMap();
@@ -648,13 +670,18 @@ void Editor::drawProblems()
         return;
     }
     if (m_problems.empty())
-        ImGui::TextColored(ImVec4(0.48f, 0.89f, 0.58f, 1.0f), "No problems: mapc would accept this.");
+        ImGui::TextColored(ImVec4(0.48f, 0.89f, 0.58f, 1.0f),
+                           inModel() ? "No problems: the game would load this setup."
+                                     : "No problems: mapc would accept this.");
     for (std::size_t i = 0; i < m_problems.size(); ++i) {
         const edit::Problem& p = m_problems[i];
         ImGui::PushID(static_cast<int>(i));
         ImGui::PushStyleColor(ImGuiCol_Text, p.error ? ImVec4(1.0f, 0.48f, 0.42f, 1.0f) : ImVec4(0.91f, 0.76f, 0.35f, 1.0f));
-        if (ImGui::Selectable(std::format("{}  {}", p.error ? "error" : "warning", p.text).c_str()) && p.source &&
-            *p.source < m_doc.entityCount()) {
+        const bool clicked = ImGui::Selectable(std::format("{}  {}", p.error ? "error" : "warning", p.text).c_str());
+        if (clicked && p.source && inModel()) {
+            m_selection = {"collider:" + std::to_string(*p.source)};
+            frameSelection();
+        } else if (clicked && p.source && *p.source < m_doc.entityCount()) {
             selectOnly(*p.source);
             frameSelection();
         }

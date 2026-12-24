@@ -10,6 +10,7 @@
 #include "net/Net.h"
 #include "online/CentralClient.h"
 #include "online/Pkce.h"
+#include "sim/ModelSetup.h"
 #include "sim/RoomScripts.h"
 #include "sim/Visibility.h"
 
@@ -172,9 +173,12 @@ bool Game::loadMap(const std::string& name, std::optional<sim::CompiledMap>& map
         return false;
     // The props are drawn from our own model files; say if they aren't the ones the map was compiled with.
     for (const sim::AssetRef& asset : map->map.assets) {
-        const auto hash = hashFile(sim::modelFile(m_dataDir / "models", asset.name));
+        const auto model = sim::modelFile(m_dataDir / "models", asset.name);
+        const bool setup = asset.kind == sim::AssetKind::ModelSetup;
+        const auto hash = hashFile(setup ? sim::modelSetupFile(model) : model);
         if (!hash || *hash != asset.hash)
-            TG_WARN("model '{}' is missing or differs from the one map '{}' was compiled with", asset.name, name);
+            TG_WARN("{} '{}' is missing or differs from the one map '{}' was compiled with",
+                    setup ? "model setup" : "model", asset.name, name);
     }
     return true;
 }
@@ -668,7 +672,7 @@ bool Game::enterRoom(std::string* error)
     } else if (!loadMap(welcome.mapName, map, error)) { // a server without a manifest: we need the map ourselves
         return false;
     }
-    const auto hash = game::hashGameContent(m_dataDir, *map);
+    const auto hash = game::hashGameContent(m_dataDir, m_defs, *map);
     if (!hash || *hash != welcome.contentHash) {
         *error = m_content ? "game rules (data/defs) differ from the server's"
                            : "game data differs from the server's (map '" + welcome.mapName + "')";

@@ -75,8 +75,8 @@ void printInfo(const tg::sim::CompiledMap& c)
     for (const auto& p : m.prefabs)
         std::printf("prefab:   %s\n", p.c_str());
     for (const auto& a : m.assets)
-        std::printf("model:    %s  %llu bytes  %s\n", a.name.c_str(), static_cast<unsigned long long>(a.size),
-                    a.hash.toHex().c_str());
+        std::printf("%s %s  %llu bytes  %s\n", a.kind == tg::sim::AssetKind::ModelSetup ? "setup:   " : "model:   ",
+                    a.name.c_str(), static_cast<unsigned long long>(a.size), a.hash.toHex().c_str());
     std::printf("compiled: %zu bytes, hash %s\n", c.bytes.size(), c.hash.toHex().c_str());
 }
 

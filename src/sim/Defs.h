@@ -34,8 +34,11 @@ struct ChassisDef {
     int flexSlots = 0;            // slots that take either passive or active
     glm::vec3 hitbox{3.0f, 1.6f, 4.2f};    // full width, height, length (m)
     float collisionRadius = 1.8f;          // movement collider (cylinder)
-    glm::vec3 turretPivot{0.0f, 1.4f, 0.0f}; // relative to hull origin (bottom centre)
-    float muzzleLength = 2.6f;             // pivot -> barrel tip
+    // Relative to the hull origin (bottom centre), and from the pivot to the
+    // barrel tip: the model's sidecar "turret" and "muzzle" points when it has
+    // them (sim/ModelSetup.h), else chassis.json's turretPivot and muzzleLength.
+    glm::vec3 turretPivot{0.0f, 1.4f, 0.0f};
+    float muzzleLength = 2.6f;
     std::string model;                     // path relative to data/
 };
 
@@ -178,6 +181,7 @@ struct LoadoutPreset {
 
 struct Defs {
     std::map<std::string, ChassisDef> chassis;
+    std::vector<std::filesystem::path> setupFiles; // chassis models' sidecars read (relative to data/), for the content hash
     std::map<std::string, WeaponDef> weapons;
     std::map<std::string, AccessoryDef> accessories;
     std::vector<const WeaponDef*> weaponList;       // by WeaponDef::index

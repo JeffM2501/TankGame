@@ -9,10 +9,13 @@
 // Editor.cpp: start-up, the frame, files, commands and the selection.
 // EditorViewport.cpp: the viewport (camera, picking, handles, placing, drawing).
 // EditorPanels.cpp: the other panels and the inspector.
+// EditorModel.cpp: the model inspector (a .glb's colliders and attachment
+// points, kept in its sidecar), which takes the panels over while it is open.
 
 #include "edit/Camera.h"
 #include "edit/MapDocument.h"
 #include "edit/MapEdits.h"
+#include "edit/ModelInfo.h"
 #include "edit/Scene.h"
 #include "edit/Validate.h"
 #include "editor/LogSink.h"
@@ -20,6 +23,7 @@
 #include "render/MapDraw.h"
 #include "render/Model.h"
 #include "render/Renderer.h"
+#include "sim/ModelSetup.h"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
@@ -35,11 +39,12 @@
 
 struct SDL_Window;
 union SDL_Event;
+struct ImDrawList;
 
 namespace tg::editor {
 
 struct EditorOptions {
-    std::string file; // a map or prefab to open; empty starts a new map
+    std::string file; // a map or prefab to open, or a .glb to inspect; empty starts a new map
 };
 
 class Editor {
@@ -58,7 +63,8 @@ public:
 
 private:
     struct DialogResult {
-        bool save = false; // a Save As answer (else Open)
+        bool save = false;  // a Save As answer (else Open)
+        bool model = false; // an Open model answer
         std::string path;
     };
     struct CachedPrefab {
@@ -67,6 +73,7 @@ private:
     };
     struct CachedColliders {
         std::filesystem::file_time_type time;
+        std::filesystem::file_time_type setupTime; // its sidecar's (none: the default)
         std::vector<sim::PlacedShape> shapes;
     };
     // A map put aside while one of its prefabs is edited.
@@ -97,6 +104,19 @@ private:
         std::string component;  // resizing: "shape" or "trigger"
         bool cylinder = false;
         glm::vec3 startSize{1.0f}; // a cylinder: (radius, height, radius)
+        // The model inspector: the collider or point being dragged, as it was.
+        std::string modelItem;
+        glm::vec3 startPosition{0.0f};
+        float startYaw = 0.0f;
+    };
+    // The model being inspected: its .glb, and its sidecar as the document.
+    struct ModelView {
+        std::filesystem::path file; // the .glb
+        std::string name;           // as maps name it ("props/crate"), or the file's name
+        render::Model model;
+        edit::ModelInfo info;
+        std::optional<sim::ModelSetup> setup; // the sidecar as it stands; unset while it doesn't load
+        std::vector<std::string> chassis;     // chassis whose model it is
     };
 
     // Start-up and the frame (Editor.cpp).
@@ -113,6 +133,7 @@ private:
     bool saveFile(const std::filesystem::path& file);
     void save();
     void showOpenDialog();
+    void showOpenModelDialog();
     void showSaveDialog();
     // If the document has unsaved changes, asks what to do. True: go on.
     bool confirmDiscard();
@@ -174,6 +195,37 @@ private:
     const render::Model& model(const std::string& name);
     [[nodiscard]] glm::mat4 viewProjection() const;
 
+    // The model inspector (EditorModel.cpp).
+    [[nodiscard]] bool inModel() const { return m_modelView.has_value(); }
+    void openModel(const std::filesystem::path& glb);
+    void refreshModelSetup();
+    void checkModel();
+    void drawModelOutliner();
+    void drawModelAddPanel();
+    void inspectModel();
+    void inspectCollider(std::size_t index);
+    void inspectPoint(const std::string& name);
+    void drawModelScene();
+    void drawModelLabels(ImDrawList* draw);
+    [[nodiscard]] std::optional<std::string> pickModelAt(glm::vec2 mouse) const;
+    [[nodiscard]] std::optional<glm::vec3> modelGroundPoint(glm::vec2 mouse) const;
+    void modelClickSelect(const std::optional<std::string>& item, bool ctrl, bool shift);
+    void placeInModel(const Placeable& what, const glm::vec3& position);
+    void deleteModelSelection();
+    void duplicateModelSelection();
+    [[nodiscard]] std::optional<glm::mat4> modelHandleMatrix() const;
+    [[nodiscard]] bool modelItemResizable() const;
+    void startModelDrag(HandleDrag& drag);
+    void applyModelDrag(const glm::mat4& matrix);
+    void frameModel();
+    // The colliders shown: the sidecar's when it lists them, else the .glb's nodes'.
+    [[nodiscard]] const std::vector<sim::PlacedShape>& shownColliders() const;
+    [[nodiscard]] bool sidecarHasColliders() const;
+    // Edits that put the .glb's colliders in the sidecar (none if it has its own).
+    [[nodiscard]] std::vector<edit::DocEdit> adoptNodeColliders() const;
+    [[nodiscard]] std::optional<std::string> primaryModelItem() const;
+    [[nodiscard]] std::optional<std::size_t> primaryModelCollider() const;
+
     // The panels (EditorPanels.cpp).
     void drawOutliner();
     void drawAddPanel();
@@ -213,6 +265,9 @@ private:
     std::map<std::string, render::Model> m_models;
     std::vector<Parked> m_parked; // maps whose prefab is being edited, innermost last
     std::string m_editingPrefab;  // its name, while one is
+    std::optional<ModelView> m_modelView; // while a model is inspected (the map is parked)
+    std::optional<std::string> m_modelHover; // the collider or point under the mouse
+    bool m_modelXray = true;                 // the model drawn see-through
 
     std::vector<std::string> m_selection; // entity ids; the last is the one the inspector shows
     std::optional<std::size_t> m_hover;

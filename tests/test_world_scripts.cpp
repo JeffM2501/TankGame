@@ -897,7 +897,7 @@ TEST_CASE("Script messages reach the right players")
     std::string error;
     auto compiled = compileMapFile(*dir / "maps" / "proving_ground.json", &error);
     REQUIRE_MESSAGE(compiled, error);
-    const auto hash = game::hashGameContent(*dir, *compiled);
+    const auto hash = game::hashGameContent(*dir, sim::Defs{}, *compiled);
     REQUIRE(hash);
 
     // Welcome each player by name, tell their team, and greet everyone at the start.

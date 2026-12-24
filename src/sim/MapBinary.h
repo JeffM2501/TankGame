@@ -52,7 +52,8 @@ struct CompiledMap {
     ContentHash hash;                // of bytes
 };
 
-// Fills map.assets with the hash and size of each model file in modelDir.
+// Fills map.assets with the hash and size of each model file in modelDir, and
+// of each model's sidecar (<name>.model.json) where it has one.
 bool buildManifest(Map& map, const std::filesystem::path& modelDir, std::string* error = nullptr);
 
 std::vector<std::uint8_t> encodeMap(const Map& map);

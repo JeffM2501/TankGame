@@ -1,6 +1,7 @@
 #include "game/Content.h"
 
 #include "sim/Map.h"
+#include "sim/ModelSetup.h"
 
 #include <algorithm>
 #include <fstream>
@@ -35,7 +36,9 @@ std::optional<std::vector<std::uint8_t>> readFile(const std::filesystem::path& f
 
 const char* kindName(net::ManifestEntry::Kind kind)
 {
-    return kind == net::ManifestEntry::Kind::Map ? "map" : "model";
+    return kind == net::ManifestEntry::Kind::Map     ? "map"
+           : kind == net::ManifestEntry::Kind::Model ? "model"
+                                                     : "model setup";
 }
 
 std::string describe(const net::ManifestEntry& e)
@@ -60,13 +63,17 @@ std::optional<ContentPackage> buildContentPackage(const sim::CompiledMap& map, c
     package.manifest.push_back({net::ManifestEntry::Kind::Map, mapName, map.bytes.size(), map.hash});
     package.files.push_back(map.bytes);
     for (const sim::AssetRef& asset : map.map.assets) {
-        const auto file = sim::modelFile(modelDir, asset.name);
+        const bool setup = asset.kind == sim::AssetKind::ModelSetup;
+        const auto model = sim::modelFile(modelDir, asset.name);
+        const auto file = setup ? sim::modelSetupFile(model) : model;
         auto bytes = readFile(file, net::kMaxContentFileBytes);
         if (!bytes || bytes->size() != asset.size || hashBytes(*bytes) != asset.hash) {
-            fail(error, "model '" + asset.name + "' (" + file.string() + ") is missing or not the one the map was compiled with");
+            fail(error, std::string(setup ? "model setup '" : "model '") + asset.name + "' (" + file.string() +
+                            ") is missing or not the one the map was compiled with");
             return std::nullopt;
         }
-        package.manifest.push_back({net::ManifestEntry::Kind::Model, asset.name, asset.size, asset.hash});
+        package.manifest.push_back({setup ? net::ManifestEntry::Kind::ModelSetup : net::ManifestEntry::Kind::Model,
+                                    asset.name, asset.size, asset.hash});
         package.files.push_back(std::move(*bytes));
     }
     if (const std::string why = checkManifest(package.manifest); !why.empty()) {
@@ -101,7 +108,10 @@ std::string checkManifest(const std::vector<net::ManifestEntry>& manifest)
 
 std::filesystem::path ContentCache::pathOf(const net::ManifestEntry& entry) const
 {
-    return m_dir / (entry.hash.toHex() + (entry.kind == net::ManifestEntry::Kind::Map ? ".tgmap" : ".glb"));
+    const char* extension = entry.kind == net::ManifestEntry::Kind::Map     ? ".tgmap"
+                            : entry.kind == net::ManifestEntry::Kind::Model ? ".glb"
+                                                                            : sim::kModelSetupExtension;
+    return m_dir / (entry.hash.toHex() + extension);
 }
 
 std::optional<std::vector<std::uint8_t>> ContentCache::read(const net::ManifestEntry& entry) const

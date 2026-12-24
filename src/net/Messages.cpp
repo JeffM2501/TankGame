@@ -560,7 +560,7 @@ std::optional<Welcome> decodeWelcome(std::span<const std::uint8_t> packet)
     msg.manifest.resize(static_cast<std::size_t>(entries));
     for (ManifestEntry& e : msg.manifest) {
         const std::uint8_t kind = in.readU8();
-        if (kind > static_cast<std::uint8_t>(ManifestEntry::Kind::Model))
+        if (kind > static_cast<std::uint8_t>(ManifestEntry::Kind::ModelSetup))
             return std::nullopt;
         e.kind = static_cast<ManifestEntry::Kind>(kind);
         e.name = in.readString(256);

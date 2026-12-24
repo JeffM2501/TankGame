@@ -148,7 +148,7 @@ std::unique_ptr<HostedRoom> HostedRoom::build(const sim::Defs& defs, const std::
     auto compiled = sim::loadMap(mapPath, &why);
     if (!compiled)
         return fail(why);
-    const auto contentHash = hashGameContent(dataDir, *compiled);
+    const auto contentHash = hashGameContent(dataDir, defs, *compiled);
     if (!contentHash)
         return fail("cannot hash game content");
     // What clients may download: the compiled map and the models it places.

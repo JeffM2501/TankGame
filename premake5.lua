@@ -290,7 +290,7 @@ project "sim"
 project "script"
     kind "StaticLib"
     warnings "Extra"
-    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include" }
+    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include", "vendor/cgltf" }
     useSpdlog()
     files { "src/script/**.h", "src/script/**.cpp" }
 
@@ -345,7 +345,7 @@ project "online"
 project "game"
     kind "StaticLib"
     warnings "Extra"
-    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include" }
+    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include", "vendor/cgltf" }
     useSpdlog()
     files { "src/game/**.h", "src/game/**.cpp" }
 
@@ -353,7 +353,7 @@ project "game"
 project "edit"
     kind "StaticLib"
     warnings "Extra"
-    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include" }
+    includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include", "vendor/cgltf" }
     useSpdlog()
     files { "src/edit/**.h", "src/edit/**.cpp" }
 

@@ -25,6 +25,7 @@ sim::Loadout fromWire(const net::WireLoadout& loadout);
 
 // Hash of everything client and server must agree on: the defs files and the
 // compiled map, whose manifest carries the hash of every model it places.
-std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const sim::CompiledMap& map);
+std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const sim::Defs& defs,
+                                           const sim::CompiledMap& map);
 
 } // namespace tg::game

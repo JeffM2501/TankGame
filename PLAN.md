@@ -1308,6 +1308,28 @@ pause one room's scripts for stepping, on local no-auth servers only.
    in content downloads (hashed in the manifest). Chassis defs take the
    turret pivot and muzzle from it. Tests: sidecars round-trip; colliders
    from a sidecar collide as from nodes; the manifest includes them.
+   *Done:* the sidecar is `<model>.model.json` beside the .glb (`format`,
+   `colliders` as boxes, ramps and cylinders with position and yaw, and
+   `points` by name); `sim::loadModelSetup` reads it and the .glb is never
+   rewritten. A `colliders` list, even an empty one, replaces the .glb's
+   `col_` nodes wherever models collide (maps compiled by mapc or a server,
+   the editor). Compiled maps list a model's sidecar as its own asset
+   (kind `ModelSetup`, hashed and sized), servers send it in content
+   downloads and clients check and cache it like the model (protocol 19).
+   A chassis's turret pivot is its model's `turret` point, and its muzzle
+   length runs from there to the `muzzle` point; chassis.json's values stay
+   the fallback, and sidecars are part of the content hash. The renderer
+   needs nothing from the sidecar: colliders are never drawn in the game
+   and points reach it through the chassis defs. In the editor, File > Open
+   model (or "Inspect model" on a model in the Add panel or the Entities
+   list, or `editor some.glb`) parks the map as for a prefab: the panels
+   show the node tree, colliders and points; the inspector the model's
+   size, bounds, triangles, materials and which chassis use it; colliders
+   and points are added from the Add panel, moved, turned and resized with
+   the handles or the inspector, with undo, and saved with Ctrl+S. X-ray
+   draws the model see-through. "Edit them in the setup" copies the .glb's
+   colliders into the sidecar; "Use the .glb's colliders again" drops them.
+   The Problems panel checks the setup as the game would load it.
 5. **Node-graph editor**: a canvas with pan and zoom; a searchable node list
    from the script registry; typed pins (colours by type), links checked as
    they are drawn; literal values edited on pins; comments and groups;

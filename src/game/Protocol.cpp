@@ -56,10 +56,13 @@ sim::Loadout fromWire(const net::WireLoadout& l)
     return {l.chassis, l.main, l.alt, l.passives, l.active};
 }
 
-std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const sim::CompiledMap& map)
+std::optional<ContentHash> hashGameContent(const std::filesystem::path& dataDir, const sim::Defs& defs,
+                                           const sim::CompiledMap& map)
 {
     std::vector<std::uint8_t> all;
-    for (const auto& f : sim::defsFiles()) {
+    std::vector<std::filesystem::path> files = sim::defsFiles();
+    files.insert(files.end(), defs.setupFiles.begin(), defs.setupFiles.end()); // turret pivots and muzzles
+    for (const auto& f : files) {
         std::ifstream in(dataDir / f, std::ios::binary);
         if (!in)
             return std::nullopt;

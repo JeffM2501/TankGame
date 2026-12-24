@@ -24,10 +24,12 @@ inline constexpr std::size_t kMaxModelColliders = 256;
 // True for node names the renderer must skip.
 bool isColliderNodeName(std::string_view name);
 
-// Colliders in model space, from glTF or glb bytes. Mesh buffers are not
+// Colliders in model space, from glTF or glb bytes (the .glb's own nodes). Mesh buffers are not
 // needed, so a .gltf without its .bin parses too.
 std::optional<std::vector<PlacedShape>> parseModelColliders(const void* data, std::size_t size,
                                                             std::string* error = nullptr);
+// A model file's colliders: its sidecar's when that lists colliders
+// (sim/ModelSetup.h), else its collider nodes.
 std::optional<std::vector<PlacedShape>> loadModelColliders(const std::filesystem::path& file,
                                                            std::string* error = nullptr);
 
