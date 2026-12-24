@@ -3,6 +3,8 @@
 #include "core/Log.h"
 #include "render/ModelData.h"
 
+#include <algorithm>
+#include <cctype>
 #include <functional>
 #include <map>
 #include <utility>
@@ -49,6 +51,14 @@ Model upload(Renderer& renderer, const ModelData& data, const std::string& label
         pbr.normalTexture = texture(m.normalImage, false);
         pbr.occlusionTexture = texture(m.occlusionImage, false);
         pbr.emissiveTexture = texture(m.emissiveImage, true);
+        // Team colours repaint the armour: where a baked texture says it isn't
+        // metal, or, for factor-only materials, those named for armour (the kit's
+        // "Armor_Olive", "Armor_Ochre" and the like).
+        std::string lower = m.name;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
+        pbr.teamPaint = m.metallicRoughnessImage >= 0 ? -1.0f
+                        : lower.find("armor") != std::string::npos || lower.find("armour") != std::string::npos ? 1.0f
+                                                                                                                : 0.0f;
         materials.push_back(renderer.createMaterial(pbr));
     }
     Model model;
@@ -90,7 +100,7 @@ std::optional<Model> loadModel(Renderer& renderer, std::span<const std::uint8_t>
 }
 
 void drawModel(Renderer& renderer, const Model& model, const glm::mat4& root, std::span<const NodePose> poses,
-               const glm::vec4& tint)
+               const glm::vec4& tint, float teamMask)
 {
     std::vector<glm::mat4> world(model.nodes.size());
     std::vector<bool> done(model.nodes.size(), false);
@@ -110,8 +120,13 @@ void drawModel(Renderer& renderer, const Model& model, const glm::mat4& root, st
 
     for (std::size_t i = 0; i < model.nodes.size(); ++i) {
         const glm::mat4& m = resolve(static_cast<int>(i));
+        const bool hidden = std::any_of(poses.begin(), poses.end(), [&](const NodePose& p) {
+            return p.node == static_cast<int>(i) && p.hidden;
+        });
+        if (hidden)
+            continue;
         for (const ModelPart& part : model.nodes[i].parts)
-            renderer.drawMesh(part.mesh, m, tint, Material::Lit, 2.0f, part.material);
+            renderer.drawMesh(part.mesh, m, tint, Material::Lit, 2.0f, part.material, teamMask);
     }
 }
 

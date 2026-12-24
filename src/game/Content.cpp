@@ -57,7 +57,9 @@ std::uint64_t ContentPackage::totalBytes() const
 }
 
 std::optional<ContentPackage> buildContentPackage(const sim::CompiledMap& map, const std::string& mapName,
-                                                  const std::filesystem::path& modelDir, std::string* error)
+                                                  const std::filesystem::path& modelDir, std::string* error,
+                                                  std::span<const std::string> tankModels,
+                                                  const std::filesystem::path& tankModelDir)
 {
     ContentPackage package;
     package.manifest.push_back({net::ManifestEntry::Kind::Map, mapName, map.bytes.size(), map.hash});
@@ -74,6 +76,21 @@ std::optional<ContentPackage> buildContentPackage(const sim::CompiledMap& map, c
         }
         package.manifest.push_back({setup ? net::ManifestEntry::Kind::ModelSetup : net::ManifestEntry::Kind::Model,
                                     asset.name, asset.size, asset.hash});
+        package.files.push_back(std::move(*bytes));
+    }
+    for (const std::string& name : tankModels) {
+        const bool listed = std::any_of(package.manifest.begin(), package.manifest.end(), [&](const auto& e) {
+            return e.kind == net::ManifestEntry::Kind::Model && e.name == name;
+        });
+        if (listed)
+            continue;
+        const auto file = sim::modelFile(tankModelDir, name);
+        auto bytes = readFile(file, net::kMaxContentFileBytes);
+        if (!bytes) {
+            fail(error, "tank model '" + name + "' (" + file.string() + ") is missing or too large");
+            return std::nullopt;
+        }
+        package.manifest.push_back({net::ManifestEntry::Kind::Model, name, bytes->size(), hashBytes(*bytes)});
         package.files.push_back(std::move(*bytes));
     }
     if (const std::string why = checkManifest(package.manifest); !why.empty()) {

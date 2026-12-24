@@ -164,10 +164,12 @@ std::unique_ptr<HostedRoom> HostedRoom::build(const sim::Defs& defs, const std::
     const auto contentHash = hashGameContent(dataDir, defs, *compiled);
     if (!contentHash)
         return fail("cannot hash game content");
-    // What clients may download: the compiled map and the models it places.
+    // What clients may download: the compiled map, the models it places and the tank kit.
     const auto modelDir = mapPath.extension() == sim::kCompiledMapExtension ? dataDir / "models"
                                                                             : sim::modelDirForMap(mapPath);
-    auto content = buildContentPackage(*compiled, mapPath.stem().string(), modelDir, &why);
+    const std::vector<std::string> tankModels = defs.visuals.modelNames();
+    auto content =
+        buildContentPackage(*compiled, mapPath.stem().string(), modelDir, &why, tankModels, dataDir / "models");
     if (!content)
         return fail(why);
     hosted->m_compiled = std::move(*compiled);

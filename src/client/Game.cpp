@@ -248,15 +248,12 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
     m_wedge = m_renderer.createMesh(render::makeWedge());
     m_cylinder = m_renderer.createMesh(render::makeCylinder());
     m_sphere = m_renderer.createMesh(render::makeSphere());
-    for (const auto& [id, chassis] : m_defs.chassis) {
-        auto model = render::loadModel(m_renderer, m_dataDir / chassis.model, error);
-        if (!model)
+    // The tank kit, from our own data (a server's differing models replace them online).
+    for (const std::string& name : m_defs.visuals.modelNames())
+        if (propModel(name).nodes.empty()) {
+            *error = "tank model '" + name + "' failed to load";
             return false;
-        TankVisual visual{std::move(*model)};
-        visual.turretNode = visual.model.findNode("turret");
-        visual.barrelNode = visual.model.findNode("barrel");
-        m_tankVisuals.emplace(id, std::move(visual));
-    }
+        }
 
     // Settings: the name, recent servers, crosshair and last offline game.
     {
@@ -367,6 +364,7 @@ void Game::dropGame()
     m_session.reset();
     m_transport.reset();
     m_content.reset();
+    m_modelKeys.clear();
     m_world.reset();
     m_offlineTankId = 0;
     m_prevTanks.clear();
@@ -669,8 +667,10 @@ bool Game::enterRoom(std::string* error)
 {
     // Fetch what the manifest lists, then join.
     m_content.reset();
+    m_modelKeys.clear();
     if (!fetchContent(error))
         return false;
+    m_modelKeys.clear(); // anything drawn while it downloaded
     const net::Welcome& welcome = m_session->welcome();
     std::optional<sim::CompiledMap> map;
     if (m_content) {
@@ -794,6 +794,7 @@ bool Game::fetchContent(std::string* error)
         return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     };
     m_content = std::make_unique<game::ContentDownload>(welcome.manifest, local, m_cache.get());
+    m_modelKeys.clear(); // models by name now come from this manifest
     const auto request = m_content->begin();
     if (!request) {
         *error = "bad content from the server: " + m_content->error();
@@ -2024,30 +2025,69 @@ std::optional<glm::vec2> Game::project(const glm::vec3& p) const
 
 const render::Model& Game::propModel(const std::string& name)
 {
-    if (const auto it = m_propModels.find(name); it != m_propModels.end())
-        return it->second;
-    std::string error;
-    // Online, props come from the server's manifest (our data or a download); offline from our data.
+    if (const auto key = m_modelKeys.find(name); key != m_modelKeys.end())
+        return m_propModels[key->second];
+    // Online, models come from the server's manifest (our data or a download); offline from our data.
     const std::vector<std::uint8_t>* bytes = m_content ? m_content->model(name) : nullptr;
-    auto model = bytes ? render::loadModel(m_renderer, *bytes, "model '" + name + "'", &error)
-                       : render::loadModel(m_renderer, sim::modelFile(m_dataDir / "models", name), &error);
+    std::vector<std::uint8_t> local;
+    if (!bytes) {
+        std::ifstream in(sim::modelFile(m_dataDir / "models", name), std::ios::binary);
+        local.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        bytes = &local;
+    }
+    const std::string key = bytes->empty() ? "missing:" + name : hashBytes(*bytes).toHex();
+    m_modelKeys[name] = key;
+    if (const auto it = m_propModels.find(key); it != m_propModels.end())
+        return it->second;
+    std::string error = "no such file";
+    auto model = bytes->empty() ? std::nullopt : render::loadModel(m_renderer, *bytes, "model '" + name + "'", &error);
     if (!model)
-        TG_WARN("prop model '{}': {}", name, error);
-    return m_propModels.emplace(name, model ? std::move(*model) : render::Model{}).first->second;
+        TG_WARN("model '{}': {}", name, error);
+    return m_propModels.emplace(key, model ? std::move(*model) : render::Model{}).first->second;
 }
 
 void Game::drawTank(const sim::Tank& t)
 {
-    const auto visual = m_tankVisuals.find(t.chassis->id);
-    if (visual == m_tankVisuals.end())
+    // Assembled from the loadout (sim/Visuals.h): the hull, its turret turned
+    // to the aim, and each part on its mount, riding the hull, turret or barrel.
+    const sim::TankLook look = sim::assembleTank(m_defs.visuals, t.loadout);
+    if (!look.chassis)
         return;
+    const sim::ChassisVisual& kit = *look.chassis;
+    const render::Model& hull = propModel(kit.hull);
+    const bool teams = teamCount() > 1;
+    const glm::vec4 color = teams ? glm::vec4(teamColor(t.team), 1.0f) : glm::vec4(1.0f);
+    const float teamMask = teams ? 1.0f : 0.0f;
+    const glm::vec3 up(0, 1, 0), right(1, 0, 0);
+
     glm::mat4 root = glm::translate(glm::mat4(1.0f), t.position);
-    root = glm::rotate(root, t.hullYaw, glm::vec3(0, 1, 0));
-    const render::NodePose poses[] = {
-        {visual->second.turretNode, glm::rotate(glm::mat4(1.0f), t.aimYaw - t.hullYaw, glm::vec3(0, 1, 0))},
-        {visual->second.barrelNode, glm::rotate(glm::mat4(1.0f), -t.aimPitch, glm::vec3(1, 0, 0))},
-    };
-    render::drawModel(m_renderer, visual->second.model, root, poses, teamTint(t.team, teamCount()));
+    root = glm::rotate(root, t.hullYaw + glm::radians(kit.yaw), up);
+    root = glm::scale(root, glm::vec3(kit.scale));
+    // Kit space faces -Z, so raising the barrel is a positive turn about +X.
+    const float turn = t.aimYaw - t.hullYaw;
+    const glm::mat4 turret = glm::rotate(glm::translate(glm::mat4(1.0f), kit.turretPivot), turn, up);
+    const glm::mat4 barrel =
+        glm::rotate(glm::translate(turret, kit.barrelPivot - kit.turretPivot), t.aimPitch, right);
+
+    // The hull's own turret is drawn straight ahead whatever way it was modelled.
+    std::vector<render::NodePose> poses;
+    if (const int node = hull.findNode("turret"); node >= 0) {
+        const glm::mat4& local = hull.nodes[static_cast<std::size_t>(node)].local;
+        const float rest = std::atan2(local[2][0], local[2][2]);
+        poses.push_back({node, glm::rotate(glm::mat4(1.0f), turn - rest, up)});
+    }
+    if (const int node = hull.findNode("barrel"); node >= 0) {
+        const glm::vec3 axis = glm::transpose(glm::mat3(hull.nodes[static_cast<std::size_t>(node)].local)) * right;
+        poses.push_back({node, glm::rotate(glm::mat4(1.0f), t.aimPitch, axis), look.hideBarrel});
+    }
+    render::drawModel(m_renderer, hull, root, poses, color, teamMask);
+    for (const sim::TankPart& part : look.parts) {
+        const glm::mat4& frame = part.node == sim::MountNode::Turret   ? turret
+                                 : part.node == sim::MountNode::Barrel ? barrel
+                                                                       : glm::mat4(1.0f);
+        const glm::mat4 m = glm::scale(glm::translate(root * frame, part.offset), glm::vec3(part.scale));
+        render::drawModel(m_renderer, propModel(part.model), m, {}, color, teamMask);
+    }
 
     const glm::vec3 size = t.chassis->hitbox;
     const glm::vec3 center = t.hitbox().center();

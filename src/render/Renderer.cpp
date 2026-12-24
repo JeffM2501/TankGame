@@ -43,7 +43,7 @@ struct FrameUniforms {
 struct MaterialUniforms {
     glm::vec4 baseColor;
     glm::vec4 emissive; // rgb, w: normal scale
-    glm::vec4 params;   // x: metallic, y: roughness, z: occlusion strength
+    glm::vec4 params;   // x: metallic, y: roughness, z: occlusion strength, w: team paint
 };
 
 struct TonemapUniforms {
@@ -649,12 +649,12 @@ void Renderer::bindMaterial(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, 
     };
     SDL_BindGPUFragmentSamplers(pass, 0, bindings, kMaterialSamplers);
     const MaterialUniforms u{m.baseColor, glm::vec4(m.emissive, m.normalScale),
-                             glm::vec4(m.metallic, m.roughness, m.occlusionStrength, 0.0f)};
+                             glm::vec4(m.metallic, m.roughness, m.occlusionStrength, m.teamPaint)};
     SDL_PushGPUFragmentUniformData(cmd, 1, &u, sizeof(u));
 }
 
 void Renderer::drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& color, Material material,
-                        float gridCellSize, MaterialId surface)
+                        float gridCellSize, MaterialId surface, float teamMask)
 {
     if (mesh >= m_meshes.size())
         return;
@@ -662,9 +662,9 @@ void Renderer::drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& co
         surface = kDefaultMaterial;
     // A see-through material (base colour alpha below 1) is drawn with the transparent ones.
     if (color.a < 1.0f || m_materials[surface].baseColor.a < 1.0f)
-        m_transparent.push_back({mesh, model, color, material, gridCellSize, surface});
+        m_transparent.push_back({mesh, model, color, material, gridCellSize, surface, teamMask});
     else
-        m_draws.push_back({mesh, model, color, material, gridCellSize, surface});
+        m_draws.push_back({mesh, model, color, material, gridCellSize, surface, teamMask});
 }
 
 void Renderer::drawRect(glm::vec2 minPx, glm::vec2 maxPx, const glm::vec4& color)
@@ -893,7 +893,7 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
     m_instances.clear();
     std::vector<Batch> opaque, transparent, overlay;
     auto instanceOf = [](const DrawItem& d) {
-        return Instance{d.model, d.color, glm::vec4(static_cast<float>(d.material), d.gridCellSize, 0.0f, 0.0f)};
+        return Instance{d.model, d.color, glm::vec4(static_cast<float>(d.material), d.gridCellSize, d.teamMask, 0.0f)};
     };
     std::stable_sort(m_draws.begin(), m_draws.end(), [](const DrawItem& a, const DrawItem& b) {
         return a.surface != b.surface ? a.surface < b.surface : a.mesh < b.mesh;

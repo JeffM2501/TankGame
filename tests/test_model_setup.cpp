@@ -217,7 +217,8 @@ TEST_CASE("The manifest lists sidecars, and they travel with their models")
 
 TEST_CASE("Chassis take the turret pivot and muzzle from their model's sidecar")
 {
-    // A copy of the defs and mode scripts, with a sidecar beside the medium tank.
+    // A copy of the defs and mode scripts, with a sidecar beside the medium tank's hull.
+    // Hull sidecars are in kit space, which faces -Z (defs/visuals.json turns it to +Z).
     Scratch s("tankgame_chassis_setup");
     std::filesystem::copy(dataDir() / "defs", s.root / "defs", std::filesystem::copy_options::recursive);
     std::filesystem::copy(dataDir() / "scripts", s.root / "scripts", std::filesystem::copy_options::recursive);
@@ -225,26 +226,30 @@ TEST_CASE("Chassis take the turret pivot and muzzle from their model's sidecar")
     {
         const auto plain = loadDefs(s.root, &error);
         REQUIRE_MESSAGE(plain, error);
-        CHECK(plain->chassis.at("medium").turretPivot == defs().chassis.at("medium").turretPivot);
+        CHECK(plain->chassis.at("medium").turretPivot == glm::vec3(0.0f, 1.4f, 0.0f)); // chassis.json's
         CHECK(plain->setupFiles.empty());
     }
+    const auto sidecar = s.root / "models" / "tanks" / "tank_medium_camo.model.json";
+    std::filesystem::create_directories(sidecar.parent_path());
     ModelSetup setup;
-    setup.points = {{"muzzle", {0.0f, 1.5f, 3.0f}}, {"turret", {0.0f, 1.5f, 0.0f}}};
-    s.write(s.root / "models" / "tank_medium.model.json", modelSetupJson(setup));
+    setup.points = {{"muzzle", {0.0f, 1.5f, -3.0f}}, {"turret", {0.0f, 1.5f, 0.0f}}};
+    s.write(sidecar, modelSetupJson(setup));
     const auto withSetup = loadDefs(s.root, &error);
     REQUIRE_MESSAGE(withSetup, error);
     const ChassisDef& medium = withSetup->chassis.at("medium");
-    CHECK(medium.turretPivot == glm::vec3(0.0f, 1.5f, 0.0f));
+    CHECK(medium.turretPivot.x == doctest::Approx(0.0f));
+    CHECK(medium.turretPivot.y == doctest::Approx(1.5f));
+    CHECK(medium.turretPivot.z == doctest::Approx(0.0f));
     CHECK(medium.muzzleLength == doctest::Approx(3.0f));
-    CHECK(withSetup->chassis.at("light").turretPivot == defs().chassis.at("light").turretPivot);
+    CHECK(withSetup->chassis.at("light").turretPivot == glm::vec3(0.0f, 1.15f, 0.0f));
     REQUIRE(withSetup->setupFiles.size() == 1);
-    CHECK(withSetup->setupFiles[0] == std::filesystem::path("models/tank_medium.model.json"));
+    CHECK(withSetup->setupFiles[0] == std::filesystem::path("models/tanks/tank_medium_camo.model.json"));
 
     // A muzzle without a turret pivot is an error, as is a bad sidecar.
-    setup.points = {{"muzzle", {0.0f, 1.5f, 3.0f}}};
-    s.write(s.root / "models" / "tank_medium.model.json", modelSetupJson(setup));
+    setup.points = {{"muzzle", {0.0f, 1.5f, -3.0f}}};
+    s.write(sidecar, modelSetupJson(setup));
     CHECK_FALSE(loadDefs(s.root, &error));
     CHECK(error.find("turret") != std::string::npos);
-    std::ofstream(s.root / "models" / "tank_medium.model.json") << "{ \"points\": [] }";
+    std::ofstream(sidecar) << "{ \"points\": [] }";
     CHECK_FALSE(loadDefs(s.root, &error));
 }

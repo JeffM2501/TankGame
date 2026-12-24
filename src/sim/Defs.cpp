@@ -2,6 +2,7 @@
 
 #include "core/Json.h"
 #include "script/Program.h"
+#include "sim/Map.h"
 #include "sim/ModelSetup.h"
 
 #include <glm/geometric.hpp>
@@ -16,10 +17,12 @@ Defs& Defs::operator=(const Defs& other)
 {
     if (this != &other) {
         chassis = other.chassis;
+        setupFiles = other.setupFiles;
         weapons = other.weapons;
         accessories = other.accessories;
         defaultLoadouts = other.defaultLoadouts;
         presets = other.presets;
+        visuals = other.visuals;
         movement = other.movement;
         pickups = other.pickups;
         match = other.match;
@@ -149,7 +152,6 @@ ChassisDef parseChassis(const std::string& id, const Json& j)
     d.collisionRadius = j.at("collisionRadius").get<float>();
     d.turretPivot = jsonGetOr(j, "turretPivot", d.turretPivot); // the model's sidecar may set these (loadDefs)
     d.muzzleLength = jsonGetOr(j, "muzzleLength", d.muzzleLength);
-    d.model = jsonGetOr<std::string>(j, "model", "");
     return d;
 }
 
@@ -259,6 +261,67 @@ Loadout parseLoadout(const Json& j, std::string chassis)
     return l;
 }
 
+TankVisuals parseVisuals(const Json& j, std::string& current)
+{
+    TankVisuals v;
+    auto modelName = [](const Json& e, const char* key) {
+        std::string name = e.at(key).get<std::string>();
+        if (!isValidPrefabName(name))
+            throw std::runtime_error(std::string("invalid ") + key + " '" + name + "'");
+        return name;
+    };
+    for (const auto& [name, e] : j.at("mounts").items()) {
+        current = "visuals: mount '" + name + "'";
+        if (!isValidPointName(name))
+            throw std::runtime_error("invalid point name");
+        MountDef m;
+        const std::string node = e.at("node").get<std::string>();
+        m.node = node == "hull"     ? MountNode::Hull
+                 : node == "turret" ? MountNode::Turret
+                 : node == "barrel" ? MountNode::Barrel
+                                    : throw std::runtime_error("node must be hull, turret or barrel");
+        m.scale = jsonGetOr(e, "scale", m.scale);
+        if (!(m.scale > 0.0f))
+            throw std::runtime_error("scale must be positive");
+        v.mounts.emplace(name, m);
+    }
+    for (const char* weapon : {"main", "alt"})
+        if (!v.mounts.contains(weapon))
+            throw std::runtime_error(std::string("visuals: no \"") + weapon + "\" mount");
+    for (const auto& [id, e] : j.at("chassis").items()) {
+        current = "visuals: chassis '" + id + "'";
+        ChassisVisual c;
+        c.hull = modelName(e, "hull");
+        c.scale = jsonGetOr(e, "scale", c.scale);
+        c.yaw = jsonGetOr(e, "yaw", c.yaw);
+        if (!(c.scale > 0.0f))
+            throw std::runtime_error("scale must be positive");
+        v.chassis.emplace(id, std::move(c));
+    }
+    auto parts = [&](const char* group, std::map<std::string, PartVisual>& out, bool accessory) {
+        for (const auto& [id, e] : j.at(group).items()) {
+            current = std::string("visuals: ") + group + " '" + id + "'";
+            PartVisual p;
+            p.model = modelName(e, "part");
+            p.scale = jsonGetOr(e, "scale", p.scale);
+            if (!(p.scale > 0.0f))
+                throw std::runtime_error("scale must be positive");
+            if (accessory) {
+                p.mounts = e.at("mounts").get<std::vector<std::string>>();
+                if (p.mounts.empty())
+                    throw std::runtime_error("no mounts");
+                for (const std::string& m : p.mounts)
+                    if (!v.mounts.contains(m) || m == "main" || m == "alt")
+                        throw std::runtime_error("unknown mount '" + m + "'");
+            }
+            out.emplace(id, std::move(p));
+        }
+    };
+    parts("weapons", v.weapons, false);
+    parts("accessories", v.accessories, true);
+    return v;
+}
+
 } // namespace
 
 const std::vector<std::filesystem::path>& defsFiles()
@@ -266,6 +329,7 @@ const std::vector<std::filesystem::path>& defsFiles()
     static const std::vector<std::filesystem::path> files = {
         "defs/chassis.json", "defs/weapons.json",  "defs/accessories.json",
         "defs/loadouts.json", "defs/movement.json", "defs/modes.json",
+        "defs/visuals.json",
     };
     return files;
 }
@@ -329,18 +393,25 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
     const Json& loadoutsJson = files[3];
     const Json& movementJson = files[4];
     const Json& modesJson = files[5];
+    const Json& visualsJson = files[6];
 
     Defs defs;
     std::string current;
     try {
+        defs.visuals = parseVisuals(visualsJson, current);
         for (const auto& [id, j] : chassisJson.at("chassis").items()) {
             current = "chassis '" + id + "'";
             ChassisDef chassis = parseChassis(id, j);
+            const auto visual = defs.visuals.chassis.find(id);
+            if (visual == defs.visuals.chassis.end())
+                throw std::runtime_error("no visual (defs/visuals.json)");
+            ChassisVisual& look = visual->second;
+            chassis.model = "models/" + look.hull + ".glb";
             // The turret pivot and muzzle: from the model's sidecar points, else the JSON.
             const ModelPoint* turret = nullptr;
             const ModelPoint* muzzle = nullptr;
             std::optional<ModelSetup> setup;
-            if (!chassis.model.empty()) {
+            {
                 std::string why;
                 setup = loadModelSetup(dataDir / chassis.model, &why);
                 if (!setup)
@@ -352,18 +423,26 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
                 turret = setup->findPoint("turret");
                 muzzle = setup->findPoint("muzzle");
             }
+            // The mount points, in kit space (a mount the sidecar lacks holds no part).
+            for (const auto& [mount, def] : defs.visuals.mounts)
+                if (const ModelPoint* p = setup->findPoint(mount))
+                    look.points[mount] = p->position;
             if (turret)
-                chassis.turretPivot = turret->position;
+                chassis.turretPivot = look.toTank(turret->position);
             else if (!j.contains("turretPivot"))
                 throw std::runtime_error("no turretPivot (nor a \"turret\" point in its model's sidecar)");
             if (muzzle && turret)
-                chassis.muzzleLength = glm::length(muzzle->position - turret->position);
+                chassis.muzzleLength = glm::length(look.toTank(muzzle->position) - look.toTank(turret->position));
             else if (muzzle)
                 throw std::runtime_error("its model's sidecar has a \"muzzle\" point but no \"turret\" point");
             else if (!j.contains("muzzleLength"))
                 throw std::runtime_error("no muzzleLength (nor \"turret\" and \"muzzle\" points in its model's sidecar)");
             if (!(chassis.muzzleLength > 0.0f) || chassis.muzzleLength > 20.0f)
                 throw std::runtime_error("the muzzle must be 0-20 m from the turret pivot");
+            // The pivots the turret turns and the main weapon pitches about, in kit space.
+            look.turretPivot = look.toKit(chassis.turretPivot);
+            const auto main = look.points.find("main");
+            look.barrelPivot = main != look.points.end() ? main->second : look.turretPivot;
             defs.chassis.emplace(id, std::move(chassis));
         }
         for (const auto& [id, j] : weaponsJson.at("weapons").items()) {
@@ -439,6 +518,22 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
     for (const auto& [id, p] : defs.presets)
         if (auto e = validateLoadout(defs, p.loadout); !e.empty())
             return fail("preset '" + id + "': " + e);
+    // Every weapon and accessory has a look, and every look is for one.
+    for (const auto& [id, w] : defs.weapons)
+        if (!defs.visuals.weapons.contains(id))
+            return fail("weapon '" + id + "' has no visual (defs/visuals.json)");
+    for (const auto& [id, a] : defs.accessories)
+        if (!defs.visuals.accessories.contains(id))
+            return fail("accessory '" + id + "' has no visual (defs/visuals.json)");
+    for (const auto& [id, v] : defs.visuals.chassis)
+        if (!defs.chassis.contains(id))
+            return fail("visuals: unknown chassis '" + id + "'");
+    for (const auto& [id, v] : defs.visuals.weapons)
+        if (!defs.weapons.contains(id))
+            return fail("visuals: unknown weapon '" + id + "'");
+    for (const auto& [id, v] : defs.visuals.accessories)
+        if (!defs.accessories.contains(id))
+            return fail("visuals: unknown accessory '" + id + "'");
     for (const auto& [id, a] : defs.accessories)
         if (a.effect == AccessoryEffect::Drone && !defs.findWeapon(a.weapon))
             return fail("accessory '" + id + "': unknown weapon '" + a.weapon + "'");

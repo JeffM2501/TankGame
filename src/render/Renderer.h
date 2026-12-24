@@ -73,6 +73,9 @@ struct PbrMaterial {
     TextureId normalTexture = kInvalidTexture;
     TextureId occlusionTexture = kInvalidTexture; // R
     TextureId emissiveTexture = kInvalidTexture;
+    // How much a team colour repaints it (drawMesh's teamMask): 0-1, or below
+    // 0 to follow its metallic texture (painted where it isn't metal).
+    float teamPaint = 0.0f;
 };
 
 using MaterialId = std::uint32_t;
@@ -122,9 +125,12 @@ public:
     [[nodiscard]] glm::ivec2 pixelSize() const;
 
     // Queue draws for this frame. Colours with alpha < 1 are drawn after the
-    // opaque ones, blended, back to front, without writing depth.
+    // opaque ones, blended, back to front, without writing depth. With
+    // teamMask > 0, color.rgb is a team colour rather than a multiplier: it
+    // recolours the material's painted areas (PbrMaterial::teamPaint) at their
+    // own brightness and leaves the rest alone; teamMask is how far.
     void drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& color, Material material = Material::Lit,
-                  float gridCellSize = 2.0f, MaterialId surface = kDefaultMaterial);
+                  float gridCellSize = 2.0f, MaterialId surface = kDefaultMaterial, float teamMask = 0.0f);
     // Screen-space rectangle in pixels (origin top-left).
     void drawRect(glm::vec2 minPx, glm::vec2 maxPx, const glm::vec4& color);
     // Screen-space parallelogram: corners origin, origin + u, origin + u + v, origin + v.
@@ -177,7 +183,7 @@ private:
     struct Instance {
         glm::mat4 model;
         glm::vec4 color;
-        glm::vec4 params; // x: shading, y: grid cell size
+        glm::vec4 params; // x: shading, y: grid cell size, z: team mask
     };
     struct DrawItem {
         MeshId mesh;
@@ -186,6 +192,7 @@ private:
         Material material;
         float gridCellSize;
         MaterialId surface;
+        float teamMask;
     };
     struct RectItem {
         glm::vec2 origin;

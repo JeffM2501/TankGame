@@ -3,6 +3,8 @@
 // Data-driven gameplay definitions loaded from data/defs/*.json.
 // Numbers are first drafts, meant to be tuned in playtests.
 
+#include "sim/Visuals.h"
+
 #include <glm/vec3.hpp>
 
 #include <array>
@@ -36,10 +38,11 @@ struct ChassisDef {
     float collisionRadius = 1.8f;          // movement collider (cylinder)
     // Relative to the hull origin (bottom centre), and from the pivot to the
     // barrel tip: the model's sidecar "turret" and "muzzle" points when it has
-    // them (sim/ModelSetup.h), else chassis.json's turretPivot and muzzleLength.
+    // them (sim/ModelSetup.h, turned into the tank's space by its visual), else
+    // chassis.json's turretPivot and muzzleLength.
     glm::vec3 turretPivot{0.0f, 1.4f, 0.0f};
     float muzzleLength = 2.6f;
-    std::string model;                     // path relative to data/
+    std::string model;                     // path relative to data/: its visual's hull
 };
 
 enum class WeaponType : std::uint8_t { Projectile, Hitscan, Shield, Area };
@@ -188,6 +191,7 @@ struct Defs {
     std::vector<const AccessoryDef*> accessoryList; // by AccessoryDef::index
     std::map<std::string, Loadout> defaultLoadouts; // by chassis id
     std::map<std::string, LoadoutPreset> presets;
+    TankVisuals visuals; // defs/visuals.json
     MovementDef movement;
     PickupRules pickups;
     MatchRules match;
@@ -215,7 +219,7 @@ struct Defs {
 // slots, no duplicates. Returns an empty string if valid, else the reason.
 std::string validateLoadout(const Defs& defs, const Loadout& loadout);
 
-// Loads defs/{chassis,weapons,accessories,loadouts,movement,modes}.json from dataDir.
+// Loads defs/{chassis,weapons,accessories,loadouts,movement,modes,visuals}.json from dataDir.
 std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* error = nullptr);
 
 // The files loadDefs reads, relative to dataDir (for content hashing).

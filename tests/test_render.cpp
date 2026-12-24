@@ -211,15 +211,18 @@ TEST_CASE("Models without textures keep their factors")
             }
         CHECK(drawn);
     }
-    SUBCASE("The shipped tanks, from bytes")
+    SUBCASE("The shipped hulls, from bytes: baked textures embedded")
     {
-        for (const char* name : {"tank_light", "tank_medium", "tank_heavy"}) {
+        for (const char* name : {"tank_light_4x4", "tank_medium_camo", "tank_heavy_b50"}) {
             CAPTURE(name);
-            const auto bytes = readBytes(dataDir() / "models" / (std::string(name) + ".glb"));
+            const auto bytes = readBytes(dataDir() / "models" / "tanks" / (std::string(name) + ".glb"));
             const auto model = readModel(bytes, name, &error);
             REQUIRE_MESSAGE(model, error);
             CHECK(model->warnings.empty());
-            CHECK(model->images.empty());
+            CHECK(model->images.size() == 3); // base colour, normal, metallic-roughness
+            REQUIRE(model->materials.size() == 1);
+            CHECK(model->materials[0].baseColorImage >= 0);
+            CHECK(model->materials[0].normalImage >= 0);
         }
     }
     SUBCASE("An image that isn't a PNG falls back to the factors")

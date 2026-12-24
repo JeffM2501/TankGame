@@ -1,10 +1,10 @@
 #pragma once
 
-// Content by hash. A server room offers a package: the compiled map and the
-// model files it places, announced as a manifest in the Welcome. A client
-// takes each entry from its own data folder when the hash matches, then from
-// its cache, and downloads the rest from the server, checking sizes and
-// hashes; downloads go into the cache for next time.
+// Content by hash. A server room offers a package: the compiled map, the
+// model files it places and the tank kit's models, announced as a manifest in
+// the Welcome. A client takes each entry from its own data folder when the
+// hash matches, then from its cache, and downloads the rest from the server,
+// checking sizes and hashes; downloads go into the cache for next time.
 
 #include "core/Hash.h"
 #include "net/Messages.h"
@@ -29,9 +29,12 @@ struct ContentPackage {
 };
 
 // The compiled map, named mapName, and the model files its manifest lists,
-// read from modelDir and checked against the manifest.
+// read from modelDir and checked against the manifest; then the tank models
+// (sim::TankVisuals::modelNames) from tankModelDir, those the map doesn't already list.
 std::optional<ContentPackage> buildContentPackage(const sim::CompiledMap& map, const std::string& mapName,
-                                                  const std::filesystem::path& modelDir, std::string* error = nullptr);
+                                                  const std::filesystem::path& modelDir, std::string* error = nullptr,
+                                                  std::span<const std::string> tankModels = {},
+                                                  const std::filesystem::path& tankModelDir = {});
 
 // Checks a manifest a server sent: entry 0 and only entry 0 is the map, valid
 // names, no duplicates, sizes within the limits. Returns an empty string or why not.

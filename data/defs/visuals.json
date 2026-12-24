@@ -1,0 +1,61 @@
+// How tanks look: each chassis's hull, each weapon's and accessory's kit part,
+// and where the parts go (sim/Visuals.h). Models are named under data/models
+// without ".glb". Kit models face -Z, so a hull's "yaw" (default 180) turns it
+// to face the tank's +Z; "scale" sizes the hull and everything on it.
+//
+// Mount points are named points in each hull's sidecar (tanks/*.model.json,
+// editable in the editor's model inspector), in kit space with the turret
+// straight. "mounts" says which node each rides on: the hull, the turret (it
+// turns with the aim) or the barrel (it also pitches). The main weapon goes on
+// "main" and replaces the hull's own barrel; the alt weapon goes on "alt";
+// each accessory takes the first of its mounts still free.
+{
+  "chassis": {
+    "light":  { "hull": "tanks/tank_light_4x4", "scale": 0.85 },
+    "medium": { "hull": "tanks/tank_medium_camo" },
+    "heavy":  { "hull": "tanks/tank_heavy_b50" }
+  },
+  "mounts": {
+    "main":         { "node": "barrel" },
+    "alt":          { "node": "turret", "scale": 0.6 },
+    "turret_top":   { "node": "turret" },
+    "turret_back":  { "node": "turret" },
+    "turret_left":  { "node": "turret", "scale": 0.8 },
+    "turret_right": { "node": "turret", "scale": 0.8 },
+    "front":        { "node": "hull" },
+    "rear":         { "node": "hull" },
+    "deck":         { "node": "hull" }
+  },
+  "weapons": {
+    "cannon":       { "part": "weapons/wpn_cannon_ribbed" },
+    "mortar":       { "part": "weapons/wpn_howitzer_mortar" },
+    "heavygrenade": { "part": "weapons/turret_mortar", "scale": 0.6 },
+    "laser":        { "part": "weapons/wpn_plasma_coil" },
+    "repairbeam":   { "part": "weapons/wpn_plasma_coil" },
+    "machinegun":   { "part": "weapons/wpn_minigun" },
+    "chaingun":     { "part": "weapons/wpn_minigun" },
+    "shotgun":      { "part": "weapons/wpn_twinflak" },
+    "blaster":      { "part": "weapons/wpn_lance" },
+    "designator":   { "part": "weapons/wpn_lance" },
+    "repairfield":  { "part": "weapons/wpn_flamer" },
+    "grenade":      { "part": "weapons/wpn_railtriple" },
+    "rockets":      { "part": "accessories/acc_aux_missile" },
+    "missiles":     { "part": "accessories/acc_aux_missile" },
+    "dirshield":    { "part": "accessories/acc_shield_projector" }
+  },
+  "accessories": {
+    "motors":          { "part": "accessories/acc_exhaust_quad",     "mounts": ["rear", "deck"] },
+    "generator":       { "part": "accessories/acc_fuel_drums",       "mounts": ["deck", "rear"] },
+    "capacitor":       { "part": "accessories/acc_smoke_bank",       "mounts": ["turret_left", "turret_right"] },
+    "armor":           { "part": "accessories/acc_dozer_blade",      "mounts": ["front"] },
+    "ammorack":        { "part": "accessories/acc_ammo_rack",        "mounts": ["deck", "rear", "turret_back"] },
+    "scavenger":       { "part": "accessories/acc_jerry_rack",       "mounts": ["turret_back", "rear", "deck"] },
+    "shieldprojector": { "part": "accessories/acc_shield_projector", "mounts": ["turret_top", "turret_back"] },
+    "turbo":           { "part": "accessories/acc_turbo_jumpjets",   "mounts": ["rear", "deck"] },
+    "jumpjets":        { "part": "accessories/acc_turbo_jumpjets",   "mounts": ["rear", "deck"] },
+    "sensors":         { "part": "accessories/acc_sensors_radar",    "mounts": ["turret_back", "turret_top"] },
+    "zoom":            { "part": "accessories/acc_sensors_radar",    "mounts": ["turret_back", "turret_top"] },
+    "jamming":         { "part": "accessories/acc_jamming_aps",      "mounts": ["turret_top", "turret_back"] },
+    "droneturret":     { "part": "weapons/turret_droneturret",       "mounts": ["deck", "rear"] }
+  }
+}

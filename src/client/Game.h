@@ -86,11 +86,6 @@ public:
     [[nodiscard]] std::string statusText() const;
 
 private:
-    struct TankVisual {
-        render::Model model;
-        int turretNode = -1;
-        int barrelNode = -1;
-    };
     struct Effect {
         enum class Kind { Flash, Sphere, Beam } kind = Kind::Flash;
         glm::vec3 position{0.0f};
@@ -184,10 +179,13 @@ private:
     render::MeshId m_cylinder = render::kInvalidMesh;
     render::MeshId m_sphere = render::kInvalidMesh;
     render::MeshId m_ground = render::kInvalidMesh;
-    std::map<std::string, TankVisual> m_tankVisuals; // by chassis id
-    // Map props, loaded the first time they are drawn; an empty model if the
-    // file failed to load (logged once).
+    // Models (map props and the tank kit) by content hash, loaded the first
+    // time they are drawn; an empty model if the file failed to load (logged
+    // once). Online they come from the server's manifest, so two servers'
+    // versions of a model don't mix; m_modelKeys maps names to hashes and is
+    // cleared whenever the content changes.
     std::map<std::string, render::Model> m_propModels;
+    std::map<std::string, std::string> m_modelKeys;
 
     sim::Defs m_defs;
     FixedTimestep m_clock{60.0};

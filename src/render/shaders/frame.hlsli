@@ -51,7 +51,7 @@ struct VSInput
     float4 model2 : TEXCOORD6;
     float4 model3 : TEXCOORD7;
     float4 color : TEXCOORD8;   // display rgb + alpha
-    float4 params : TEXCOORD9;  // x: shading (0 lit, 1 grid, 2 unlit), y: grid cell size (m)
+    float4 params : TEXCOORD9;  // x: shading (0 lit, 1 grid, 2 unlit), y: grid cell size (m), z: team mask
 };
 
 float4 instanceWorld(VSInput input)

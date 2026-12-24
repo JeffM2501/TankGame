@@ -1473,6 +1473,28 @@ Linux tarball; servers stay on Docker (`docs/OPERATIONS.md`).
    channel. Content downloads and hashes carry the new models. Tests: every
    chassis, weapon and accessory has a visual; assembly picks the right
    parts and mounts; the manifest includes them.
+   *Done:* 24 kit files (9.1 MB) in `data/models/{tanks,weapons,accessories}`:
+   the light_4x4, medium_camo and heavy_b50 baked hulls, the ten weapons and
+   eleven accessories (not the spare wheel, the alternate hulls, the
+   mobility parts or the loose textures); the placeholder tanks are gone.
+   `defs/visuals.json` (a defs file, so in the content hash) names each
+   chassis's hull (with a yaw, as the kit faces -Z, and a scale: the light
+   hull is drawn at 0.85 to fit its hitbox), each weapon's and accessory's
+   part, and the mounts (which node each rides on, and a size). Hull sidecars
+   (`tanks/*.model.json`) hold the mount points: main, alt, turret_top,
+   turret_back, turret_left, turret_right, front, rear and deck, plus
+   "turret", which sets the chassis's turret pivot. No "muzzle" point: the
+   kit's barrels would push shots a metre further out and through thin
+   cover, so muzzle lengths stay chassis.json's. `sim/Visuals`
+   `assembleTank` puts the main weapon on "main" (it replaces the hull's own
+   barrel), the alt on "alt", and each accessory on the first of its mounts
+   still free. The client draws the hull with its turret turned straight to
+   the aim (the baked turrets are modelled a few degrees off) and each part
+   on its node. The kit has no mask channel, so team colours repaint the
+   armour: where a baked hull's metallic map says paint, and the kit parts'
+   materials named "Armor_*"; free-for-all keeps the kit's own colours.
+   Servers list the kit's models in the content manifest; clients key
+   loaded models by hash, so two servers' versions don't mix.
 4. **Post-processing and effects**: bloom; FXAA; SSAO; short-lived point
    lights from muzzle flashes, explosions and burning wrecks (a capped
    list); hit decals (a pool that fades); each with a switch, and the

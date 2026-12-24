@@ -25,7 +25,7 @@ cbuffer FSMaterial : register(b1, space3)
 {
     float4 u_baseColor;
     float4 u_emissive; // rgb, w: normal scale
-    float4 u_material; // x: metallic, y: roughness, z: occlusion strength
+    float4 u_material; // x: metallic, y: roughness, z: occlusion strength, w: team paint (<0: where not metal)
 };
 
 Texture2D<float4> t_baseColor : register(t0, space2);
@@ -141,11 +141,24 @@ float3 gridMaterial(float3 base, float3 worldPos, float3 n, float cellSize)
 float4 PSMain(VSOutput input) : SV_Target
 {
     const float shading = input.params.x;
+    const float teamMask = input.params.z;
     float4 base = float4(srgbToLinear(input.color.rgb), input.color.a);
     if (shading > 1.5)
         return base; // unlit
 
-    base *= u_baseColor * t_baseColor.Sample(s_baseColor, input.uv);
+    if (teamMask > 0.0)
+    {
+        // The colour is a team's: it repaints the material's armour at its own
+        // brightness and leaves the rest (metal, optics, decals) alone.
+        float4 surface = u_baseColor * t_baseColor.Sample(s_baseColor, input.uv);
+        const float metal = t_metallicRoughness.Sample(s_metallicRoughness, input.uv).b * u_material.x;
+        const float paint = (u_material.w < 0.0 ? 1.0 - smoothstep(0.15, 0.5, metal) : u_material.w) * saturate(teamMask);
+        const float3 luma = float3(0.2126, 0.7152, 0.0722);
+        const float3 team = base.rgb * (dot(surface.rgb, luma) / max(dot(base.rgb, luma), 1e-4));
+        base = float4(lerp(surface.rgb, team, paint), surface.a * base.a);
+    }
+    else
+        base *= u_baseColor * t_baseColor.Sample(s_baseColor, input.uv);
 
     float3 n = normalize(input.normal);
     if (shading > 0.5)

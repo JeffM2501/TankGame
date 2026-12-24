@@ -41,6 +41,7 @@ struct Model {
 struct NodePose {
     int node = -1;
     glm::mat4 transform{1.0f}; // applied after the node's own local transform
+    bool hidden = false;       // the node's own meshes aren't drawn (its children still are)
 };
 
 std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& file, std::string* error);
@@ -49,8 +50,9 @@ std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& 
 std::optional<Model> loadModel(Renderer& renderer, std::span<const std::uint8_t> glb, const std::string& label,
                                std::string* error);
 
-// `tint` is a display colour multiplying every material's base colour.
+// `tint` is a display colour multiplying every material's base colour; with
+// teamMask > 0 its rgb is a team colour instead (Renderer::drawMesh).
 void drawModel(Renderer& renderer, const Model& model, const glm::mat4& root, std::span<const NodePose> poses = {},
-               const glm::vec4& tint = glm::vec4(1.0f));
+               const glm::vec4& tint = glm::vec4(1.0f), float teamMask = 0.0f);
 
 } // namespace tg::render
