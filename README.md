@@ -246,6 +246,7 @@ snapshot stats and the size of the last prediction correction.
 | Enter | Online: chat (`/help` lists the commands; Enter sends, Esc cancels) |
 | F8 / F10 | Online: room browser / back to the lobby |
 | F9 | Friends (signed in) |
+| P | Performance overlay: frame and GPU timings, draw calls |
 | Esc | Menu: resume, rooms, loadout, leave room, disconnect, quit (Esc again resumes) |
 
 A loadout change applies at once inside your spawn zone, otherwise at your next
@@ -263,11 +264,22 @@ is out), the clock, and your rank in free-for-all. The list at the top right sho
 every player's points, kills and deaths (the leaders and you, when there are more
 than 12 players).
 
-Sound effects are synthesized at start-up (placeholders: no sound files) and
-positioned from the camera: weapon sounds by weapon type, impacts, explosions,
-pickups, flag and match announcements, and your engine. `--no-sound` turns them off.
+Sound effects (`data/sounds/`, CC0 recordings listed in `LICENSES.md`) are
+positioned from the camera: weapons by type, impacts, explosions, pickups, flag and
+match announcements, menu clicks, and the engines of your tank and those nearby.
+The menu's Sound section sets the master, effects, engine and interface volumes.
+`--no-sound` turns them off. P shows the performance overlay (`--perf` starts with it).
 
 Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
+
+## Packages
+
+`python tools/package.py` packages a Release build (`build.bat release`, or
+`make -C build config=release`) into `dist/TankGame-<version>-<platform>-x64.zip`
+or `.tar.gz`: the programs, shaders, data, guides, a README for players and the
+third-party notices. `python tools/package.py check <archive>` unpacks it and
+checks it as a player would get it (libraries, tools, the client joining a server).
+[docs/RELEASE.md](docs/RELEASE.md) is the release checklist; [CHANGELOG.md](CHANGELOG.md) the changes.
 
 ## Data
 | Path | Contents |
@@ -295,6 +307,7 @@ Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
 | `src/server`, `src/client`, `src/editor` | Applications |
 | `src/edit` | The editor's documents (key order and unknown fields kept), undo and redo, the edits it makes (map, model setup and script graph), mapc's checks, scene and picking, camera |
 | `src/editor` | The editor's Dear ImGui panels (entities, Add, inspector, problems, log), its viewport (camera, ImGuizmo handles, placing), the model inspector, the node-graph editor for scripts and its debugger client |
+| `tools/package.py` | Release packages: the Windows zip and Linux tarball, and their checks (`tools/test_package.py`; see [docs/RELEASE.md](docs/RELEASE.md)) |
 | `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tools/scriptc` | Script checker (`scriptc`): checks, lists and draws node-graph scripts |
 | `tests/` | Unit tests |

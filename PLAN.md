@@ -1565,6 +1565,31 @@ Linux tarball; servers stay on Docker (`docs/OPERATIONS.md`).
    checklist (version, changelog, packages, Docker images, central service
    migrations). Tests: the package script's file list; the packaged client
    starts and joins a local server.
+   *Done:* `tools/package.py` packages a Release build into
+   `TankGame-<version>-windows-x64.zip` or `-linux-x64.tar.gz` (one folder:
+   the five programs, SDL, shaders, data, the editor and scripting guides,
+   a players' README, third-party notices with every licence text,
+   VERSION.txt with the commit) and a `.sha256` beside it. The version is
+   `core/Version.h`'s; a different `--version` is refused. Windows packages
+   carry the Visual C++ runtime beside the programs; Linux binaries are
+   stripped (19.9 MB, from 142.5) and need glibc 2.38 and GCC 13's
+   libstdc++ (Ubuntu 24.04 and later). `package.py check` unpacks a package
+   and checks it from a scratch folder: every library a binary imports is in
+   the package or the OS (the clean-machine check: PE imports and ELF
+   NEEDED read directly), mapc and scriptc check a shipped map and script,
+   the server reports the version, and the client joins it and plays 600
+   frames, all finding their data beside them. Both packages pass on this
+   machine (Windows 11; Linux under WSL2 with WSLg). CI packages and checks
+   each platform (without the client: no GPU) and keeps the archives for 14
+   days. `docs/RELEASE.md` is the checklist (version and protocol,
+   changelog, tests, packages, Windows Sandbox and a fresh Ubuntu VM, the
+   central service's migrations and images, publishing with checksums);
+   `CHANGELOG.md` starts with 0.0.1. Tests: `tools/test_package.py` (the
+   file list on both platforms, nothing from the build or the developer,
+   data equal to git's, leftovers skipped, executables and stripping, a
+   missing program, the version stamp, every licence in the notices,
+   archives, and the library readers). *Open:* the repository has no
+   LICENSE for TankGame itself (see docs/RELEASE.md).
 
 ### First milestone (decided): Desktop MVP
 Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accessories, and one hand-written JSON map. Desktop only, ENet only. ✅ done on Windows and Linux (WSL2 Ubuntu 24.04: builds warning-free with GCC 13, all tests pass, server and client run). Beyond Phases 0, 1, 2 and 4 it includes the three MVP game modes (free-for-all, team deathmatch, capture the flag with flags, team spawns, score and time limits, intermission and restart, a scoreboard and match bar), bots that play the objective, the `twin_bases` capture-the-flag map, and basic positional sound effects (synthesized placeholders on an SDL3 audio stream).
