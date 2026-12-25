@@ -281,6 +281,21 @@ third-party notices. `python tools/package.py check <archive>` unpacks it and
 checks it as a player would get it (libraries, tools, the client joining a server).
 [docs/RELEASE.md](docs/RELEASE.md) is the release checklist; [CHANGELOG.md](CHANGELOG.md) the changes.
 
+## Making content
+
+Step-by-step guides, each building a working example and checking it
+with the game's own tools:
+
+| Guide | Builds |
+|---|---|
+| [docs/guides/MAPS.md](docs/guides/MAPS.md) | A capture-the-flag map: walls, ramps, props, spawns, flags, a pickup and a lift |
+| [docs/guides/SCRIPTS.md](docs/guides/SCRIPTS.md) | Two room scripts: a first-blood bonus, and spawn protection with a damage hook |
+| [docs/guides/MODELS.md](docs/guides/MODELS.md) | A prop from Blender with its collision, then what tank hulls and kit parts need |
+| [docs/guides/WEAPONS.md](docs/guides/WEAPONS.md) | A new weapon, its look and a preset, and every weapon field |
+
+[docs/EDITOR.md](docs/EDITOR.md) and [docs/SCRIPTING.md](docs/SCRIPTING.md)
+are the references behind them.
+
 ## Data
 | Path | Contents |
 |---|---|

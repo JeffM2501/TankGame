@@ -18,7 +18,9 @@ the game loads, written back in its original key order with any fields it
 doesn't know kept, so files edited by hand and in the editor mix freely.
 
 The walkthrough at the end builds the shipped Crossroads map, its bunker
-prop and its Juggernaut script, start to finish.
+prop and its Juggernaut script, start to finish. The guides in
+[guides/](guides/MAPS.md) make a map, a script, a model and a weapon
+from start to finish.
 
 ## The window
 
@@ -187,6 +189,7 @@ and how they run; this section is about the canvas.
 | Drag a node, or a comment | Move it (a comment moves the nodes inside) |
 | F, or Frame | Frame the selection |
 | Whole graph | Show every node |
+| Every event list, or double-click an event in the outliner | Show one event or hook alone |
 | Ctrl+A / Ctrl+D / Delete | Select all, duplicate, delete |
 
 **Adding nodes.** Drag a node from the Add panel or the right-click list.
@@ -204,6 +207,19 @@ that can take it; the node you pick arrives linked.
 
 A link into a data input, or out of an exec output, replaces the one
 already there.
+
+**One event at a time.** In a big script, choose an event or hook from
+the toolbar's Every event list to show only its chain. Its chain is the
+nodes its exec links reach, the nodes that feed them values, and values
+it works out that nothing uses yet. The nodes of the other events' chains
+are hidden, and so are comments that frame only hidden nodes. A pure node
+that two chains share, like a Get, shows in both. Nodes that belong to no
+event stay visible, including any you add while one event is shown, so
+you can wire them in. Hidden nodes can't be selected, so Delete and
+Ctrl+A touch only what you can see. Show all, or choosing Every event,
+brings everything back. In the outliner, double-click an event to show it
+alone, or right-click it for the same choices. Hidden nodes are greyed in
+the Nodes list, and clicking one shows every event again.
 
 **Values.** Inputs without links take values, typed in the inspector or on
 the pin. Teams, map entities and options are picked from lists.

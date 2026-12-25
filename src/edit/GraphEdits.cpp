@@ -188,6 +188,83 @@ std::string newNodeId(const MapDocument& doc, std::string_view type)
     }
 }
 
+std::set<std::string> graphChainOf(const MapDocument& doc, const std::string& root)
+{
+    std::unordered_map<std::string, const script::NodeDecl*> decls;
+    for (const DocJson& n : graphNodes(doc))
+        decls[idOf(n)] = declOf(n);
+    std::set<std::string> chain;
+    const auto rootDecl = decls.find(root);
+    if (rootDecl == decls.end() || !rootDecl->second ||
+        (rootDecl->second->kind != script::NodeKind::Event && rootDecl->second->kind != script::NodeKind::Hook))
+        return chain;
+    const auto isPure = [&](const std::string& id) {
+        const auto it = decls.find(id);
+        return it != decls.end() && it->second && it->second->kind == script::NodeKind::Pure;
+    };
+    struct End {
+        GraphPin from, to;
+        bool exec = false;
+    };
+    std::vector<End> ends;
+    for (const DocJson& l : graphLinks(doc)) {
+        const auto from = parseGraphPin(endOf(l, "from")), to = parseGraphPin(endOf(l, "to"));
+        if (!from || !to || !decls.count(from->node) || !decls.count(to->node))
+            continue;
+        const script::NodeDecl* d = decls[from->node];
+        const int pin = d ? d->outputIndex(from->pin) : -1;
+        ends.push_back({*from, *to, pin >= 0 && d->outputs[static_cast<std::size_t>(pin)].type.isExec()});
+    }
+    // What the exec links reach.
+    std::vector<std::string> todo{root};
+    chain.insert(root);
+    while (!todo.empty()) {
+        const std::string at = todo.back();
+        todo.pop_back();
+        for (const End& e : ends)
+            if (e.exec && e.from.node == at && chain.insert(e.to.node).second)
+                todo.push_back(e.to.node);
+    }
+    // The pure nodes they feed (a value worked out and not used yet, say).
+    todo.assign(chain.begin(), chain.end());
+    while (!todo.empty()) {
+        const std::string at = todo.back();
+        todo.pop_back();
+        for (const End& e : ends)
+            if (!e.exec && e.from.node == at && isPure(e.to.node) && chain.insert(e.to.node).second)
+                todo.push_back(e.to.node);
+    }
+    // What feeds them, through pure nodes: a pure node another chain shares is
+    // shown, but not what it goes on to feed there.
+    todo.assign(chain.begin(), chain.end());
+    while (!todo.empty()) {
+        const std::string at = todo.back();
+        todo.pop_back();
+        for (const End& e : ends)
+            if (!e.exec && e.to.node == at && chain.insert(e.from.node).second && isPure(e.from.node))
+                todo.push_back(e.from.node);
+    }
+    return chain;
+}
+
+std::set<std::string> graphHiddenBesides(const MapDocument& doc, const std::string& root)
+{
+    const std::set<std::string> shown = graphChainOf(doc, root);
+    std::set<std::string> hidden;
+    if (shown.empty())
+        return hidden;
+    for (const DocJson& n : graphNodes(doc)) {
+        const script::NodeDecl* d = declOf(n);
+        const std::string id = idOf(n);
+        if (id == root || !d || (d->kind != script::NodeKind::Event && d->kind != script::NodeKind::Hook))
+            continue;
+        for (const std::string& other : graphChainOf(doc, id))
+            if (!shown.count(other))
+                hidden.insert(other);
+    }
+    return hidden;
+}
+
 DocJson positionJson(glm::vec2 p)
 {
     return DocJson::array({numberJson(std::round(p.x)), numberJson(std::round(p.y))});

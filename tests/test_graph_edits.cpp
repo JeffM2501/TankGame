@@ -219,3 +219,47 @@ TEST_CASE("The diagram and the editor lay graphs out alike")
     const int announce = r.graph.findNode("announce");
     CHECK(pos[static_cast<std::size_t>(event)].x < pos[static_cast<std::size_t>(announce)].x);
 }
+
+TEST_CASE("Showing one event hides the other events' chains, and only those")
+{
+    MapDocument doc = blank();
+    // Tank destroyed: announce the victim, score the killer, and a name worked out but not used yet.
+    const std::string destroyed = add(doc, "event.tank_destroyed");
+    const std::string announce = add(doc, "message.all");
+    const std::string name = add(doc, "tank.name");
+    const std::string score = add(doc, "score.add_tank");
+    const std::string unused = add(doc, "tank.name");
+    link(doc, destroyed + ".then", announce + ".exec");
+    link(doc, announce + ".then", score + ".exec");
+    link(doc, destroyed + ".victim", name + ".tank");
+    link(doc, name + ".result", announce + ".text");
+    link(doc, destroyed + ".killer", score + ".tank");
+    link(doc, destroyed + ".killer", unused + ".tank");
+    // Tank spawned: greet it.
+    const std::string spawned = add(doc, "event.tank_spawned");
+    const std::string hello = add(doc, "message.all");
+    const std::string name2 = add(doc, "tank.name");
+    link(doc, spawned + ".then", hello + ".exec");
+    link(doc, spawned + ".tank", name2 + ".tank");
+    link(doc, name2 + ".result", hello + ".text");
+    // In no chain: just added.
+    const std::string loose = add(doc, "debug.log");
+
+    const std::set<std::string> a{destroyed, announce, name, score, unused}, b{spawned, hello, name2};
+    CHECK(graphChainOf(doc, destroyed) == a);
+    CHECK(graphChainOf(doc, spawned) == b);
+    CHECK(graphHiddenBesides(doc, destroyed) == b);
+    CHECK(graphHiddenBesides(doc, spawned) == a);
+    CHECK_FALSE(graphHiddenBesides(doc, destroyed).count(loose));
+    // Not an event: nothing is hidden.
+    CHECK(graphChainOf(doc, name).empty());
+    CHECK(graphHiddenBesides(doc, name).empty());
+    CHECK(graphHiddenBesides(doc, "").empty());
+
+    // A hook's chain runs through its return.
+    const std::string damage = add(doc, "hook.damage");
+    const std::string back = add(doc, "hook.return");
+    link(doc, damage + ".then", back + ".exec");
+    CHECK(graphChainOf(doc, damage) == std::set<std::string>{damage, back});
+    CHECK(graphHiddenBesides(doc, damage).count(announce));
+}

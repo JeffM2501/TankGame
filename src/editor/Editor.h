@@ -38,6 +38,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -132,6 +133,12 @@ private:
         // The parked map's entities, for entity pins: id -> name.
         std::vector<std::pair<std::string, std::string>> entities;
         bool checkEntities = false; // a map's script: entity literals must name one
+        // Showing one event or hook alone: the nodes of other events' chains are
+        // hidden (those there when it was chosen: nodes added since stay shown).
+        std::string focus;
+        std::set<std::string> focusKnown;
+        std::set<std::string> hidden;
+        std::set<std::size_t> hiddenComments; // frames around hidden nodes only
     };
     // What the Add panel hands the viewport: dragged, or clicked then placed.
     struct Placeable {
@@ -307,6 +314,7 @@ private:
     void selectAllGraph();
     void frameGraph(bool selectionOnly);
     void centerGraphOn(const std::string& node);
+    void setGraphFocus(const std::string& root); // "" shows every event
     [[nodiscard]] std::vector<std::string> selectedGraphNodes() const;
     bool applyGraph(const std::string& label, const edit::GraphEdits& edits, std::uint64_t token = 0);
 

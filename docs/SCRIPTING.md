@@ -3,7 +3,9 @@
 A room's rules are node-graph scripts: who scores what, when flags move,
 when a match ends. The stock modes are scripts too, so anything they do a
 script of yours can change. This guide covers the file format, how scripts
-run, and how to test one. The shipped scripts are worked examples:
+run, and how to test one. To build a first script step by step, start
+with [guides/SCRIPTS.md](guides/SCRIPTS.md). The shipped scripts are
+worked examples:
 
 | Script | What it shows |
 |---|---|

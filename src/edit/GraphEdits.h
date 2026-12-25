@@ -17,6 +17,7 @@
 #include <glm/vec2.hpp>
 
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -83,6 +84,14 @@ GraphEdits unlinkGraphPin(const MapDocument& doc, const GraphPin& pin);
 // depth when none have one), as edits. `size` gives a node's size.
 std::vector<DocEdit> layoutUnplacedNodes(const MapDocument& doc,
                                          const std::function<glm::vec2(const script::Node&)>& size);
+
+// The nodes an event or hook brings into play: the nodes its exec links reach,
+// the nodes that feed their inputs (through pure nodes), and pure nodes they
+// feed. Empty if `root` is no event or hook in the graph.
+std::set<std::string> graphChainOf(const MapDocument& doc, const std::string& root);
+// The nodes to hide to show `root` alone: those in another event's or hook's
+// chain and not in root's. Nodes in no chain (just added, not yet linked) stay.
+std::set<std::string> graphHiddenBesides(const MapDocument& doc, const std::string& root);
 
 DocJson positionJson(glm::vec2 p);
 std::optional<glm::vec2> positionOf(const DocJson& j);

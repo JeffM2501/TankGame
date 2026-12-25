@@ -317,13 +317,51 @@ void Editor::refreshGraph()
         return;
     g.checkedRevision = m_doc.revision();
     g.checked = edit::checkGraphDocument(m_doc, graphCheckOptions());
+    // Showing one event alone: what to hide (nothing, once the event is gone,
+    // or the debugger wants to show a hidden node).
+    g.hidden.clear();
+    g.hiddenComments.clear();
+    if (!g.focus.empty() && !edit::findGraphNode(m_doc, g.focus))
+        g.focus.clear();
+    if (!g.focus.empty())
+        for (const std::string& id : edit::graphHiddenBesides(m_doc, g.focus))
+            if (g.focusKnown.count(id))
+                g.hidden.insert(id);
+    if (!g.showNode.empty() && g.hidden.count(g.showNode)) {
+        g.focus.clear();
+        g.hidden.clear();
+    }
     g.boxes.clear();
+    std::vector<std::pair<glm::vec2, glm::vec2>> hiddenBoxes;
     for (const edit::DocJson& n : edit::graphNodes(m_doc)) {
         const std::string id = str(n, "id");
         if (id.empty())
             continue;
+        if (g.hidden.count(id)) {
+            const glm::vec2 at = edit::positionOf(n.value("position", edit::DocJson())).value_or(glm::vec2(0.0f));
+            hiddenBoxes.emplace_back(at, at + graphNodeSize(declOf(n), n));
+            continue;
+        }
         const glm::vec2 at = edit::positionOf(n.value("position", edit::DocJson())).value_or(glm::vec2(0.0f));
         g.boxes[id] = {at, graphNodeSize(declOf(n), n)};
+    }
+    // A comment framing only hidden nodes is hidden with them.
+    if (!g.hidden.empty() && m_doc.json().contains("comments") && m_doc.json()["comments"].is_array()) {
+        const edit::DocJson& comments = m_doc.json()["comments"];
+        for (std::size_t i = 0; i < comments.size(); ++i) {
+            const glm::vec2 p = edit::positionOf(comments[i].value("position", edit::DocJson())).value_or(glm::vec2(0.0f));
+            const glm::vec2 s = edit::positionOf(comments[i].value("size", edit::DocJson())).value_or(glm::vec2(200.0f));
+            const auto inside = [&](glm::vec2 lo, glm::vec2 hi) {
+                return lo.x >= p.x && lo.y >= p.y && hi.x <= p.x + s.x && hi.y <= p.y + s.y;
+            };
+            bool anyHidden = false, anyShown = false;
+            for (const auto& [lo, hi] : hiddenBoxes)
+                anyHidden = anyHidden || inside(lo, hi);
+            for (const auto& [id, box] : g.boxes)
+                anyShown = anyShown || inside(box.first, box.first + box.second);
+            if (anyHidden && !anyShown)
+                g.hiddenComments.insert(i);
+        }
     }
     g.verdictFor.clear();
     // Problems: as the game would load it.
@@ -344,11 +382,36 @@ void Editor::refreshGraph()
         if (const auto id = nodeOf(key))
             return !g.boxes.count(*id);
         if (const auto c = indexAfter(key, kCommentPrefix))
-            return !m_doc.json().contains("comments") || *c >= m_doc.json()["comments"].size();
-        if (const auto l = indexAfter(key, kLinkPrefix))
-            return *l >= edit::graphLinks(m_doc).size();
+            return !m_doc.json().contains("comments") || *c >= m_doc.json()["comments"].size() ||
+                   g.hiddenComments.count(*c);
+        if (const auto l = indexAfter(key, kLinkPrefix)) {
+            const edit::DocJson& links = edit::graphLinks(m_doc);
+            if (*l >= links.size())
+                return true;
+            const auto from = edit::parseGraphPin(str(links[*l], "from")), to = edit::parseGraphPin(str(links[*l], "to"));
+            return (from && g.hidden.count(from->node)) || (to && g.hidden.count(to->node));
+        }
         return true;
     });
+}
+
+void Editor::setGraphFocus(const std::string& root)
+{
+    GraphView& g = *m_graphView;
+    g.focus = root;
+    g.focusKnown.clear();
+    for (const edit::DocJson& n : edit::graphNodes(m_doc))
+        g.focusKnown.insert(str(n, "id"));
+    g.checkedRevision = ~0ull; // the boxes again, without what is hidden
+    refreshGraph();
+    frameGraph(false);
+    if (!root.empty()) {
+        const auto i = edit::findGraphNode(m_doc, root);
+        const std::string title = i ? titleOf(declOf(edit::graphNodes(m_doc)[*i]), edit::graphNodes(m_doc)[*i]) : root;
+        setStatus("Showing only " + title + std::format(" ({} nodes hidden)", g.hidden.size()));
+    } else {
+        setStatus("Showing every event");
+    }
 }
 
 std::vector<std::string> Editor::selectedGraphNodes() const
@@ -529,6 +592,39 @@ void Editor::drawGraphToolbar()
         m_graphView->zoom = 1.0f;
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
         ImGui::SetTooltip("Zoom (click for 100%%)");
+    ImGui::SameLine(0.0f, 18.0f);
+    {
+        // Show one event or hook alone.
+        GraphView& g = *m_graphView;
+        std::string current = "Every event";
+        std::vector<std::pair<std::string, std::string>> roots; // id, shown
+        for (const edit::DocJson& n : edit::graphNodes(m_doc)) {
+            const script::NodeDecl* d = declOf(n);
+            if (!d || (d->kind != script::NodeKind::Event && d->kind != script::NodeKind::Hook))
+                continue;
+            const std::string id = str(n, "id");
+            roots.emplace_back(id, titleOf(d, n) == id ? id : titleOf(d, n) + " (" + id + ")");
+            if (id == g.focus)
+                current = roots.back().second;
+        }
+        ImGui::SetNextItemWidth(std::min(ImGui::CalcTextSize(current.c_str()).x + 40.0f, 260.0f));
+        if (ImGui::BeginCombo("##focus", current.c_str())) {
+            if (ImGui::Selectable("Every event", g.focus.empty()))
+                setGraphFocus({});
+            for (const auto& [id, shown] : roots)
+                if (ImGui::Selectable((shown + "##" + id).c_str(), g.focus == id))
+                    setGraphFocus(id);
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("Show one event or hook alone, hiding the nodes of the others\n"
+                              "(also: right click it in the outliner)");
+        if (!g.focus.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Show all"))
+                setGraphFocus({});
+        }
+    }
     ImGui::SameLine(0.0f, 18.0f);
     ImGui::Checkbox("Snap", &m_snap);
     ImGui::SameLine(0.0f, 18.0f);
@@ -715,6 +811,8 @@ void Editor::drawGraphCanvas()
             return Hit{Hit::Kind::Node, d.id, {}, false, 0};
         }
         for (std::size_t i = comments.size(); i-- > 0;) {
+            if (g.hiddenComments.count(i))
+                continue;
             const glm::vec2 p = edit::positionOf(comments[i].value("position", edit::DocJson())).value_or(glm::vec2(0.0f));
             const glm::vec2 s = edit::positionOf(comments[i].value("size", edit::DocJson())).value_or(glm::vec2(200.0f));
             const glm::vec2 lo = toScreen(p), hi = toScreen(p + s);
@@ -956,6 +1054,8 @@ void Editor::drawGraphCanvas()
 
     // Comments, under everything.
     for (std::size_t i = 0; i < comments.size(); ++i) {
+        if (g.hiddenComments.count(i))
+            continue;
         const edit::DocJson& c = comments[i];
         const glm::vec2 p = edit::positionOf(c.value("position", edit::DocJson())).value_or(glm::vec2(0.0f));
         const glm::vec2 s = edit::positionOf(c.value("size", edit::DocJson())).value_or(glm::vec2(200.0f));
@@ -1171,6 +1271,11 @@ void Editor::drawGraphCanvas()
     else
         hint = "RMB: add node (drag: pan)   Wheel: zoom   Drag pins to link (Alt+click: break)   F: frame   Del: delete";
     draw->AddText(ImVec2(origin.x + 8, origin.y + 8), IM_COL32(255, 255, 255, 170), hint.c_str());
+    if (!g.focus.empty()) {
+        const std::string note = std::format("Showing one event: {} nodes hidden", g.hidden.size());
+        draw->AddText(ImVec2(origin.x + 8, origin.y + 8 + ImGui::GetTextLineHeightWithSpacing()), IM_COL32(255, 200, 90, 220),
+                      note.c_str());
+    }
     if (!m_status.empty()) {
         const float y = origin.y + size.y - ImGui::GetTextLineHeight() - 8.0f;
         const ImVec2 extent = ImGui::CalcTextSize(m_status.c_str());
@@ -1523,9 +1628,25 @@ void Editor::drawGraphOutliner()
             if (!matches(titleOf(d, n) + " " + id, filter))
                 continue;
             const bool sel = std::find(m_selection.begin(), m_selection.end(), nodeKey(id)) != m_selection.end();
-            if (ImGui::Selectable((titleOf(d, n) + "##" + id).c_str(), sel)) {
-                m_selection = {nodeKey(id)};
-                centreOn(id);
+            // Click: select and centre on it. Double click: show it alone (again: show every event).
+            if (ImGui::Selectable((titleOf(d, n) + "##" + id).c_str(), sel || g.focus == id,
+                                  ImGuiSelectableFlags_AllowDoubleClick)) {
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    setGraphFocus(g.focus == id ? std::string() : id);
+                    m_selection = {nodeKey(id)};
+                } else {
+                    if (g.hidden.count(id))
+                        setGraphFocus({});
+                    m_selection = {nodeKey(id)};
+                    centreOn(id);
+                }
+            }
+            if (ImGui::BeginPopupContextItem()) {
+                if (g.focus != id && ImGui::MenuItem("Show only this"))
+                    setGraphFocus(id);
+                if (!g.focus.empty() && ImGui::MenuItem("Show every event"))
+                    setGraphFocus({});
+                ImGui::EndPopup();
             }
         }
     }
@@ -1536,7 +1657,18 @@ void Editor::drawGraphOutliner()
             if (!matches(titleOf(d, n) + " " + id, filter))
                 continue;
             const bool sel = std::find(m_selection.begin(), m_selection.end(), nodeKey(id)) != m_selection.end();
-            if (ImGui::Selectable((titleOf(d, n) + "##" + id).c_str(), sel)) {
+            const bool hiddenNode = g.hidden.count(id) > 0;
+            if (hiddenNode)
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            const bool clicked = ImGui::Selectable((titleOf(d, n) + "##" + id).c_str(), sel);
+            if (hiddenNode) {
+                ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                    ImGui::SetTooltip("Hidden: in another event's chain (click to show every event)");
+            }
+            if (clicked) {
+                if (hiddenNode)
+                    setGraphFocus({});
                 const ImGuiIO& io = ImGui::GetIO();
                 if (io.KeyCtrl)
                     m_selection.push_back(nodeKey(id));
