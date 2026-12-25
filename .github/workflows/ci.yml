@@ -29,7 +29,7 @@ jobs:
           python tools/test_package.py
           python tools/package.py
           python tools/package.py check dist/TankGame-*-windows-x64.zip --no-client
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: package-windows
           path: dist/*.zip
@@ -59,7 +59,7 @@ jobs:
           python3 tools/test_package.py
           python3 tools/package.py
           python3 tools/package.py check dist/TankGame-*-linux-x64.tar.gz --no-client
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: package-linux
           path: dist/*.tar.gz
@@ -78,7 +78,7 @@ jobs:
         run: bash tools/fuzz.sh 60
       - name: Keep crashing inputs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crashes
           path: build/fuzz/crash-*
