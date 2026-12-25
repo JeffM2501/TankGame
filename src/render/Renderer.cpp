@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstring>
+#include <chrono>
 #include <initializer_list>
 
 namespace tg::render {
@@ -982,6 +983,15 @@ bool Renderer::ensureSky()
     return true;
 }
 
+bool Renderer::takeGpuTimes(std::vector<std::pair<std::string_view, double>>& out)
+{
+    if (!m_gpuTimesReady)
+        return false;
+    out = m_gpuTimes;
+    m_gpuTimesReady = false;
+    return true;
+}
+
 bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
 {
     const auto endFrame = [&] {
@@ -994,27 +1004,69 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         m_currentClip = -1;
     };
     ensureSky(); // before the frame's command buffer: it submits its own upload
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
-    if (!cmd) {
+    bool probe = m_gpuProbe;
+    m_gpuProbe = false;
+    // The window's command buffer: it holds the swapchain image, so it is
+    // sent last. On a GPU-timing frame the work before it goes in others.
+    SDL_GPUCommandBuffer* finalCmd = SDL_AcquireGPUCommandBuffer(m_device);
+    if (!finalCmd) {
         TG_ERROR("SDL_AcquireGPUCommandBuffer: {}", SDL_GetError());
         endFrame();
         return false;
     }
     SDL_GPUTexture* swapchain = nullptr;
     Uint32 width = 0, height = 0;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, m_window, &swapchain, &width, &height)) {
+    bool acquired = false;
+    {
+        // Waits while the GPU is still busy with earlier frames.
+        const ProfileScope wait(m_profile, "render: wait for GPU");
+        acquired = SDL_WaitAndAcquireGPUSwapchainTexture(finalCmd, m_window, &swapchain, &width, &height);
+    }
+    if (!acquired) {
         TG_ERROR("swapchain: {}", SDL_GetError());
-        SDL_CancelGPUCommandBuffer(cmd);
+        SDL_CancelGPUCommandBuffer(finalCmd);
         endFrame();
         return false;
     }
     const ShadowSettings shadows = shadowSettings(m_quality);
     if (!swapchain || !ensureTargets(width, height) || !ensureShadowMap(shadows) || !m_environment) {
         // Minimised or not ready: skip the frame.
-        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_SubmitGPUCommandBuffer(finalCmd);
         endFrame();
         return true;
     }
+    SDL_GPUCommandBuffer* cmd = finalCmd;
+    if (probe) {
+        SDL_WaitForGPUIdle(m_device); // start from an idle GPU, so each part's time is its own
+        cmd = SDL_AcquireGPUCommandBuffer(m_device);
+        if (!cmd) {
+            cmd = finalCmd;
+            probe = false;
+        }
+    }
+    std::vector<std::pair<std::string_view, double>> gpuTimes;
+    double timingWaitMs = 0.0;
+    // On a timing frame: sends what is recorded so far, waits for the GPU to
+    // finish it, and carries on in a new command buffer (or the window's).
+    const auto gpuPart = [&](std::string_view name, bool last) {
+        if (!probe)
+            return;
+        const auto start = std::chrono::steady_clock::now();
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        if (fence) {
+            SDL_WaitForGPUFences(m_device, true, &fence, 1);
+            SDL_ReleaseGPUFence(m_device, fence);
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        gpuTimes.emplace_back(name, ms);
+        timingWaitMs += ms;
+        cmd = last ? finalCmd : SDL_AcquireGPUCommandBuffer(m_device);
+        if (!cmd) {
+            cmd = finalCmd;
+            probe = false;
+        }
+    };
+    const auto buildStart = std::chrono::steady_clock::now();
 
     // Every draw is an instance: opaque world draws grouped by material and
     // mesh (one draw call each), then transparent ones back to front, then
@@ -1027,6 +1079,8 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
     };
     m_instances.clear();
     std::vector<Batch> opaque, transparent, overlay;
+    const std::array<glm::vec4, 6> planes = clipPlanes(viewProj);
+    m_lastCulled = 0;
     auto instanceOf = [](const DrawItem& d) {
         return Instance{d.model, d.color, glm::vec4(static_cast<float>(d.material), d.gridCellSize, d.teamMask, 0.0f)};
     };
@@ -1034,6 +1088,14 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         return a.surface != b.surface ? a.surface < b.surface : a.mesh < b.mesh;
     });
     for (const DrawItem& d : m_draws) {
+        // Out of view: not drawn (it may still cast a shadow into it, below).
+        const GpuMesh& mesh = m_meshes[d.mesh];
+        const float scale = std::max({glm::length(glm::vec3(d.model[0])), glm::length(glm::vec3(d.model[1])),
+                                      glm::length(glm::vec3(d.model[2]))});
+        if (!sphereInView(planes, glm::vec3(d.model * glm::vec4(mesh.boundsCenter, 1.0f)), mesh.boundsRadius * scale)) {
+            ++m_lastCulled;
+            continue;
+        }
         const auto index = static_cast<std::uint32_t>(m_instances.size());
         if (!opaque.empty() && opaque.back().mesh == d.mesh && opaque.back().surface == d.surface)
             ++opaque.back().count;
@@ -1133,8 +1195,27 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         m_lastShadowDrawCalls += static_cast<std::uint32_t>(b.size());
     m_lastDrawCalls =
         static_cast<std::uint32_t>(opaque.size() + transparent.size() + overlay.size() + 2) + m_lastShadowDrawCalls;
+    if (m_profile)
+        m_profile->add("render: sort and batch",
+                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - buildStart).count());
+    // Recording (less any GPU-timing waits, which are the GPU's time).
+    const auto recordStart = std::chrono::steady_clock::now();
+    struct RecordTime {
+        FrameProfile* profile;
+        std::chrono::steady_clock::time_point start;
+        const double& waits;
+        ~RecordTime()
+        {
+            if (profile)
+                profile->add("render: record and submit",
+                             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() -
+                                 waits);
+        }
+    } record{m_profile, recordStart, timingWaitMs};
     if (!uploadInstances(cmd)) {
-        SDL_SubmitGPUCommandBuffer(cmd); // can't cancel once the swapchain texture is acquired
+        if (cmd != finalCmd)
+            SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_SubmitGPUCommandBuffer(finalCmd); // can't cancel once the swapchain texture is acquired
         endFrame();
         return false;
     }
@@ -1173,6 +1254,7 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         }
         SDL_EndGPURenderPass(pass);
     }
+    gpuPart("gpu: shadows", false);
 
     // 2. The sky, then the world, lit in linear light, into the HDR target.
     SDL_GPUColorTargetInfo hdr{};
@@ -1346,6 +1428,7 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
             drawWorld(b);
         SDL_EndGPURenderPass(pass);
     }
+    gpuPart("gpu: scene", false);
 
     // 6. Bloom: halve down the chain, then add each level back onto the one above.
     const bool bloom = m_effects.bloom && !m_bloom.empty();
@@ -1378,6 +1461,7 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
                        &tonemap, sizeof(tonemap));
         ++postPasses;
     }
+    gpuPart("gpu: post-processing", true);
     SDL_GPUColorTargetInfo window{};
     window.texture = swapchain;
     window.load_op = SDL_GPU_LOADOP_DONT_CARE; // every pixel is written
@@ -1425,7 +1509,13 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
 
     if (m_uiLayer)
         m_uiLayer(cmd, swapchain, width, height);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    if (probe) {
+        gpuPart("gpu: window and UI", true);
+        m_gpuTimes = std::move(gpuTimes);
+        m_gpuTimesReady = true;
+    } else {
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
     endFrame();
     return true;
 }

@@ -19,6 +19,7 @@
 // bloom (a downsampled chain, mixed in before tone mapping); FXAA on the
 // tone-mapped image.
 
+#include "core/FrameProfile.h"
 #include "render/Effects.h"
 #include "render/Shadows.h"
 #include "render/Sky.h"
@@ -178,6 +179,15 @@ public:
     // Bloom, FXAA, SSAO, lights and decals, each on or off (effectsFor gives a preset's).
     void setEffects(const EffectSettings& effects) { m_effects = effects; }
     [[nodiscard]] const EffectSettings& effects() const { return m_effects; }
+    // Where the CPU side of each frame goes ("render: ..." sections), or null.
+    void setProfile(FrameProfile* profile) { m_profile = profile; }
+    // Times the GPU on the next frame: it is sent in parts (shadows, scene,
+    // post-processing, then the window and UI), each waited for, so that
+    // frame runs slower; takeGpuTimes then hands the parts' times over once.
+    void requestGpuTiming() { m_gpuProbe = true; }
+    bool takeGpuTimes(std::vector<std::pair<std::string_view, double>>& out);
+    // Opaque draws left out of the last frame for being out of view.
+    [[nodiscard]] std::uint32_t lastCulled() const { return m_lastCulled; }
     // Lights shaded and decals drawn in the last frame.
     [[nodiscard]] std::size_t lastLightCount() const { return m_lastLights; }
     [[nodiscard]] std::size_t lastDecalCount() const { return m_lastDecals; }
@@ -291,6 +301,11 @@ private:
     SDL_GPUTransferBuffer* m_instanceTransfer = nullptr;
     std::uint32_t m_instanceCapacity = 0; // bytes
     std::uint32_t m_lastDrawCalls = 0;
+    std::uint32_t m_lastCulled = 0;
+    FrameProfile* m_profile = nullptr;
+    bool m_gpuProbe = false;
+    bool m_gpuTimesReady = false;
+    std::vector<std::pair<std::string_view, double>> m_gpuTimes;
     std::uint32_t m_lastShadowDrawCalls = 0;
     std::vector<DrawItem> m_transparent;
     std::vector<RectItem> m_rects;

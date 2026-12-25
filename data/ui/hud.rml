@@ -34,6 +34,22 @@
             background-color: #0d141a99; border-radius: 3dp;
         }
         .chatrow .who { font-weight: bold; }
+        /* Performance overlay (P): left, below the message feed. */
+        #perf {
+            position: absolute; left: 20dp; top: 50%; margin-top: -120dp; width: 330dp;
+            padding: 8dp 10dp; background-color: #0d141add; border-radius: 6dp; font-size: 12dp;
+        }
+        #perf .summary { font-size: 14dp; font-weight: bold; color: #ffffff; margin-bottom: 4dp; }
+        #perf .note { display: block; color: #9fb4c4; }
+        #perf .head, #perf .prow { display: flex; align-items: center; height: 16dp; }
+        #perf .head { color: #6b7d8a; margin-top: 6dp; }
+        #perf .pname { width: 150dp; white-space: nowrap; overflow: hidden; }
+        #perf .pnum { width: 44dp; text-align: right; }
+        #perf .pbar { flex: 1; height: 6dp; margin-left: 8dp; background-color: #00000088; border-radius: 2dp; }
+        #perf .pfill { height: 100%; background-color: #5fb3ff; border-radius: 2dp; }
+        #perf .gpu .pfill { background-color: #b98cff; }
+        #perf .gpu .pname { color: #d2bdff; }
+        #perf .over .pnum { color: #ff9d90; }
         #hint { position: absolute; right: 20dp; bottom: 20dp; font-size: 13dp; color: #c7d0d6cc; text-align: right; }
 
         /* Match bar: top centre. */
@@ -121,6 +137,15 @@
         </div>
     </div>
     <div id="hint">{{ hint }}</div>
+    <div id="perf" data-if="perf_visible">
+        <div class="summary">{{ perf_summary }}</div>
+        <span class="note" data-for="n : perf_notes">{{ n }}</span>
+        <div class="head"><span class="pname">ms per frame</span><span class="pnum">avg</span><span class="pnum">worst</span><span class="pbar" style="background-color: transparent;"></span></div>
+        <div class="prow" data-for="r : perf_rows" data-class-gpu="r.gpu" data-class-over="r.over">
+            <span class="pname">{{ r.name }}</span><span class="pnum">{{ r.average }}</span><span class="pnum">{{ r.worst }}</span>
+            <div class="pbar"><div class="pfill" data-style-width="r.fill"></div></div>
+        </div>
+    </div>
 
     <div id="matchbar" data-if="mode_name != ''">
         <div class="mode">{{ mode_name }} - {{ goal }}</div>

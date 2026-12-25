@@ -1543,6 +1543,21 @@ Linux tarball; servers stay on Docker (`docs/OPERATIONS.md`).
    tick within budget with 32 players and bots. Fix what the measurements
    find (culling, batching, shadow casters, allocations). Tests: the
    server's tick time with 32 bots stays under budget in Release.
+   *Done:* `core/FrameProfile` times named sections of each frame (average
+   and worst over a second); the client times its network, simulation,
+   scene, UI and renderer work, and P (or `--perf`) shows them on the HUD
+   with fps, draw calls, culled draws, lights and decals. SDL_GPU has no
+   timestamp queries, so the GPU's share is measured once a second: that
+   frame is sent in parts (shadows, scene, post-processing, window and
+   UI), each waited for on a fence; it isn't counted in the frame figures.
+   Measured on an RTX 3060 Laptop GPU, at high, in a 32-tank room (31
+   bots, Release, 1280x720 window): 144 fps, 6.9 ms a frame (worst 9.5),
+   GPU about 4.8 ms. Fixed from the measurements: the renderer drew every
+   opaque draw in the map (now culled to the view: 616 of 912 left out
+   there) and the HUD re-evaluated every binding each frame (now only
+   changed ones: UI 1.7 ms to 0.7 ms). The server was already in budget;
+   a Release-only test holds it there: 32 bots on Gatehouse tick in 1.4-1.6
+   ms on average, under 7 ms at the 99th percentile (budget 16.7).
 7. **Packaging and release**: `tools/package.py` builds the Windows zip and
    the Linux tarball (client, editor, server, tools, data, licences and
    third-party notices, a README for players), stamped with the version;

@@ -223,6 +223,57 @@ TEST_CASE("Load: a 32 players capture-the-flag room" * doctest::skip())
     SUBCASE("Gatehouse") { runLoad("gatehouse"); }
 }
 
+#ifdef NDEBUG
+constexpr bool kDebugBuild = false;
+#else
+constexpr bool kDebugBuild = true;
+#endif
+
+// Phase 11 milestone 6: the server's budget, a 60 Hz tick (16.7 ms), with a
+// full room of 32 bots fighting. Checked in Release builds only: Debug runs
+// several times slower and says nothing about what ships.
+TEST_CASE("Performance: the server's tick with 32 bots stays within budget" * doctest::skip(kDebugBuild))
+{
+    const auto dir = findDataDir();
+    REQUIRE(dir);
+    std::string error;
+    const auto defs = loadDefs(*dir, &error);
+    REQUIRE_MESSAGE(defs, error);
+    const auto compiled = compileMapFile(*dir / "maps" / "gatehouse.json", &error);
+    REQUIRE_MESSAGE(compiled, error);
+    RoomConfig config;
+    config.mapName = "gatehouse";
+    config.mode = GameMode::TeamDeathmatch;
+    ServerRoom room(*defs, compiled->map, config);
+    std::vector<std::string> builds;
+    for (const auto& [name, preset] : defs->presets)
+        builds.push_back(name);
+    for (const auto& [id, chassis] : defs->chassis)
+        builds.push_back(id);
+    REQUIRE_FALSE(builds.empty());
+    for (int i = 0; i < 32; ++i)
+        REQUIRE(room.addBot(builds[static_cast<std::size_t>(i) % builds.size()]) != 0);
+
+    constexpr int kWarmup = 60 * 3;
+    constexpr int kTicks = 60 * 30;
+    std::vector<double> tickMs;
+    for (int now = 0; now < kWarmup + kTicks; ++now) {
+        const auto start = Clock::now();
+        room.tick();
+        room.takeOutgoing();
+        const auto end = Clock::now();
+        if (now >= kWarmup)
+            tickMs.push_back(ms(end - start));
+    }
+    REQUIRE(room.world().tanks().size() == 32);
+    const double mean = std::accumulate(tickMs.begin(), tickMs.end(), 0.0) / static_cast<double>(tickMs.size());
+    const double p99 = percentile(tickMs, 0.99);
+    MESSAGE("32 bots on Gatehouse: tick mean ", mean, " ms, p99 ", p99, " ms, max ", percentile(tickMs, 1.0),
+            " ms (budget 16.7)");
+    CHECK(p99 < 1000.0 / 60.0);       // 99 ticks in 100 inside the budget
+    CHECK(mean < 1000.0 / 60.0 / 2.0); // and room to spare on average
+}
+
 namespace {
 
 struct ParallelResult {

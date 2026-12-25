@@ -273,6 +273,8 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
         applyGraphicsQuality(render::parseQuality(m_settings.graphicsQuality).value_or(render::Quality::High));
     }
     applyVolumes();
+    m_renderer.setProfile(&m_profile);
+    m_perfVisible = options.perfOverlay;
 
     startCentral();
 
@@ -1009,6 +1011,9 @@ void Game::handleEvent(const SDL_Event& event)
                 notify(ui::MessageKind::Info, "Chat needs a server");
         } else if (!event.key.repeat && event.key.key == SDLK_B) {
             m_sideList = !m_sideList;
+        } else if (!event.key.repeat && event.key.key == SDLK_P) {
+            m_perfVisible = !m_perfVisible;
+            m_nextGpuTiming = m_time;
         } else if (!event.key.repeat && event.key.key == SDLK_R) {
             m_options.reticleOnHit = !m_options.reticleOnHit;
             notify(ui::MessageKind::Info, m_options.reticleOnHit
@@ -2030,17 +2035,38 @@ bool Game::frame(double elapsedSeconds)
 {
     const float dt = static_cast<float>(elapsedSeconds);
     m_time += dt;
-    handleUiActions();
-    pollCentral();
-    if (m_session && !stepOnline(elapsedSeconds))
-        openMainMenu(m_dropReason, true); // the server went away: back to the menu, saying why
+    // The last frame's figures, then this frame's timings. A GPU-timing
+    // frame is slow on purpose: its length isn't counted.
+    if (m_renderer.takeGpuTimes(m_gpuTimes)) {
+        for (const auto& [name, ms] : m_gpuTimes)
+            m_profile.add(name, ms);
+    } else {
+        m_profile.add("frame", elapsedSeconds * 1000.0);
+    }
+    m_profile.endFrame(elapsedSeconds);
+    if (m_perfVisible && m_time >= m_nextGpuTiming) {
+        m_renderer.requestGpuTiming(); // the GPU's share, once a second (that frame runs slower)
+        m_nextGpuTiming = m_time + 1.0f;
+    }
+    {
+        const ProfileScope scope(&m_profile, "game: menus and accounts");
+        handleUiActions();
+        pollCentral();
+    }
+    if (m_session) {
+        const ProfileScope scope(&m_profile, "game: network");
+        if (!stepOnline(elapsedSeconds))
+            openMainMenu(m_dropReason, true); // the server went away: back to the menu, saying why
+    }
     if (!inGame()) {
         // The main menu: the UI over an empty scene.
         m_ui.update(dt, {});
         return m_renderer.render(glm::mat4(1.0f), glm::vec3(0.0f));
     }
-    if (!m_session)
+    if (!m_session) {
+        const ProfileScope scope(&m_profile, "game: simulation");
         stepOffline(elapsedSeconds);
+    }
 
     m_hitMarker = std::max(0.0f, m_hitMarker - dt);
     m_damageFlash = std::max(0.0f, m_damageFlash - dt);
@@ -2056,15 +2082,43 @@ bool Game::frame(double elapsedSeconds)
     // Movers are drawn between the last two ticks, like the tank they carry.
     m_moverTick = m_session ? m_session->moverTick(alpha)
                             : std::max(0.0, static_cast<double>(m_world->tickCount()) - 1.0 + alpha);
-    draw(m_session ? m_session->view(alpha) : offlineView(alpha));
+    {
+        const ProfileScope scope(&m_profile, "game: scene");
+        draw(m_session ? m_session->view(alpha) : offlineView(alpha));
+    }
     if (m_options.openLoadoutScreen && localTank() && localTank()->chassis) {
         m_options.openLoadoutScreen = false;
         toggleLoadoutScreen();
     }
     if (auto choice = m_ui.takeLoadoutChoice())
         requestLoadout(*choice, "Custom loadout");
-    m_ui.update(dt, m_hud);
+    fillPerfOverlay();
+    {
+        const ProfileScope scope(&m_profile, "ui: layout");
+        m_ui.update(dt, m_hud);
+    }
     return m_renderer.render(m_lastViewProj, m_lastCameraPos);
+}
+
+void Game::fillPerfOverlay()
+{
+    ui::HudPerf& perf = m_hud.perf;
+    perf = {};
+    perf.visible = m_perfVisible;
+    if (!m_perfVisible)
+        return;
+    const FrameProfile::Stat* frame = m_profile.find("frame");
+    perf.summary = std::format("{:.0f} fps, {:.2f} ms a frame (worst {:.1f}; budget {:.1f})", m_profile.fps(),
+                               frame ? frame->averageMs : 0.0, frame ? frame->worstMs : 0.0, perf.budgetMs);
+    perf.notes.push_back(std::format("{}, {} quality, {} tanks known", backendName(),
+                                     render::qualityName(m_renderer.quality()), m_lastViewTanks));
+    perf.notes.push_back(std::format("{} draw calls ({} shadow), {} out of view", m_renderer.lastDrawCalls(),
+                                     m_renderer.lastShadowDrawCalls(), m_renderer.lastCulled()));
+    perf.notes.push_back(std::format("{} lights, {} decals; GPU timed once a second", m_renderer.lastLightCount(),
+                                     m_renderer.lastDecalCount()));
+    for (const FrameProfile::Stat& s : m_profile.stats())
+        if (s.name != "frame")
+            perf.rows.push_back({s.name, s.averageMs, s.worstMs, s.name.starts_with("gpu:")});
 }
 
 std::string Game::statusText() const
@@ -2295,6 +2349,7 @@ void Game::draw(const game::ClientView& view)
     }
 
     // Tanks.
+    m_lastViewTanks = view.tanks.size();
     for (const sim::Tank& tank : view.tanks)
         if (tank.alive && !tank.hidden && tank.chassis)
             drawTank(tank.id == me ? player : tank);

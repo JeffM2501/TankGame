@@ -49,6 +49,7 @@ struct GameOptions {
     std::string mode;                   // offline: ffa, tdm or ctf; empty = practice (no match rules)
     bool sound = true;
     bool autopilot = false;             // drives and fires on its own (smoke tests, demos)
+    bool perfOverlay = false;           // start with the performance overlay (P) showing
     bool openLoadoutScreen = false;     // show the loadout screen once spawned (UI work)
     bool startInMenu = false;           // no --connect, --map or --mode: start at the main menu
     bool nameSet = false;               // --name given (else the settings file's name)
@@ -174,6 +175,13 @@ private:
     ui::Ui m_ui; // after the renderer: shuts down first
     ui::HudState m_hud;
     audio::Audio m_audio;
+    // Where each frame's time goes (the performance overlay, P).
+    FrameProfile m_profile;
+    bool m_perfVisible = false;
+    std::size_t m_lastViewTanks = 0;
+    float m_nextGpuTiming = 0.0f;
+    std::vector<std::pair<std::string_view, double>> m_gpuTimes;
+    void fillPerfOverlay();
     std::vector<audio::EngineSource> m_engineSources; // this frame's
     void applyVolumes();
     render::MeshId m_cube = render::kInvalidMesh;

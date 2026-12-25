@@ -69,6 +69,13 @@ struct Cascade {
 // Whether a sphere can cast a shadow in the cascade.
 [[nodiscard]] bool castsInto(const Cascade& cascade, const glm::vec3& center, float radius);
 
+// The view's six clip planes (left, right, bottom, top, near, far) from its
+// view-projection (depth 0..1), each (normal, d) with the normal pointing in
+// and normalized: a point p is inside when dot(n, p) + d >= 0.
+[[nodiscard]] std::array<glm::vec4, 6> clipPlanes(const glm::mat4& viewProj);
+// Whether any of a sphere can be in view.
+[[nodiscard]] bool sphereInView(const std::array<glm::vec4, 6>& planes, const glm::vec3& center, float radius);
+
 // The world bounds of something that casts a shadow.
 struct CasterSphere {
     glm::vec3 center{0.0f};

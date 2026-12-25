@@ -97,6 +97,8 @@ bool parseOptions(int argc, char** argv, Options& opt)
             offline = true;
         } else if (arg == "--no-sound") {
             opt.game.sound = false;
+        } else if (arg == "--perf") {
+            opt.game.perfOverlay = true;
         } else if (arg == "--autopilot") {
             opt.game.autopilot = true;
             offline = true; // without --connect: plays offline, never waits at a menu
@@ -139,7 +141,7 @@ int main(int argc, char** argv)
     if (!parseOptions(argc, argv, opt)) {
         std::fputs("usage: client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]\n"
                    "              [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...\n"
-                   "              [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf|lobby] [--autopilot] [--loadout-screen] [--no-sound]\n"
+                   "              [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf|lobby] [--autopilot] [--loadout-screen] [--no-sound] [--perf]\n"
                    "              [--reticle hit|fixed|fixed:METRES]\n"
                    "              [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]\n"
                    "              [--central URL]   (the account service for signing in; kept in the settings)\n"

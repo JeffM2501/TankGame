@@ -134,6 +134,30 @@ Cascade fitCascade(const std::array<glm::vec3, 8>& corners, const glm::vec3& lig
     return out;
 }
 
+std::array<glm::vec4, 6> clipPlanes(const glm::mat4& viewProj)
+{
+    // Gribb-Hartmann: rows of the matrix (glm is column-major).
+    const glm::vec4 r0(viewProj[0][0], viewProj[1][0], viewProj[2][0], viewProj[3][0]);
+    const glm::vec4 r1(viewProj[0][1], viewProj[1][1], viewProj[2][1], viewProj[3][1]);
+    const glm::vec4 r2(viewProj[0][2], viewProj[1][2], viewProj[2][2], viewProj[3][2]);
+    const glm::vec4 r3(viewProj[0][3], viewProj[1][3], viewProj[2][3], viewProj[3][3]);
+    std::array<glm::vec4, 6> planes = {r3 + r0, r3 - r0, r3 + r1, r3 - r1, r2, r3 - r2}; // depth 0..1: near is r2
+    for (glm::vec4& p : planes) {
+        const float length = glm::length(glm::vec3(p));
+        if (length > 0.0f)
+            p /= length;
+    }
+    return planes;
+}
+
+bool sphereInView(const std::array<glm::vec4, 6>& planes, const glm::vec3& center, float radius)
+{
+    for (const glm::vec4& p : planes)
+        if (glm::dot(glm::vec3(p), center) + p.w < -radius)
+            return false;
+    return true;
+}
+
 bool castsInto(const Cascade& cascade, const glm::vec3& center, float radius)
 {
     const glm::vec3 p = glm::vec3(cascade.lightView * glm::vec4(center, 1.0f));

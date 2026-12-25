@@ -69,6 +69,21 @@ struct HudMatch {
     std::string bannerSub; // "Next match in 7 s"
 };
 
+// One line of the performance overlay: a section of the frame.
+struct HudPerfRow {
+    std::string name;
+    double averageMs = 0.0;
+    double worstMs = 0.0;
+    bool gpu = false; // measured on the GPU (now and then)
+};
+struct HudPerf {
+    bool visible = false;
+    std::string summary;           // fps, frame time and budget
+    std::vector<std::string> notes; // draw calls, culled, lights...
+    std::vector<HudPerfRow> rows;
+    double budgetMs = 1000.0 / 60.0;
+};
+
 struct HudState {
     bool visible = false;
     float hitPoints = 0.0f, maxHitPoints = 1.0f;
@@ -80,6 +95,7 @@ struct HudState {
     std::string notice;      // centre of the screen (respawn countdown)
     std::string hint;        // bottom right
     HudMatch match;
+    HudPerf perf;
 };
 
 enum class MessageKind { Info, Good, Bad };

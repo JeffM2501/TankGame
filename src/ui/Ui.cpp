@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <format>
+#include <functional>
+#include <optional>
 #include <utility>
 
 namespace tg::ui {
@@ -26,6 +28,7 @@ struct OptionRow {
     Rml::String name;
     Rml::String detail;
     bool selected = false;
+    bool operator==(const OptionRow&) const = default;
 };
 struct WeaponRow {
     Rml::String name;
@@ -36,6 +39,15 @@ struct WeaponRow {
     bool hasAmmo = false;
     bool usable = true;
     bool held = false;
+    bool operator==(const WeaponRow&) const = default;
+};
+struct PerfRowModel {
+    Rml::String name;
+    Rml::String average, worst; // "1.23"
+    Rml::String fill = "0%";    // the average against the frame budget
+    bool gpu = false;
+    bool over = false; // the worst frame overran the budget
+    bool operator==(const PerfRowModel&) const = default;
 };
 struct TeamRow {
     Rml::String name;
@@ -43,6 +55,7 @@ struct TeamRow {
     int score = 0;
     bool mine = false;
     Rml::String flag;
+    bool operator==(const TeamRow&) const = default;
 };
 struct ScoreRow {
     Rml::String name;
@@ -53,6 +66,7 @@ struct ScoreRow {
     bool me = false;
     bool carrier = false;
     bool alive = true;
+    bool operator==(const ScoreRow&) const = default;
 };
 struct StatsLineModel {
     Rml::String label, value;
@@ -98,12 +112,14 @@ struct ChatRow {
     Rml::String who, whoColor, text, textColor;
     float age = 0.0f;
     float opacity = 1.0f;
+    bool operator==(const ChatRow&) const = default;
 };
 struct MessageRow {
     Rml::String text;
     Rml::String kind; // info, good, bad
     float age = 0.0f;
     float opacity = 1.0f;
+    bool operator==(const MessageRow&) const = default;
 };
 
 // The SDL system interface, with RmlUi's log sent to ours.
@@ -396,6 +412,10 @@ struct Ui::Impl {
     Rml::String activeName, activeState;
     bool activeOn = false;
     Rml::String notice, hint;
+    bool perfVisible = false;
+    Rml::String perfSummary;
+    std::vector<Rml::String> perfNotes;
+    std::vector<PerfRowModel> perfRows;
     std::vector<MessageRow> messages;
     Rml::String modeName, goal, clock, standing, banner, bannerSub;
     std::vector<TeamRow> teams;
@@ -430,6 +450,22 @@ struct Ui::Impl {
         SDL_GetWindowSizeInPixels(window, &w, &h);
         context->SetDimensions({w, h});
         context->SetDensityIndependentPixelRatio(std::max(1.0f, static_cast<float>(h) / kReferenceHeight));
+    }
+
+    // HUD variables are compared with what was last shown each frame, and
+    // only those that changed are marked dirty: re-evaluating every binding
+    // (both score lists, the weapons...) each frame cost over a millisecond.
+    std::vector<std::function<void()>> hudTrackers;
+    template <class T>
+    void bindHudVar(Rml::DataModelConstructor& c, const char* name, T* value)
+    {
+        c.Bind(name, value);
+        hudTrackers.push_back([this, name, value, last = std::optional<T>()]() mutable {
+            if (last && *last == *value)
+                return;
+            last = *value;
+            hudModel.DirtyVariable(name);
+        });
     }
 
     bool bindHud()
@@ -477,31 +513,45 @@ struct Ui::Impl {
             s.RegisterMember("alive", &ScoreRow::alive);
         }
         c.RegisterArray<std::vector<ScoreRow>>();
-        c.Bind("mode_name", &modeName);
-        c.Bind("goal", &goal);
-        c.Bind("clock", &clock);
-        c.Bind("standing", &standing);
-        c.Bind("banner", &banner);
-        c.Bind("banner_sub", &bannerSub);
-        c.Bind("teams", &teams);
-        c.Bind("board", &board);
-        c.Bind("board_visible", &boardVisible);
-        c.Bind("side", &side);
-        c.Bind("side_visible", &sideVisible);
-        c.Bind("show_captures", &showCaptures);
-        c.Bind("show_teams", &showTeams);
-        c.Bind("visible", &hudVisible);
-        c.Bind("hp_text", &hpText);
-        c.Bind("hp_fill", &hpFill);
-        c.Bind("charge_text", &chargeText);
-        c.Bind("charge_fill", &chargeFill);
-        c.Bind("weapons", &weapons);
-        c.Bind("active_name", &activeName);
-        c.Bind("active_state", &activeState);
-        c.Bind("active_on", &activeOn);
-        c.Bind("notice", &notice);
-        c.Bind("hint", &hint);
-        c.Bind("messages", &messages);
+        bindHudVar(c, "mode_name", &modeName);
+        bindHudVar(c, "goal", &goal);
+        bindHudVar(c, "clock", &clock);
+        bindHudVar(c, "standing", &standing);
+        bindHudVar(c, "banner", &banner);
+        bindHudVar(c, "banner_sub", &bannerSub);
+        bindHudVar(c, "teams", &teams);
+        bindHudVar(c, "board", &board);
+        bindHudVar(c, "board_visible", &boardVisible);
+        bindHudVar(c, "side", &side);
+        bindHudVar(c, "side_visible", &sideVisible);
+        bindHudVar(c, "show_captures", &showCaptures);
+        bindHudVar(c, "show_teams", &showTeams);
+        bindHudVar(c, "visible", &hudVisible);
+        bindHudVar(c, "hp_text", &hpText);
+        bindHudVar(c, "hp_fill", &hpFill);
+        bindHudVar(c, "charge_text", &chargeText);
+        bindHudVar(c, "charge_fill", &chargeFill);
+        bindHudVar(c, "weapons", &weapons);
+        bindHudVar(c, "active_name", &activeName);
+        bindHudVar(c, "active_state", &activeState);
+        bindHudVar(c, "active_on", &activeOn);
+        bindHudVar(c, "notice", &notice);
+        bindHudVar(c, "hint", &hint);
+        if (auto s = c.RegisterStruct<PerfRowModel>()) {
+            s.RegisterMember("name", &PerfRowModel::name);
+            s.RegisterMember("average", &PerfRowModel::average);
+            s.RegisterMember("worst", &PerfRowModel::worst);
+            s.RegisterMember("fill", &PerfRowModel::fill);
+            s.RegisterMember("gpu", &PerfRowModel::gpu);
+            s.RegisterMember("over", &PerfRowModel::over);
+        }
+        c.RegisterArray<std::vector<PerfRowModel>>();
+        c.RegisterArray<std::vector<Rml::String>>(); // the overlay's notes (the first model to need it)
+        bindHudVar(c, "perf_visible", &perfVisible);
+        bindHudVar(c, "perf_summary", &perfSummary);
+        bindHudVar(c, "perf_notes", &perfNotes);
+        bindHudVar(c, "perf_rows", &perfRows);
+        bindHudVar(c, "messages", &messages);
         if (auto s = c.RegisterStruct<ChatRow>()) {
             s.RegisterMember("who", &ChatRow::who);
             s.RegisterMember("who_color", &ChatRow::whoColor);
@@ -510,8 +560,8 @@ struct Ui::Impl {
             s.RegisterMember("opacity", &ChatRow::opacity);
         }
         c.RegisterArray<std::vector<ChatRow>>();
-        c.Bind("chat", &chat);
-        c.Bind("chat_open", &chatShowAll);
+        bindHudVar(c, "chat", &chat);
+        bindHudVar(c, "chat_open", &chatShowAll);
         hudModel = c.GetModelHandle();
         return true;
     }
@@ -1023,6 +1073,14 @@ void Ui::update(float dt, const HudState& hud)
     m->activeOn = hud.activeOn;
     m->notice = hud.notice;
     m->hint = hud.hint;
+    m->perfVisible = hud.perf.visible;
+    m->perfSummary = hud.perf.summary;
+    m->perfNotes.assign(hud.perf.notes.begin(), hud.perf.notes.end());
+    m->perfRows.clear();
+    for (const HudPerfRow& r : hud.perf.rows)
+        m->perfRows.push_back({r.name, std::format("{:.2f}", r.averageMs), std::format("{:.2f}", r.worstMs),
+                               percent(static_cast<float>(r.averageMs / hud.perf.budgetMs)), r.gpu,
+                               r.worstMs > hud.perf.budgetMs});
 
     const HudMatch& match = hud.match;
     m->modeName = match.mode;
@@ -1073,7 +1131,8 @@ void Ui::update(float dt, const HudState& hud)
                       : recent       ? std::clamp((kChatLifetime - row.age) / 2.0f, 0.0f, 1.0f)
                                      : 0.0f;
     }
-    m->hudModel.DirtyAllVariables();
+    for (auto& track : m->hudTrackers)
+        track();
     m->context->Update();
     // The newest friends chat in view (the lines are laid out by now).
     if (m->scrollConversation && friendsOpen()) {
