@@ -29,6 +29,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 union SDL_Event;
@@ -179,6 +180,8 @@ private:
     FrameProfile m_profile;
     bool m_perfVisible = false;
     std::size_t m_lastViewTanks = 0;
+    // How far each tank's treads and wheels have rolled, by tank id.
+    std::unordered_map<std::uint32_t, sim::TrackMotion> m_trackMotion;
     float m_nextGpuTiming = 0.0f;
     std::vector<std::pair<std::string_view, double>> m_gpuTimes;
     void fillPerfOverlay();

@@ -94,7 +94,7 @@ VSOutput VSMain(VSInput input)
     o.tangent = float4(input.model0.xyz * input.tangent.x + input.model1.xyz * input.tangent.y +
                            input.model2.xyz * input.tangent.z,
                        input.tangent.w);
-    o.uv = input.uv;
+    o.uv = input.uv + input.extra.xy;
     o.color = input.color;
     o.params = input.params;
     return o;

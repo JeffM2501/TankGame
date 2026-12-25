@@ -331,7 +331,7 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
     vertexBuffers[1].slot = 1;
     vertexBuffers[1].pitch = sizeof(Instance);
     vertexBuffers[1].input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
-    SDL_GPUVertexAttribute attributes[10]{};
+    SDL_GPUVertexAttribute attributes[11]{};
     attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, position)};
     attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(Vertex, normal)};
     attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(Vertex, uv)};
@@ -341,6 +341,7 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
                                   static_cast<Uint32>(offsetof(Instance, model) + column * sizeof(glm::vec4))};
     attributes[8] = {8, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(Instance, color)};
     attributes[9] = {9, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(Instance, params)};
+    attributes[10] = {10, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(Instance, extra)};
 
     // The world: into the HDR target, depth tested.
     SDL_GPUColorTargetDescription colorTarget{};
@@ -351,7 +352,7 @@ bool Renderer::init(SDL_Window* window, const std::filesystem::path& shaderDir, 
     info.vertex_input_state.vertex_buffer_descriptions = vertexBuffers;
     info.vertex_input_state.num_vertex_buffers = 2;
     info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 10;
+    info.vertex_input_state.num_vertex_attributes = 11;
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
@@ -767,7 +768,7 @@ void Renderer::bindMaterial(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, 
 }
 
 void Renderer::drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& color, Material material,
-                        float gridCellSize, MaterialId surface, float teamMask)
+                        float gridCellSize, MaterialId surface, float teamMask, glm::vec2 uvOffset)
 {
     if (mesh >= m_meshes.size())
         return;
@@ -775,9 +776,16 @@ void Renderer::drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& co
         surface = kDefaultMaterial;
     // A see-through material (base colour alpha below 1) is drawn with the transparent ones.
     if (color.a < 1.0f || m_materials[surface].baseColor.a < 1.0f)
-        m_transparent.push_back({mesh, model, color, material, gridCellSize, surface, teamMask});
+        m_transparent.push_back({mesh, model, color, material, gridCellSize, surface, teamMask, uvOffset});
     else
-        m_draws.push_back({mesh, model, color, material, gridCellSize, surface, teamMask});
+        m_draws.push_back({mesh, model, color, material, gridCellSize, surface, teamMask, uvOffset});
+}
+
+std::pair<glm::vec3, float> Renderer::meshBounds(MeshId mesh) const
+{
+    if (mesh >= m_meshes.size())
+        return {glm::vec3(0.0f), 0.0f};
+    return {m_meshes[mesh].boundsCenter, m_meshes[mesh].boundsRadius};
 }
 
 void Renderer::drawRect(glm::vec2 minPx, glm::vec2 maxPx, const glm::vec4& color)
@@ -1082,7 +1090,8 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
     const std::array<glm::vec4, 6> planes = clipPlanes(viewProj);
     m_lastCulled = 0;
     auto instanceOf = [](const DrawItem& d) {
-        return Instance{d.model, d.color, glm::vec4(static_cast<float>(d.material), d.gridCellSize, d.teamMask, 0.0f)};
+        return Instance{d.model, d.color, glm::vec4(static_cast<float>(d.material), d.gridCellSize, d.teamMask, 0.0f),
+                        glm::vec4(d.uvOffset, 0.0f, 0.0f)};
     };
     std::stable_sort(m_draws.begin(), m_draws.end(), [](const DrawItem& a, const DrawItem& b) {
         return a.surface != b.surface ? a.surface < b.surface : a.mesh < b.mesh;
@@ -1122,7 +1131,7 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         m[1] = glm::vec4(r.v * k, 0.0f, 0.0f);
         m[3] = glm::vec4(r.origin.x * k.x - 1.0f, 1.0f + r.origin.y * k.y, 0.0f, 1.0f);
         overlay.push_back({m_quad, kDefaultMaterial, static_cast<std::uint32_t>(m_instances.size()), 1});
-        m_instances.push_back({m, r.color, glm::vec4(0.0f)});
+        m_instances.push_back({m, r.color, glm::vec4(0.0f), glm::vec4(0.0f)});
     }
     // Decals: one cube each, sized to the decal's diameter; its alpha the opacity.
     Batch decals{m_cube, kDefaultMaterial, static_cast<std::uint32_t>(m_instances.size()), 0};
@@ -1134,7 +1143,8 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
                 continue;
             glm::mat4 m = glm::translate(glm::mat4(1.0f), d.center);
             m = glm::scale(m, glm::vec3(d.radius * 2.0f));
-            m_instances.push_back({m, glm::vec4(0.0f, 0.0f, 0.0f, std::min(d.opacity, 1.0f)), glm::vec4(0.0f)});
+            m_instances.push_back({m, glm::vec4(0.0f, 0.0f, 0.0f, std::min(d.opacity, 1.0f)), glm::vec4(0.0f),
+                                    glm::vec4(0.0f)});
             ++decals.count;
         }
     }

@@ -5,6 +5,7 @@
 
 #include "core/Paths.h"
 #include "render/ModelData.h"
+#include "sim/ModelSetup.h"
 #include "render/Shadows.h"
 #include "render/Sky.h"
 
@@ -219,10 +220,32 @@ TEST_CASE("Models without textures keep their factors")
             const auto model = readModel(bytes, name, &error);
             REQUIRE_MESSAGE(model, error);
             CHECK(model->warnings.empty());
-            CHECK(model->images.size() == 3); // base colour, normal, metallic-roughness
-            REQUIRE(model->materials.size() == 1);
-            CHECK(model->materials[0].baseColorImage >= 0);
-            CHECK(model->materials[0].normalImage >= 0);
+            // The baked body (base colour, normal, metallic-roughness), and on
+            // tracked hulls a tread strip material of its own.
+            CHECK(model->images.size() >= 3);
+            REQUIRE_FALSE(model->materials.empty());
+            bool baked = false;
+            for (const MaterialData& m : model->materials) {
+                CHECK(m.baseColorImage >= 0);
+                if (m.name.starts_with("Mat_Baked")) {
+                    baked = true;
+                    CHECK(m.normalImage >= 0);
+                }
+            }
+            CHECK(baked);
+            // Every tread and wheel its sidecar names is a node in it.
+            const auto setup = sim::loadModelSetup(dataDir() / "models" / "tanks" / (std::string(name) + ".glb"), &error);
+            REQUIRE_MESSAGE(setup, error);
+            for (const auto& tread : setup->treads) {
+                CAPTURE(tread.node);
+                CHECK(std::any_of(model->nodes.begin(), model->nodes.end(),
+                                  [&](const NodeData& n) { return n.name == tread.node && !n.primitives.empty(); }));
+            }
+            for (const auto& wheel : setup->wheels) {
+                CAPTURE(wheel.node);
+                CHECK(std::any_of(model->nodes.begin(), model->nodes.end(),
+                                  [&](const NodeData& n) { return n.name == wheel.node; }));
+            }
         }
     }
     SUBCASE("An image that isn't a PNG falls back to the factors")

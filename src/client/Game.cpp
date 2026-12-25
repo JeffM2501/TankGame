@@ -2201,6 +2201,39 @@ void Game::drawTank(const sim::Tank& t)
         const glm::vec3 axis = glm::transpose(glm::mat3(hull.nodes[static_cast<std::size_t>(node)].local)) * right;
         poses.push_back({node, glm::rotate(glm::mat4(1.0f), t.aimPitch, axis), look.hideBarrel});
     }
+    // Treads slide and wheels turn as far as their side of the tank has rolled.
+    if (const auto motion = m_trackMotion.find(t.id); motion != m_trackMotion.end()) {
+        const float kitToTank = std::max(kit.scale, 1e-4f);
+        const auto sideways = [&](const glm::vec3& kitPoint) { return kit.toTank(kitPoint).x; };
+        for (const sim::ModelTread& tread : kit.treads) {
+            const int node = hull.findNode(tread.node);
+            if (node < 0 || hull.nodes[static_cast<std::size_t>(node)].parts.empty())
+                continue;
+            const glm::vec3 centre = m_renderer.meshBounds(hull.nodes[static_cast<std::size_t>(node)].parts[0].mesh).first;
+            const glm::vec3 kitCentre = glm::vec3(hull.restTransform(node) * glm::vec4(centre, 1.0f));
+            const double travel = motion->second.travelAt(sideways(kitCentre)) / kitToTank; // kit metres
+            render::NodePose pose{node};
+            pose.uvOffset = {static_cast<float>(std::remainder(travel * tread.scroll.x, 1.0)),
+                             static_cast<float>(std::remainder(travel * tread.scroll.y, 1.0))};
+            poses.push_back(pose);
+        }
+        for (const sim::ModelWheel& wheel : kit.wheels) {
+            const int node = hull.findNode(wheel.node);
+            if (node < 0)
+                continue;
+            const glm::mat4 rest = hull.restTransform(node);
+            const glm::vec3 pivot = wheel.pivot ? *wheel.pivot : glm::vec3(rest[3]);
+            const double travel = motion->second.travelAt(sideways(pivot)) / kitToTank;
+            // Kit space faces -Z: rolling forward turns the top of the wheel
+            // forward, a negative turn about +X.
+            const float angle = static_cast<float>(-std::remainder(travel / wheel.radius, glm::two_pi<double>()));
+            const glm::mat4 toNode = glm::inverse(rest);
+            const glm::vec3 axis = glm::normalize(glm::mat3(toNode) * wheel.axis);
+            const glm::vec3 p = glm::vec3(toNode * glm::vec4(pivot, 1.0f));
+            poses.push_back({node, glm::translate(glm::mat4(1.0f), p) * glm::rotate(glm::mat4(1.0f), angle, axis) *
+                                       glm::translate(glm::mat4(1.0f), -p)});
+        }
+    }
     render::drawModel(m_renderer, hull, root, poses, color, teamMask);
     for (const sim::TankPart& part : look.parts) {
         const glm::mat4& frame = part.node == sim::MountNode::Turret   ? turret
@@ -2350,9 +2383,17 @@ void Game::draw(const game::ClientView& view)
 
     // Tanks.
     m_lastViewTanks = view.tanks.size();
+    // Treads and wheels roll with the tank as drawn; tanks gone, or dead, start over.
+    std::erase_if(m_trackMotion, [&](const auto& entry) {
+        return std::none_of(view.tanks.begin(), view.tanks.end(),
+                            [&](const sim::Tank& t) { return t.id == entry.first && t.alive; });
+    });
     for (const sim::Tank& tank : view.tanks)
-        if (tank.alive && !tank.hidden && tank.chassis)
-            drawTank(tank.id == me ? player : tank);
+        if (tank.alive && !tank.hidden && tank.chassis) {
+            const sim::Tank& drawn = tank.id == me ? player : tank;
+            m_trackMotion[tank.id].update(drawn.position, drawn.hullYaw);
+            drawTank(drawn);
+        }
 
     // Drones: a base and a small turret.
     for (const sim::Drone& d : view.drones) {

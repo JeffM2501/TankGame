@@ -142,7 +142,10 @@ TEST_CASE("A sidecar's colliders replace the model's nodes, and collide as they 
     s.write(modelSetupFile(glb), modelSetupJson(setup));
     const auto fromSidecar = loadModelColliders(glb, &error);
     REQUIRE_MESSAGE(fromSidecar, error);
-    CHECK(modelSetupJson({*fromSidecar, {}}) == modelSetupJson({*fromNodes, {}}));
+    ModelSetup a, b;
+    a.colliders = *fromSidecar;
+    b.colliders = *fromNodes;
+    CHECK(modelSetupJson(a) == modelSetupJson(b));
     CHECK(worldFrom().raycastStatic({0, 1, 0}, {0, 0, 1}, 50.0f) == doctest::Approx(nodesHit));
 
     // A bigger box in the sidecar: tanks and shots meet that instead.
@@ -252,4 +255,87 @@ TEST_CASE("Chassis take the turret pivot and muzzle from their model's sidecar")
     CHECK(error.find("turret") != std::string::npos);
     std::ofstream(sidecar) << "{ \"points\": [] }";
     CHECK_FALSE(loadDefs(s.root, &error));
+}
+
+TEST_CASE("Sidecars name treads that slide and wheels that turn")
+{
+    const Json file = Json::parse(R"({
+        "format": 1,
+        "treads": [ { "node": "treads_L", "scroll": [-2.5, 0] }, { "node": "treads_R", "scroll": [-2.5, 0.25] } ],
+        "wheels": [ { "node": "wheel.001", "radius": 0.4 },
+                    { "node": "sprocket", "radius": 0.3, "axis": [0, 0, 2], "pivot": [1, 0.3, -1.5] } ] })");
+    std::string error;
+    const auto setup = parseModelSetup(file, &error);
+    REQUIRE_MESSAGE(setup, error);
+    REQUIRE(setup->treads.size() == 2);
+    CHECK(setup->treads[1].node == "treads_R");
+    CHECK(setup->treads[1].scroll == glm::vec2(-2.5f, 0.25f));
+    REQUIRE(setup->wheels.size() == 2);
+    CHECK(setup->wheels[0].node == "wheel.001"); // any glTF node name
+    CHECK(setup->wheels[0].axis == glm::vec3(1, 0, 0)); // the default
+    CHECK_FALSE(setup->wheels[0].pivot);
+    CHECK(setup->wheels[1].axis == glm::vec3(0, 0, 1)); // made unit
+    REQUIRE(setup->wheels[1].pivot);
+    CHECK(*setup->wheels[1].pivot == glm::vec3(1.0f, 0.3f, -1.5f));
+
+    const Json written = modelSetupJson(*setup);
+    const auto again = parseModelSetup(written, &error);
+    REQUIRE_MESSAGE(again, error);
+    CHECK(again->treads == setup->treads);
+    CHECK(again->wheels == setup->wheels);
+
+    for (const char* bad : {R"({"treads": {}})", R"({"treads": [{"scroll": [1, 0]}]})",
+                            R"({"treads": [{"node": "t", "scroll": [1]}]})",
+                            R"({"wheels": [{"node": "w", "radius": 0}]})",
+                            R"({"wheels": [{"node": "w", "axis": [0, 0, 0]}]})",
+                            R"({"wheels": [{"node": "w", "pivot": [0, 0]}]})"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(parseModelSetup(Json::parse(bad)));
+    }
+
+    // The shipped tracked hulls carry theirs onto the chassis's look.
+    const auto dir = findDataDir();
+    REQUIRE(dir);
+    const auto defs = loadDefs(*dir, &error);
+    REQUIRE_MESSAGE(defs, error);
+    for (const auto& [id, look] : defs->visuals.chassis) {
+        CAPTURE(id);
+        if (look.hull == "tanks/tank_medium_camo" || look.hull == "tanks/tank_heavy_b50")
+            CHECK(look.treads.size() == 2);
+    }
+}
+
+TEST_CASE("Track motion: forward travel, and each side's share of a turn")
+{
+    TrackMotion m;
+    m.update({0, 0, 0}, 0.0f); // the first sight of a tank only sets where it is
+    CHECK(m.travel == 0.0);
+    // Forward is +Z at yaw 0 (forwardFromYaw).
+    for (int i = 1; i <= 10; ++i)
+        m.update({0, 0, static_cast<float>(i)}, 0.0f);
+    CHECK(m.travel == doctest::Approx(10.0));
+    CHECK(m.travelAt(-1.5f) == doctest::Approx(10.0)); // straight on, both sides alike
+    m.update({0, 0, 9}, 0.0f);                         // backing up
+    CHECK(m.travel == doctest::Approx(9.0));
+
+    // Turning on the spot: the two sides roll opposite ways, as far as an
+    // arc at their distance from the middle.
+    TrackMotion spin;
+    spin.update({0, 0, 0}, 0.0f);
+    spin.update({0, 0, 0}, 0.5f);
+    CHECK(spin.travel == doctest::Approx(0.0));
+    CHECK(spin.travelAt(1.2f) == doctest::Approx(-0.6));
+    CHECK(spin.travelAt(-1.2f) == doctest::Approx(0.6));
+
+    // Across the wrap at pi: a small turn, not most of a circle.
+    TrackMotion wrap;
+    wrap.update({0, 0, 0}, 3.1f);
+    wrap.update({0, 0, 0}, -3.1f);
+    CHECK(wrap.turned == doctest::Approx(2.0 * 3.14159265 - 6.2).epsilon(0.001));
+
+    // A respawn (a jump of over 4 m) isn't rolled.
+    TrackMotion respawn;
+    respawn.update({0, 0, 0}, 0.0f);
+    respawn.update({0, 0, 50}, 0.0f);
+    CHECK(respawn.travel == 0.0);
 }

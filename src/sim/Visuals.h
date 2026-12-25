@@ -10,6 +10,8 @@
 // the hull's setup sidecar (sim/ModelSetup.h), in the kit model's space with
 // the turret turned straight ahead; "mounts" says which node each rides on.
 
+#include "sim/ModelSetup.h"
+
 #include <glm/vec3.hpp>
 
 #include <cstdint>
@@ -36,6 +38,8 @@ struct ChassisVisual {
     glm::vec3 turretPivot{0.0f}; // the hull setup's "turret" point (kit space)
     glm::vec3 barrelPivot{0.0f}; // its "main" point: where the main weapon pitches
     std::map<std::string, glm::vec3> points; // every mount's point (kit space)
+    std::vector<ModelTread> treads;          // the hull's, from its sidecar
+    std::vector<ModelWheel> wheels;
 
     // A point in the kit model's space, in the tank's (relative to its hull origin), and back.
     [[nodiscard]] glm::vec3 toTank(const glm::vec3& kitPoint) const;
@@ -72,6 +76,22 @@ struct TankLook {
     const ChassisVisual* chassis = nullptr; // null: no visual for this chassis
     std::vector<TankPart> parts;
     bool hideBarrel = false; // the main weapon's part replaces the hull's own barrel
+};
+
+// How far a tank's treads and wheels have rolled (sim/ModelSetup.h), from
+// where it is drawn frame to frame: the distance its hull has moved forward,
+// and how far it has turned. A part off to one side rolls further on the
+// outside of a turn: travelAt gives the distance at that sideways offset (in
+// the tank's space, +X). A jump of over 4 m at once (a respawn) isn't rolled.
+struct TrackMotion {
+    glm::vec3 position{0.0f};
+    float yaw = 0.0f;
+    double travel = 0.0; // metres forward
+    double turned = 0.0; // radians, unwrapped
+    bool started = false;
+
+    void update(const glm::vec3& position, float yaw);
+    [[nodiscard]] double travelAt(float sideways) const { return travel - turned * sideways; }
 };
 
 // The parts a loadout puts on its chassis's hull: the main weapon on "main",

@@ -11,5 +11,23 @@
     "front": [0, 0.3, -2.05],
     "rear": [0, 0.55, 2.1],
     "deck": [0, 1.53, 1.8]
-  }
+  },
+  "treads": [
+    {"node": "treads_L", "scroll": [-2.47, 0]},
+    {"node": "treads_R", "scroll": [-2.47, 0]}
+  ],
+  "wheels": [
+    {"node": "sprocket_L_front", "radius": 0.37},
+    {"node": "sprocket_L_rear", "radius": 0.37},
+    {"node": "sprocket_R_front", "radius": 0.37},
+    {"node": "sprocket_R_rear", "radius": 0.37},
+    {"node": "wheel_L_0", "radius": 0.36},
+    {"node": "wheel_L_1", "radius": 0.36},
+    {"node": "wheel_L_2", "radius": 0.36},
+    {"node": "wheel_L_3", "radius": 0.36},
+    {"node": "wheel_R_0", "radius": 0.36},
+    {"node": "wheel_R_1", "radius": 0.36},
+    {"node": "wheel_R_2", "radius": 0.36},
+    {"node": "wheel_R_3", "radius": 0.36}
+  ]
 }

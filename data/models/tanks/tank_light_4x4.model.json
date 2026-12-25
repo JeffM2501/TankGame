@@ -11,5 +11,11 @@
     "front": [0, 0.35, -2.08],
     "rear": [0, 0.55, 1.84],
     "deck": [0, 1.58, 1.45]
-  }
+  },
+  "wheels": [
+    {"node": "wheel_L_0", "radius": 0.503},
+    {"node": "wheel_L_1", "radius": 0.462},
+    {"node": "wheel_R_0", "radius": 0.503},
+    {"node": "wheel_R_1", "radius": 0.462}
+  ]
 }

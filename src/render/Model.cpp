@@ -19,6 +19,14 @@ int Model::findNode(const std::string& name) const
     return -1;
 }
 
+glm::mat4 Model::restTransform(int node) const
+{
+    glm::mat4 m(1.0f);
+    for (int i = node; i >= 0 && static_cast<std::size_t>(i) < nodes.size(); i = nodes[static_cast<std::size_t>(i)].parent)
+        m = nodes[static_cast<std::size_t>(i)].local * m;
+    return m;
+}
+
 namespace {
 
 Model upload(Renderer& renderer, const ModelData& data, const std::string& label)
@@ -120,13 +128,17 @@ void drawModel(Renderer& renderer, const Model& model, const glm::mat4& root, st
 
     for (std::size_t i = 0; i < model.nodes.size(); ++i) {
         const glm::mat4& m = resolve(static_cast<int>(i));
-        const bool hidden = std::any_of(poses.begin(), poses.end(), [&](const NodePose& p) {
-            return p.node == static_cast<int>(i) && p.hidden;
-        });
+        bool hidden = false;
+        glm::vec2 uvOffset(0.0f);
+        for (const NodePose& p : poses)
+            if (p.node == static_cast<int>(i)) {
+                hidden = hidden || p.hidden;
+                uvOffset += p.uvOffset;
+            }
         if (hidden)
             continue;
         for (const ModelPart& part : model.nodes[i].parts)
-            renderer.drawMesh(part.mesh, m, tint, Material::Lit, 2.0f, part.material, teamMask);
+            renderer.drawMesh(part.mesh, m, tint, Material::Lit, 2.0f, part.material, teamMask, uvOffset);
     }
 }
 

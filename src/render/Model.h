@@ -36,12 +36,15 @@ struct Model {
 
     // Index of the first node with this name, or -1.
     [[nodiscard]] int findNode(const std::string& name) const;
+    // A node's transform at rest, in the model's space (its parents' applied).
+    [[nodiscard]] glm::mat4 restTransform(int node) const;
 };
 
 struct NodePose {
     int node = -1;
     glm::mat4 transform{1.0f}; // applied after the node's own local transform
     bool hidden = false;       // the node's own meshes aren't drawn (its children still are)
+    glm::vec2 uvOffset{0.0f};  // added to the node's own meshes' texture coordinates
 };
 
 std::optional<Model> loadModel(Renderer& renderer, const std::filesystem::path& file, std::string* error);

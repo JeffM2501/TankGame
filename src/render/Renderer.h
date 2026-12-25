@@ -137,8 +137,12 @@ public:
     // teamMask > 0, color.rgb is a team colour rather than a multiplier: it
     // recolours the material's painted areas (PbrMaterial::teamPaint) at their
     // own brightness and leaves the rest alone; teamMask is how far.
+    // `uvOffset` is added to the mesh's texture coordinates (sliding treads).
     void drawMesh(MeshId mesh, const glm::mat4& model, const glm::vec4& color, Material material = Material::Lit,
-                  float gridCellSize = 2.0f, MaterialId surface = kDefaultMaterial, float teamMask = 0.0f);
+                  float gridCellSize = 2.0f, MaterialId surface = kDefaultMaterial, float teamMask = 0.0f,
+                  glm::vec2 uvOffset = glm::vec2(0.0f));
+    // The sphere around a mesh's vertices (its own space); radius 0 when unknown.
+    [[nodiscard]] std::pair<glm::vec3, float> meshBounds(MeshId mesh) const;
     // A point light or a hit decal for this frame (render/Effects); dropped when
     // its effect is switched off. The renderer shades the kMaxFrameLights that
     // matter most and draws up to kMaxFrameDecals decals.
@@ -212,6 +216,7 @@ private:
         glm::mat4 model;
         glm::vec4 color;
         glm::vec4 params; // x: shading, y: grid cell size, z: team mask
+        glm::vec4 extra;  // xy: texture coordinate offset
     };
     struct DrawItem {
         MeshId mesh;
@@ -221,6 +226,7 @@ private:
         float gridCellSize;
         MaterialId surface;
         float teamMask;
+        glm::vec2 uvOffset;
     };
     struct RectItem {
         glm::vec2 origin;

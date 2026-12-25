@@ -2,6 +2,7 @@
 
 #include "sim/Defs.h"
 
+#include <glm/gtc/constants.hpp>
 #include <glm/trigonometric.hpp>
 
 #include <algorithm>
@@ -35,6 +36,20 @@ std::vector<std::string> TankVisuals::modelNames() const
         for (const auto& [id, p] : *parts)
             names.insert(p.model);
     return {names.begin(), names.end()};
+}
+
+void TrackMotion::update(const glm::vec3& now, float nowYaw)
+{
+    if (started) {
+        const glm::vec3 step = now - position;
+        if (step.x * step.x + step.y * step.y + step.z * step.z <= 4.0f * 4.0f) {
+            travel += step.x * std::sin(nowYaw) + step.z * std::cos(nowYaw); // along forwardFromYaw
+            turned += std::remainder(nowYaw - yaw, glm::two_pi<float>());
+        }
+    }
+    position = now;
+    yaw = nowYaw;
+    started = true;
 }
 
 TankLook assembleTank(const TankVisuals& visuals, const Loadout& loadout)

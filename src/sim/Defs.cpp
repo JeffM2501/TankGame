@@ -427,6 +427,8 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
             for (const auto& [mount, def] : defs.visuals.mounts)
                 if (const ModelPoint* p = setup->findPoint(mount))
                     look.points[mount] = p->position;
+            look.treads = setup->treads;
+            look.wheels = setup->wheels;
             if (turret)
                 chassis.turretPivot = look.toTank(turret->position);
             else if (!j.contains("turretPivot"))
