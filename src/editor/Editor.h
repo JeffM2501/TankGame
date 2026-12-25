@@ -392,6 +392,7 @@ private:
     glm::vec2 m_clickStart{0.0f};
     Tool m_tool = Tool::Move;
     bool m_snap = true;
+    bool m_fog = false; // the game's distance fog, in the map view (off: the far side stays clear)
     float m_grid = 1.0f;
     bool m_angleSnap = true;
     float m_angleStep = 15.0f;

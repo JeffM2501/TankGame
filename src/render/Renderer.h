@@ -183,6 +183,9 @@ public:
     // Bloom, FXAA, SSAO, lights and decals, each on or off (effectsFor gives a preset's).
     void setEffects(const EffectSettings& effects) { m_effects = effects; }
     [[nodiscard]] const EffectSettings& effects() const { return m_effects; }
+    // Distance fog (fading to the sky past 80 m); the editor turns it off.
+    void setFog(bool on) { m_fog = on; }
+    [[nodiscard]] bool fog() const { return m_fog; }
     // Where the CPU side of each frame goes ("render: ..." sections), or null.
     void setProfile(FrameProfile* profile) { m_profile = profile; }
     // Times the GPU on the next frame: it is sent in parts (shadows, scene,
@@ -265,6 +268,7 @@ private:
     SDL_GPUGraphicsPipeline* m_bloomUpPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_fxaaPipeline = nullptr;
     EffectSettings m_effects;
+    bool m_fog = true;
     std::vector<PointLight> m_lights;
     std::vector<Decal> m_decals;
     std::size_t m_lastLights = 0;

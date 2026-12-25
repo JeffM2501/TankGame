@@ -76,7 +76,9 @@ name or kind.
 | Ctrl+D | Duplicate (the copy is offset by 1 m) |
 | Delete | Delete |
 
-Grid and angle steps are in the viewport toolbar.
+Grid and angle steps are in the viewport toolbar. So is Fog: the game's
+distance fog is off in the editor, so the far side of the map stays clear;
+tick it to see the map as players will.
 
 The inspector edits the selection: its name, its position (the bottom
 centre) and its yaw (90° turns the front from +Z to +X), then each of its

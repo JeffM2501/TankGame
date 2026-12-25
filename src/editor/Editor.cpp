@@ -265,6 +265,7 @@ bool Editor::frame(double dt)
     ImGui::Render();
     const float density = SDL_GetWindowPixelDensity(m_window);
     m_renderer.setSceneRect(m_viewMin * density, m_viewMax * density);
+    m_renderer.setFog(m_fog && !inModel() && !inGraph());
     return m_renderer.render(viewProjection(), m_camera.position());
 }
 

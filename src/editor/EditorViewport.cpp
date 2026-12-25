@@ -240,6 +240,10 @@ void Editor::drawViewportToolbar()
         return; // a model is not played
     }
     ImGui::SameLine(0.0f, 18.0f);
+    ImGui::Checkbox("Fog", &m_fog);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        ImGui::SetTooltip("Show the game's distance fog (off, the whole map stays clear to edit)");
+    ImGui::SameLine(0.0f, 18.0f);
     const bool playing = m_playTest && m_playTest->serverRunning();
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.42f, 0.22f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.55f, 0.29f, 1.0f));

@@ -1294,7 +1294,7 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
     for (std::size_t c = 0; c + 1 < splits.size() && c < 4; ++c)
         fs.splits[static_cast<int>(c)] = splits[c + 1];
     fs.lightDir = glm::vec4(glm::normalize(lightDirection), static_cast<float>(cascades.size()));
-    fs.cameraPos = glm::vec4(cameraPos, 80.0f);
+    fs.cameraPos = glm::vec4(cameraPos, m_fog ? 80.0f : 1.0e30f); // fog starts there
     fs.cameraForward = glm::vec4(frustum.forward, shadowFar);
     fs.sunColor = glm::vec4(m_sky.sunColor, m_sky.sunDisc);
     fs.zenith = glm::vec4(m_sky.zenith, static_cast<float>(m_environmentLevels - 1));
