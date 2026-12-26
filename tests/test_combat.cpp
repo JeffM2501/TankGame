@@ -140,6 +140,18 @@ TEST_CASE("Arsenal and accessories match the design doc")
     CHECK(d.findWeapon("blaster")->slots.at("heavy") == WeaponSlot::Alt);
     CHECK(d.findWeapon("rockets")->specialAmmo == 25);
     CHECK(d.findWeapon("chaingun")->chargeCost == 5.0f);
+    // The guns throw out shell casings: the cannon a big one, the shotgun a
+    // red one. A laser or a rocket launcher throws none.
+    CHECK(d.findWeapon("machinegun")->casingSize > 0.0f);
+    CHECK(d.findWeapon("chaingun")->casingSize > 0.0f);
+    CHECK(d.findWeapon("cannon")->casingSize > d.findWeapon("chaingun")->casingSize * 2.0f);
+    const WeaponDef& shotgun = *d.findWeapon("shotgun");
+    CHECK(shotgun.casingSize > 0.0f);
+    CHECK(shotgun.casingColor.r > shotgun.casingColor.g * 3.0f);
+    CHECK_FALSE(shotgun.casingMetal); // red plastic
+    CHECK(d.findWeapon("cannon")->casingMetal); // shiny brass
+    CHECK(d.findWeapon("laser")->casingSize == 0.0f);
+    CHECK(d.findWeapon("rockets")->casingSize == 0.0f);
     CHECK(d.findAccessory("shieldprojector")->drain == 25.0f);
     CHECK(d.findAccessory("droneturret")->activationCost == 50.0f);
 
@@ -285,6 +297,44 @@ TEST_CASE("Grenades arc under gravity and burst on their fuse")
     const auto events = run(world, 180);
     CHECK(world.projectiles().empty());
     CHECK(count(events, SimEvent::Type::Explosion) == 1);
+}
+
+TEST_CASE("The grenade's drop crosshair shows where it really comes down")
+{
+    float lastRange = 0.0f;
+    for (const float pitch : {4.0f, 30.0f}) { // 30: as high as the turret goes
+        CAPTURE(pitch);
+        World world(defs(), arena());
+        const auto shooter = place(world, build("light", "blaster", "grenade"), 0, {0, 0, 0});
+        TankInput in;
+        in.aimPitch = glm::radians(pitch);
+        world.setInput(shooter, in);
+        run(world, 60); // the turret settles on the aim
+
+        const WeaponDef& grenade = *defs().findWeapon("grenade");
+        const World::LobPrediction lob = world.predictLob(*world.findTank(shooter), grenade);
+        REQUIRE(lob.path.size() > 10);
+        CHECK(lob.path.front() == world.findTank(shooter)->muzzle());
+        // Even at full elevation it comes down before its fuse runs out,
+        // and further than a flat shot.
+        CHECK_FALSE(lob.burst);
+        CHECK(lob.end.y < 0.05f);
+        const float range = glm::length(glm::vec2(lob.end.x, lob.end.z));
+        CHECK(range > lastRange + 10.0f);
+        lastRange = range;
+
+        in.fireAlt = true;
+        world.setInput(shooter, in);
+        auto events = run(world, 1);
+        in.fireAlt = false;
+        world.setInput(shooter, in);
+        const auto later = run(world, 180);
+        events.insert(events.end(), later.begin(), later.end());
+        const auto blast = std::find_if(events.begin(), events.end(),
+                                        [](const SimEvent& e) { return e.type == SimEvent::Type::Explosion; });
+        REQUIRE(blast != events.end());
+        CHECK(glm::distance(blast->position, lob.end) < 0.5f);
+    }
 }
 
 TEST_CASE("Designated targets draw homing missiles; jamming breaks the lock")

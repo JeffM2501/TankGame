@@ -152,10 +152,11 @@ inside your spawn zone, otherwise when you next spawn. Things to watch:
 | `specialAmmo` | all | Rounds carried; 0 (default) for unlimited |
 | `damage` | all | Damage of a direct hit |
 | `color` | all | Beams, light, and shots with no model, [r, g, b] |
+| `casing` | all | A spent shell casing flies out as it fires (looks only): `{ "size": metres long (default 0.22), "color": [r, g, b] (default brass), "metal": shiny, or false for plastic like a shotgun shell (default true) }` |
 | `speed` | projectile | Metres per second (default 80) |
 | `lifetime` | projectile | Seconds before it vanishes (default 1.5) |
 | `radius` | projectile | Size of the shot, metres (default 0.15) |
-| `gravity` | projectile | Multiple of world gravity: above 0 lobs it |
+| `gravity` | projectile | Multiple of world gravity: above 0 lobs it, and the HUD adds a drop crosshair where it will land |
 | `pellets` | projectile | Shots per trigger pull (default 1) |
 | `spread` | projectile | Cone half-angle, degrees |
 | `splashRadius`, `splashDamage` | projectile | An explosion on impact, weaker towards its edge; walls block it |

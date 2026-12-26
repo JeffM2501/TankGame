@@ -55,11 +55,21 @@ struct PartExhaust {
     std::string mount; // empty: on the part
 };
 
+// A projectile's exhaust trail (rockets, missiles): fire at its nozzle and
+// smoke left hanging along its path.
+struct ProjectileTrail {
+    bool on = false;
+    float at = 0.0f;                     // the nozzle, along the model's Z (negative: behind its centre)
+    glm::vec3 color{1.0f, 0.5f, 0.15f};  // the flame's colour
+    float scale = 1.0f;                  // flame and smoke size
+};
+
 struct PartVisual {
     std::string model;               // model name under data/models
     std::vector<std::string> mounts; // accessories: the mounts it may take, best first
     float scale = 1.0f;
     std::vector<PartExhaust> exhausts; // accessories with jets: where the flames come out
+    ProjectileTrail trail;             // projectiles: an exhaust trail
 };
 
 struct TankVisuals {

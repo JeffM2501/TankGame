@@ -196,6 +196,7 @@ private:
     render::MeshId m_cylinder = render::kInvalidMesh;
     render::MeshId m_sphere = render::kInvalidMesh;
     render::MeshId m_puff = render::kInvalidMesh; // explosions' low-poly ball
+    render::MaterialId m_shinyMetal = render::kDefaultMaterial; // shell casings' polished brass
     render::MeshId m_beamTube = render::kInvalidMesh;
     render::MeshId m_shieldSphere = render::kInvalidMesh;   // a smooth ball for the Shield Projector's bubble
     std::map<int, render::MeshId> m_shieldArcs;             // Directional Shield panels, by arc (degrees)
@@ -219,6 +220,7 @@ private:
     sim::Visibility m_offlineVisibility; // offline play builds its own radar
     std::vector<sim::Tank> m_prevTanks;
     std::vector<sim::Projectile> m_prevProjectiles;
+    std::unordered_map<std::uint32_t, glm::vec3> m_trailNozzles; // by projectile id: where its trail left off
 
     // Online.
     std::unique_ptr<net::EnetClientTransport> m_transport;

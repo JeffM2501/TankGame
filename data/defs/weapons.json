@@ -31,7 +31,7 @@
       "chargeCost": 20, "specialAmmo": 0, "cooldown": 0.8,
       "damage": 45, "speed": 100, "lifetime": 1.6, "radius": 0.35,
       "splashRadius": 3, "splashDamage": 20,
-      "color": [1.0, 0.75, 0.3]
+      "color": [1.0, 0.75, 0.3], "casing": { "size": 0.7 }
     },
     "laser": {
       "name": "Laser", "type": "hitscan",
@@ -45,14 +45,14 @@
       "slots": { "light": "main", "medium": "main", "heavy": "alt" },
       "chargeCost": 2, "specialAmmo": 0, "cooldown": 0.09,
       "damage": 8, "speed": 170, "lifetime": 0.7, "radius": 0.12, "spread": 1.0,
-      "color": [1.0, 1.0, 0.6]
+      "color": [1.0, 1.0, 0.6], "casing": { "size": 0.22 }
     },
     "chaingun": {
       "name": "Chain Gun", "type": "projectile",
       "slots": { "medium": "main", "heavy": "main" },
       "chargeCost": 5, "specialAmmo": 0, "cooldown": 0.06,
       "damage": 10, "speed": 160, "lifetime": 0.7, "radius": 0.12, "spread": 1.6,
-      "color": [1.0, 0.9, 0.45]
+      "color": [1.0, 0.9, 0.45], "casing": { "size": 0.22 }
     },
     "designator": {
       "name": "Target Designator", "type": "hitscan",
@@ -66,7 +66,7 @@
       "slots": { "light": "main", "medium": "alt", "heavy": "alt" },
       "chargeCost": 8, "specialAmmo": 0, "cooldown": 0.7,
       "damage": 8, "pellets": 8, "spread": 4, "speed": 130, "lifetime": 0.35, "radius": 0.12,
-      "color": [1.0, 0.85, 0.6]
+      "color": [1.0, 0.85, 0.6], "casing": { "size": 0.3, "color": [0.8, 0.08, 0.06], "metal": false }
     },
     "mortar": {
       "name": "Mortar", "type": "projectile",
@@ -102,7 +102,7 @@
       "name": "Grenade", "type": "projectile",
       "slots": { "light": "alt", "medium": "alt", "heavy": "alt" },
       "chargeCost": 5, "specialAmmo": 0, "cooldown": 1.0,
-      "damage": 10, "speed": 30, "lifetime": 2.0, "radius": 0.25, "gravity": 1.0,
+      "damage": 10, "speed": 36, "lifetime": 2.0, "radius": 0.25, "gravity": 1.0,
       "splashRadius": 5, "splashDamage": 35, "explodeOnExpire": true,
       "color": [0.5, 0.8, 0.3]
     },

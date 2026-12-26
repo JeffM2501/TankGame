@@ -156,6 +156,19 @@ TEST_CASE("Every chassis, weapon and accessory has a visual, and its models load
     }
 }
 
+TEST_CASE("Rockets and missiles trail fire and smoke from their nozzles; bullets don't")
+{
+    const auto& p = defs().visuals.projectiles;
+    for (const char* id : {"rockets", "missiles"}) {
+        CAPTURE(id);
+        const sim::ProjectileTrail& t = p.at(id).trail;
+        CHECK(t.on);
+        CHECK(t.at < -0.3f); // at the tail, behind the model's centre
+    }
+    CHECK_FALSE(p.at("chaingun").trail.on);
+    CHECK_FALSE(p.at("grenade").trail.on);
+}
+
 TEST_CASE("Projectile, drone and flag visuals must name real projectile weapons and fit")
 {
     // A copy of the data loadDefs reads, with visuals.json edited.
@@ -185,6 +198,8 @@ TEST_CASE("Projectile, drone and flag visuals must name real projectile weapons 
               .find("unknown weapon 'zap'") != std::string::npos);
     CHECK(tryWith(drone, "\"drone\": { \"model\": \"objects/drone_turret\", \"scale\": 0 }")
               .find("scale must be positive") != std::string::npos);
+    CHECK(tryWith("\"at\": -0.44,", "\"at\": -0.44, \"scale\": 0,").find("trail scale must be positive") !=
+          std::string::npos);
     CHECK(tryWith("\"dir\": [0, -1, 0.35]", "\"dir\": [0, 0, 0]").find("exhaust dir must not be zero") !=
           std::string::npos);
     CHECK(tryWith("\"mount\": \"front\"", "\"mount\": \"nose\"").find("unknown mount 'nose'") !=

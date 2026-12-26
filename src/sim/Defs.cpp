@@ -205,6 +205,14 @@ WeaponDef parseWeapon(const std::string& id, const Json& j)
     d.lockCone = jsonGetOr(j, "lockCone", d.lockCone);
     d.range = jsonGetOr(j, "range", d.range);
     d.designate = jsonGetOr(j, "designate", d.designate);
+    if (j.contains("casing")) {
+        const Json& c = j.at("casing");
+        d.casingSize = jsonGetOr(c, "size", 0.22f);
+        d.casingColor = jsonGetOr(c, "color", d.casingColor);
+        d.casingMetal = jsonGetOr(c, "metal", d.casingMetal);
+        if (d.casingSize <= 0.0f)
+            throw std::runtime_error("casing size must be above 0");
+    }
     d.heal = jsonGetOr(j, "heal", d.heal);
     d.arc = jsonGetOr(j, "arc", d.arc);
     d.areaRadius = jsonGetOr(j, "areaRadius", d.areaRadius);
@@ -362,7 +370,17 @@ TankVisuals parseVisuals(const Json& j, std::string& current)
     if (j.contains("projectiles"))
         for (const auto& [weapon, e] : j.at("projectiles").items()) {
             current = "visuals: projectile '" + weapon + "'";
-            v.projectiles.emplace(weapon, model(e));
+            PartVisual p = model(e);
+            if (e.contains("trail")) {
+                const Json& t = e.at("trail");
+                p.trail.on = true;
+                p.trail.at = jsonGetOr(t, "at", p.trail.at);
+                p.trail.color = jsonGetOr(t, "color", p.trail.color);
+                p.trail.scale = jsonGetOr(t, "scale", p.trail.scale);
+                if (!(p.trail.scale > 0.0f))
+                    throw std::runtime_error("trail scale must be positive");
+            }
+            v.projectiles.emplace(weapon, std::move(p));
         }
     for (const auto& [key, out] : {std::pair<const char*, PartVisual*>{"drone", &v.drone}, {"flag", &v.flag}, {"marker", &v.marker}})
         if (j.contains(key)) {

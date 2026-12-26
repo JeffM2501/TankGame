@@ -114,6 +114,61 @@ TEST_CASE("Bursts of light spawn their motes and die away")
     CHECK(flag.particleCount() > pickup.particleCount());
 }
 
+TEST_CASE("A rocket's trail leaves smoke all along its path, and it clears")
+{
+    // A fast stretch (a rocket moving 10 m in a frame) is covered end to end.
+    Explosions fx;
+    fx.trail({0.0f, 2.0f, 0.0f}, {0.0f, 2.0f, 10.0f}, {1.0f, 0.5f, 0.15f});
+    CHECK(fx.particleCount() > 30);
+    run(fx, 0.25f); // the fire is gone; the smoke hangs
+    const std::size_t smoke = fx.particleCount();
+    CHECK(smoke > 25);
+    run(fx, 0.5f);
+    CHECK(fx.particleCount() == smoke);
+    run(fx, 2.0f);
+    CHECK(fx.particleCount() == 0);
+    // Standing still lays nothing.
+    Explosions still;
+    still.trail({1, 1, 1}, {1, 1, 1}, {1, 1, 1});
+    CHECK(still.particleCount() == 0);
+}
+
+TEST_CASE("Shell casings fly out sideways, land on the floor, and are gone soon after")
+{
+    Explosions fx;
+    const glm::vec3 port{0.0f, 2.0f, 0.0f};
+    fx.casing(port, {1.0f, 0.6f, 0.0f});
+    REQUIRE(fx.casingPositions().size() == 1);
+    CHECK(fx.particleCount() == 2); // the casing and a wisp of smoke
+
+    run(fx, 0.15f);
+    const glm::vec3 flying = fx.casingPositions().at(0);
+    CHECK(flying.x > port.x + 0.3f); // thrown the way it was ejected
+    CHECK(flying.y > port.y);        // and up, at first
+
+    run(fx, 1.2f);
+    const auto landed = fx.casingPositions();
+    REQUIRE(landed.size() == 1);
+    CHECK(landed[0].y >= -0.02f);
+    CHECK(landed[0].y < 0.3f);
+
+    run(fx, 1.5f);
+    CHECK(fx.particleCount() == 0);
+
+    // A cannon's big shell is lobbed out slower, but lands and goes too.
+    Explosions small, big;
+    small.casing(port, {1.0f, 0.6f, 0.0f});
+    big.casing(port, {1.0f, 0.6f, 0.0f}, glm::vec3(0.0f), 0.7f);
+    run(small, 0.15f);
+    run(big, 0.15f);
+    CHECK(big.casingPositions().at(0).x < small.casingPositions().at(0).x);
+    run(big, 2.0f);
+    REQUIRE(big.casingPositions().size() == 1);
+    CHECK(big.casingPositions()[0].y >= -0.02f);
+    run(big, 3.0f);
+    CHECK(big.particleCount() == 0);
+}
+
 TEST_CASE("Blasts scale with their radius, impacts are small, and the particle count is capped")
 {
     Explosions small, big;

@@ -48,6 +48,8 @@ public:
     struct Meshes {
         MeshId puff = kInvalidMesh; // makePuff()
         MeshId cube = kInvalidMesh; // makeCube()
+        MeshId cylinder = kInvalidMesh; // makeCylinder(): shell casings (a cube if missing)
+        MaterialId shinyMetal = kDefaultMaterial; // polished metal, white: casings' brass
     };
 
     static constexpr std::size_t kMaxParticles = 3000;
@@ -72,6 +74,19 @@ public:
     // `scale` sizes it with the part.
     void thrust(const glm::vec3& position, const glm::vec3& dir, Thrust style, float dt, float ground,
                 float scale = 1.0f);
+    // A spent shell casing flicked out of a gun's breech at `port`: thrown
+    // along `eject` (roughly sideways and up), carried along by `inherit` (the
+    // tank's velocity), tumbling, bouncing off the world and lying there a
+    // moment. `size` is its length: a big one is thrown slower, tumbles
+    // lazier and lies longer. `metal` makes its body shiny (its brass head
+    // always is). A wisp of smoke follows it out.
+    // A rocket's exhaust trail for the stretch its nozzle moved this frame,
+    // `from` to `to`: flame licks of `color` (display colour) at the newest
+    // end, and smoke puffs every little way that hang in the air, spread and
+    // fade. Spaced by distance, so a fast rocket leaves no gaps.
+    void trail(const glm::vec3& from, const glm::vec3& to, const glm::vec3& color, float scale = 1.0f);
+    void casing(const glm::vec3& port, const glm::vec3& eject, const glm::vec3& inherit = glm::vec3(0.0f),
+                float size = 0.22f, const glm::vec3& color = {0.95f, 0.68f, 0.26f}, bool metal = true);
 
     void update(float dt, const Raycast& raycast);
     // A nozzle's steady flame, drawn this frame: a glowing cone with a hotter
@@ -86,16 +101,18 @@ public:
     [[nodiscard]] std::size_t emitterCount() const { return m_emitters.size(); }
     // Where every piece of debris is (tests: it lands rather than falling through).
     [[nodiscard]] std::vector<glm::vec3> debrisPositions() const;
+    // Where every shell casing is.
+    [[nodiscard]] std::vector<glm::vec3> casingPositions() const;
 
 private:
-    enum class Kind : std::uint8_t { Flash, Fire, Smoke, Spark, Debris, Ring, Flame };
+    enum class Kind : std::uint8_t { Flash, Fire, Smoke, Spark, Debris, Ring, Flame, Casing };
     struct Particle {
         Kind kind = Kind::Fire;
         glm::vec3 position{0.0f};
         glm::vec3 velocity{0.0f};
         glm::vec3 spinAxis{0.0f, 1.0f, 0.0f};
         glm::vec4 color{1.0f};
-    glm::vec3 endColor{0.0f}; // flames: what they cool to
+    glm::vec3 endColor{0.0f}; // flames: what they cool to; casings: their brass head
         float startSize = 1.0f;
         float endSize = 1.0f;
         float age = 0.0f; // below 0: not started yet (cook-offs)
@@ -105,6 +122,7 @@ private:
         float spin = 0.0f;    // radians per second
         float angle = 0.0f;
         bool resting = false; // debris that has stopped
+        bool metal = false;   // casings: a shiny body
     };
     // A wreck's smoke: puffs at `rate` per second until it runs out.
     struct Emitter {

@@ -424,6 +424,18 @@ public:
     // A ramp gentle enough to drive up (movement.maxSlope).
     [[nodiscard]] bool walkable(const CollisionShape& shape) const;
 
+    // Where a lobbed shot (a projectile with gravity) fired now by `tank` from
+    // its muzzle along its aim would go, tick by tick as stepProjectiles flies
+    // it: `path` (a point per tick, from the muzzle) and `end`, where it hits
+    // the ground, the map or a target, or bursts when its fuse runs out
+    // (`burst`). Tanks and drones are left out: they move.
+    struct LobPrediction {
+        std::vector<glm::vec3> path;
+        glm::vec3 end{0.0f};
+        bool burst = false;
+    };
+    [[nodiscard]] LobPrediction predictLob(const Tank& tank, const WeaponDef& weapon) const;
+
     // True if nothing that blocks shots (map boxes, live targets) lies between a and b.
     [[nodiscard]] bool lineOfSight(const glm::vec3& a, const glm::vec3& b) const;
     // Like lineOfSight, but tells what blocked it (one of the shapes, if more than one).

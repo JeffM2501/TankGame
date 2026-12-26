@@ -19,7 +19,9 @@
 //
 // "projectiles" gives each projectile weapon's shots a model (origin at its
 // centre, nose +Z), turned to face where the shot flies; a weapon without one
-// shoots cubes of its colour. "drone" is the Drone Turret (origin at its
+// shoots cubes of its colour. "trail" streams fire and smoke from its nozzle,
+// "at" that far along its Z (negative: behind), with the flame's "color" and
+// a "scale" for its size. "drone" is the Drone Turret (origin at its
 // bottom centre, front +Z, a "turret" node that turns to aim) and "flag" the
 // capture-the-flag flag (a pole with its origin at its foot, a "cloth" node
 // that sways). Both take team colours; without one they are boxes. "marker"
@@ -91,8 +93,10 @@
     "chaingun":     { "model": "projectiles/proj_bullet" },
     "shotgun":      { "model": "projectiles/proj_bullet", "scale": 0.7 },
     "mortar":       { "model": "projectiles/proj_mortar" },
-    "rockets":      { "model": "projectiles/proj_rocket" },
-    "missiles":     { "model": "projectiles/proj_missile" },
+    "rockets":      { "model": "projectiles/proj_rocket",
+                      "trail": { "at": -0.44, "color": [1.0, 0.5, 0.15] } },
+    "missiles":     { "model": "projectiles/proj_missile",
+                      "trail": { "at": -0.58, "color": [1.0, 0.45, 0.7], "scale": 1.3 } },
     "grenade":      { "model": "projectiles/proj_grenade" },
     "heavygrenade": { "model": "projectiles/proj_grenade", "scale": 1.5 }
   },

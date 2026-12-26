@@ -312,7 +312,8 @@ bobbing above the pickup:
 
 ```json
 "projectiles": {
-  "rockets":      { "model": "projectiles/proj_rocket" },
+  "rockets":      { "model": "projectiles/proj_rocket",
+                    "trail": { "at": -0.44, "color": [1.0, 0.5, 0.15] } },
   "heavygrenade": { "model": "projectiles/proj_grenade", "scale": 1.5 }
 },
 "drone": { "model": "objects/drone_turret" },
@@ -327,6 +328,10 @@ bobbing above the pickup:
   still use the weapon's `radius`, whatever the model's size. Shots move
   fast, so give them something glowing (a tracer, an exhaust) to read
   at speed. A weapon with no entry shoots cubes of its `color`.
+- A projectile's **`trail`** streams fire and smoke from its nozzle, as
+  rockets and missiles do. `at` is how far along the model's Z the nozzle
+  is (negative: behind the centre), `color` the flame's colour, and
+  `scale` (default 1) the size of the flame and smoke.
 - **The drone** is the Drone Turret accessory. Its origin is at its
   bottom centre, front +Z, and it should be about 1.2 m across, like its
   hitbox. A node named **`turret`** turns to aim. Put its pivot 1 m up,

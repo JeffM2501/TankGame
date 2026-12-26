@@ -87,6 +87,11 @@ struct WeaponDef {
     float areaRadius = 0.0f;
 
     glm::vec3 color{1.0f};
+    // Looks only: a spent shell casing flies out as it fires, this long
+    // (metres; 0 = none) and this colour.
+    float casingSize = 0.0f;
+    glm::vec3 casingColor{0.95f, 0.68f, 0.26f}; // brass
+    bool casingMetal = true; // shiny; false for a plastic shotgun shell (its head is brass either way)
 
     [[nodiscard]] bool usesAmmo() const { return specialAmmo > 0; }
 };

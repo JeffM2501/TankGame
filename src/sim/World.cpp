@@ -2079,6 +2079,38 @@ float World::raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDis
     return castRay(origin, dir, maxDistance, ignoreTank, 0).distance;
 }
 
+World::LobPrediction World::predictLob(const Tank& tank, const WeaponDef& weapon) const
+{
+    LobPrediction out;
+    const float dt = static_cast<float>(1.0 / kTickRate);
+    glm::vec3 position = tank.muzzle();
+    glm::vec3 velocity = tank.aimDirection() * weapon.speed;
+    const float gravity = m_defs.movement.gravity * std::max(weapon.gravity, 0.0f);
+    out.path.push_back(position);
+    // The same steps as stepProjectiles: gravity, move, hit, then the fuse.
+    for (float timeLeft = weapon.lifetime; timeLeft > 0.0f; timeLeft -= dt) {
+        velocity.y -= gravity * dt;
+        const glm::vec3 to = position + velocity * dt;
+        float bestT = 2.0f;
+        if (to.y < 0.0f && position.y >= 0.0f)
+            bestT = position.y / (position.y - to.y);
+        forEachBlockerAlong(position, to, weapon.radius, [&](const CollisionShape& shape) {
+            if (const auto h = sweepSphereShape(position, to, weapon.radius, shape); h && h->t < bestT)
+                bestT = h->t;
+        });
+        if (bestT <= 1.0f) {
+            out.end = position + (to - position) * bestT;
+            out.path.push_back(out.end);
+            return out;
+        }
+        position = to;
+        out.path.push_back(position);
+    }
+    out.end = position;
+    out.burst = true;
+    return out;
+}
+
 float World::raycastStatic(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const
 {
     return raycastStaticImpl(origin, dir, maxDistance, false);

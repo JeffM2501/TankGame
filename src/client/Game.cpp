@@ -255,6 +255,12 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
     m_cylinder = m_renderer.createMesh(render::makeCylinder());
     m_sphere = m_renderer.createMesh(render::makeSphere());
     m_puff = m_renderer.createMesh(render::makePuff());
+    {
+        render::PbrMaterial shiny; // polished metal, tinted by each draw's colour (shell casings)
+        shiny.metallic = 1.0f;
+        shiny.roughness = 0.22f;
+        m_shinyMetal = m_renderer.createMaterial(shiny);
+    }
     m_shieldSphere = m_renderer.createMesh(render::makeSphere(48, 32));
     m_beamTube = m_renderer.createMesh(render::makeBeamTube());
     for (const auto& [id, w] : m_defs.weapons)
@@ -1136,10 +1142,24 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
         playSound(e);
         const glm::vec3 wc = weaponColor(e.weapon);
         switch (e.type) {
-        case Type::ShotFired:
+        case Type::ShotFired: {
             m_explosions.burst(e.position, wc, render::Burst::Muzzle);
             m_lightPool.add(e.position, glm::mix(wc, glm::vec3(1.0f, 0.75f, 0.45f), 0.5f) * 30.0f, 7.0f, 0.09f);
+            // Spent casings flick out of the breech, a little behind the
+            // muzzle, to the gun's right and up.
+            const sim::WeaponDef* w = m_defs.weaponByIndex(e.weapon);
+            if (w && w->casingSize > 0.0f) {
+                const sim::Tank* t = e.a != 0 ? world().findTank(e.a) : nullptr;
+                const float yaw = t ? t->aimYaw : 0.0f;
+                const glm::vec3 forward{std::sin(yaw), 0.0f, std::cos(yaw)};
+                const glm::vec3 right{-std::cos(yaw), 0.0f, std::sin(yaw)};
+                m_explosions.casing(e.position - forward * 1.2f + right * 0.4f,
+                                    right + glm::vec3(0.0f, 0.6f, 0.0f) - forward * 0.2f,
+                                    t ? t->velocity : glm::vec3(0.0f), w->casingSize, w->casingColor,
+                                    w->casingMetal);
+            }
             break;
+        }
         case Type::ProjectileHit:
             m_explosions.impact(e.position, wc);
             m_lightPool.add(e.position, wc * 14.0f, 4.0f, 0.18f);
@@ -1543,6 +1563,7 @@ void Game::resetRoomView()
     m_effects.clear();
     m_explosions.clear();
     m_shieldHits.clear();
+    m_trailNozzles.clear();
     m_shake = 0.0f;
     m_lightPool.clear();
     m_decalPool.clear();
@@ -2618,6 +2639,8 @@ void Game::draw(const game::ClientView& view)
 
     // Projectiles: their weapon's model (defs/visuals.json), nose along the way
     // it flies; a weapon without one shoots cubes of its colour (unlit).
+    // Rockets and missiles lay a trail from where their nozzle was last frame.
+    std::unordered_map<std::uint32_t, glm::vec3> nozzles;
     for (const sim::Projectile& p : view.projectiles) {
         if (p.weapon) {
             const auto visual = m_defs.visuals.projectiles.find(p.weapon->id);
@@ -2630,6 +2653,12 @@ void Game::draw(const game::ClientView& view)
                 glm::mat4 m(glm::vec4(side, 0.0f), glm::vec4(glm::cross(forward, side), 0.0f), glm::vec4(forward, 0.0f),
                             glm::vec4(p.position, 1.0f));
                 render::drawModel(m_renderer, *model, glm::scale(m, glm::vec3(visual->second.scale)));
+                if (const sim::ProjectileTrail& trail = visual->second.trail; trail.on) {
+                    const glm::vec3 nozzle = p.position + forward * (trail.at * visual->second.scale);
+                    if (const auto last = m_trailNozzles.find(p.id); last != m_trailNozzles.end())
+                        m_explosions.trail(last->second, nozzle, trail.color, trail.scale);
+                    nozzles[p.id] = nozzle;
+                }
                 continue;
             }
         }
@@ -2638,6 +2667,7 @@ void Game::draw(const game::ClientView& view)
         m_renderer.drawMesh(m_cube, glm::scale(glm::translate(glm::mat4(1.0f), p.position), glm::vec3(size)),
                             glm::vec4(c, 1.0f), render::Material::Unlit);
     }
+    m_trailNozzles = std::move(nozzles);
     m_frameLights.clear();
     m_lightPool.collect(m_frameLights);
     for (const render::PointLight& light : m_frameLights)
@@ -2646,7 +2676,7 @@ void Game::draw(const game::ClientView& view)
     m_decalPool.collect(m_frameDecals);
     for (const render::Decal& decal : m_frameDecals)
         m_renderer.addDecal(decal);
-    m_explosions.draw(m_renderer, {m_puff, m_cube});
+    m_explosions.draw(m_renderer, {m_puff, m_cube, m_cylinder, m_shinyMetal});
     for (const Effect& fx : m_effects) {
         const float t = fx.age / fx.duration;
         switch (fx.kind) {
@@ -2739,6 +2769,42 @@ void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::v
     }
     if (radar.valid)
         drawRadar(view, radar, player, scale);
+
+    // Lobbed weapons (grenades, mortars): a second crosshair where the shot
+    // would come down, its arc as a dotted line and its blast as a dotted
+    // ring on the ground, in the weapon's colour. Dimmer if the fuse runs out
+    // in the air first (it bursts there).
+    for (std::size_t slot = 0; slot < sim::kWeaponSlots && player.alive; ++slot) {
+        const sim::WeaponDef* w = player.weapons[slot];
+        if (!w || w->type != sim::WeaponType::Projectile || w->gravity <= 0.0f)
+            continue;
+        const sim::World::LobPrediction lob = world().predictLob(player, *w);
+        const glm::vec4 color{w->color, lob.burst ? 0.5f : 0.9f};
+        const float dot = 1.5f * scale;
+        for (std::size_t i = 6; i + 3 < lob.path.size(); i += 5)
+            if (const auto p = project(lob.path[i]))
+                m_renderer.drawRect(*p - glm::vec2(dot), *p + glm::vec2(dot), glm::vec4(w->color, color.a * 0.6f));
+        if (w->splashRadius > 0.0f)
+            for (int i = 0; i < 24; ++i) {
+                const float a = glm::two_pi<float>() * static_cast<float>(i) / 24.0f;
+                const glm::vec3 at = lob.end + glm::vec3(std::cos(a), 0.0f, std::sin(a)) * w->splashRadius +
+                                     glm::vec3(0.0f, 0.1f, 0.0f);
+                if (const auto p = project(at))
+                    m_renderer.drawRect(*p - glm::vec2(dot), *p + glm::vec2(dot), glm::vec4(w->color, color.a * 0.5f));
+            }
+        if (const auto c = project(lob.end)) {
+            // Corner brackets round a centre dot: unlike the main crosshair.
+            const float half = 9.0f * scale, len = 5.0f * scale, t = 2.0f * scale;
+            for (const glm::vec2 s : {glm::vec2(-1, -1), glm::vec2(1, -1), glm::vec2(-1, 1), glm::vec2(1, 1)}) {
+                const glm::vec2 corner = *c + s * half;
+                m_renderer.drawRect(glm::min(corner, corner - glm::vec2(s.x * len, s.y * t)),
+                                    glm::max(corner, corner - glm::vec2(s.x * len, s.y * t)), color);
+                m_renderer.drawRect(glm::min(corner, corner - glm::vec2(s.x * t, s.y * len)),
+                                    glm::max(corner, corner - glm::vec2(s.x * t, s.y * len)), color);
+            }
+            m_renderer.drawRect(*c - glm::vec2(t * 0.75f), *c + glm::vec2(t * 0.75f), color);
+        }
+    }
 
     // Crosshair at the projected aim point.
     if (const auto c = project(aimPoint); c && player.alive) {

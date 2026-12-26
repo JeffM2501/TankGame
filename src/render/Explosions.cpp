@@ -386,6 +386,94 @@ glm::mat4 alongMatrix(const glm::vec3& position, const glm::vec3& dir)
 
 } // namespace
 
+void Explosions::trail(const glm::vec3& from, const glm::vec3& to, const glm::vec3& color, float scale)
+{
+    const glm::vec3 step = to - from;
+    const float length = glm::length(step);
+    if (length < 1e-4f)
+        return;
+    const glm::vec3 back = -step / length;
+    const glm::vec3 hot = glm::pow(color, glm::vec3(2.2f)) * 5.0f + 0.4f;
+    // Smoke every ~0.3 m (the fraction by chance), oldest first along the stretch.
+    const float spacing = 0.3f * scale;
+    const int puffs = static_cast<int>(length / spacing + random(0.0f, 1.0f));
+    for (int i = 0; i < puffs; ++i) {
+        Particle p;
+        p.kind = Kind::Smoke;
+        p.position = from + step * random(0.0f, 1.0f) + randomDirection() * 0.05f * scale;
+        p.velocity = randomDirection() * 0.4f + glm::vec3(0.0f, 0.3f, 0.0f);
+        p.drag = 1.2f;
+        p.gravity = -0.35f;
+        const float tone = random(0.45f, 0.6f); // pale exhaust smoke
+        p.color = {tone, tone, tone * 0.97f, random(0.3f, 0.42f)};
+        p.startSize = random(0.18f, 0.28f) * scale;
+        p.endSize = random(1.1f, 1.6f) * scale;
+        p.life = random(1.2f, 1.9f);
+        p.spinAxis = randomDirection();
+        p.angle = random(0.0f, 6.28f);
+        p.spin = random(-0.8f, 0.8f);
+        add(p);
+    }
+    // Fire: licks just behind the nozzle, gone in a blink, cooling to smoke-red.
+    const int licks = std::max(1, static_cast<int>(length / (0.2f * scale)));
+    for (int i = 0; i < std::min(licks, 6); ++i) {
+        Particle p;
+        p.kind = Kind::Flame;
+        p.position = to + back * random(0.0f, std::min(length, 0.6f * scale));
+        p.velocity = back * random(2.0f, 5.0f) + randomDirection() * 0.8f;
+        p.drag = 4.0f;
+        p.color = {hot, 0.9f};
+        p.endColor = glm::vec3(0.5f, 0.1f, 0.03f);
+        p.startSize = random(0.16f, 0.26f) * scale;
+        p.endSize = p.startSize * random(0.5f, 0.9f);
+        p.life = random(0.08f, 0.16f);
+        p.spinAxis = randomDirection();
+        add(p);
+    }
+}
+
+void Explosions::casing(const glm::vec3& port, const glm::vec3& eject, const glm::vec3& inherit, float size,
+                        const glm::vec3& color, bool metal)
+{
+    // 1 for a gun's casing; heavier ones fly slower and spin lazier.
+    const float heavy = std::clamp(size / 0.22f, 1.0f, 4.0f);
+    const glm::vec3 out = glm::length(eject) > 1e-5f ? glm::normalize(eject) : glm::vec3(0.0f, 1.0f, 0.0f);
+    Particle p;
+    p.kind = Kind::Casing;
+    p.metal = metal;
+    p.position = port;
+    p.velocity = inherit + (out * random(3.5f, 5.0f) + randomDirection() * 0.6f + glm::vec3(0.0f, 1.5f, 0.0f)) /
+                               std::sqrt(heavy);
+    p.gravity = 18.0f;
+    p.drag = 0.2f;
+    // Some a little brighter, some tarnished.
+    const float shade = random(0.85f, 1.1f);
+    p.color = {color * shade, 1.0f};
+    p.endColor = glm::vec3(0.95f, 0.68f, 0.26f) * shade; // the brass head (a shotgun shell's is all that's brass)
+    p.startSize = p.endSize = size;
+    p.life = random(1.6f, 2.2f) * std::sqrt(heavy);
+    p.spinAxis = glm::normalize(glm::vec3(random(-1.0f, 1.0f), random(-1.0f, 1.0f), random(-1.0f, 1.0f)) + out);
+    p.angle = random(0.0f, 6.28f);
+    p.spin = random(14.0f, 22.0f) / heavy * (random(0.0f, 1.0f) < 0.5f ? -1.0f : 1.0f);
+    add(p);
+
+    // A wisp of smoke out of the breech after it.
+    Particle s;
+    s.kind = Kind::Smoke;
+    s.position = port;
+    s.velocity = inherit + out * random(0.6f, 1.0f) + glm::vec3(0.0f, 0.5f, 0.0f);
+    s.drag = 2.0f;
+    s.gravity = -0.8f;
+    const float grey = random(0.35f, 0.45f);
+    s.color = {grey, grey, grey * 0.95f, 0.22f};
+    s.startSize = 0.08f * heavy;
+    s.endSize = random(0.35f, 0.5f) * heavy;
+    s.life = random(0.5f, 0.8f);
+    s.spinAxis = randomDirection();
+    s.spin = random(-1.0f, 1.0f);
+    add(s);
+}
+
 void Explosions::thrust(const glm::vec3& position, const glm::vec3& dir, Thrust style, float dt, float ground,
                         float scale)
 {
@@ -487,7 +575,7 @@ void Explosions::update(float dt, const Raycast& raycast)
         p.velocity.y -= p.gravity * dt;
         p.angle += p.spin * dt;
         const glm::vec3 step = p.velocity * dt;
-        if (p.kind == Kind::Debris && raycast) {
+        if ((p.kind == Kind::Debris || p.kind == Kind::Casing) && raycast) {
             const float length = glm::length(step);
             if (length > 1e-5f) {
                 const glm::vec3 dir = step / length;
@@ -504,6 +592,9 @@ void Explosions::update(float dt, const Raycast& raycast)
                         p.velocity.z = -p.velocity.z * 0.3f;
                     }
                     p.spin *= 0.6f;
+                    // A casing pings off the ground: it keeps more of its bounce.
+                    if (p.kind == Kind::Casing && -dir.y > 0.5f)
+                        p.velocity.y *= 1.4f;
                     if (glm::length(p.velocity) < 1.2f)
                         p.resting = true;
                     continue;
@@ -561,6 +652,21 @@ void Explosions::draw(Renderer& renderer, const Meshes& meshes) const
             renderer.drawMesh(meshes.cube, puffMatrix(size * std::clamp(left / 0.4f, 0.0f, 1.0f)), p.color);
             break;
         }
+        case Kind::Casing: {
+            // A cylinder (along its own Y) with a slightly wider polished
+            // brass rim at its base, shrinking away at the end like debris.
+            const float left = std::clamp((p.life - p.age) / 0.3f, 0.0f, 1.0f);
+            const MeshId mesh = meshes.cylinder != kInvalidMesh ? meshes.cylinder : meshes.cube;
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), p.position);
+            m = glm::rotate(m, p.angle, p.spinAxis);
+            m = glm::scale(m, glm::vec3(size * left));
+            renderer.drawMesh(mesh, glm::scale(m, glm::vec3(0.35f, 1.0f, 0.35f)), p.color, Material::Lit, 2.0f,
+                              p.metal ? meshes.shinyMetal : kDefaultMaterial);
+            renderer.drawMesh(mesh,
+                              glm::scale(glm::translate(m, glm::vec3(0.0f, -0.46f, 0.0f)), glm::vec3(0.4f, 0.1f, 0.4f)),
+                              glm::vec4(p.endColor, 1.0f), Material::Lit, 2.0f, meshes.shinyMetal);
+            break;
+        }
         case Kind::Ring: {
             const float r = size;
             const float thickness = 0.05f + 0.22f * (1.0f - t);
@@ -576,6 +682,15 @@ void Explosions::draw(Renderer& renderer, const Meshes& meshes) const
         }
         }
     }
+}
+
+std::vector<glm::vec3> Explosions::casingPositions() const
+{
+    std::vector<glm::vec3> out;
+    for (const Particle& p : m_particles)
+        if (p.kind == Kind::Casing)
+            out.push_back(p.position);
+    return out;
 }
 
 std::vector<glm::vec3> Explosions::debrisPositions() const
