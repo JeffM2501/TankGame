@@ -9,6 +9,8 @@
 #include "net/Messages.h"
 #include "net/Net.h"
 
+#include <nlohmann/json.hpp>
+
 #include <memory>
 
 using namespace tg;
@@ -25,6 +27,8 @@ game::RoomManager& rooms()
         ffa.mode = sim::GameMode::FreeForAll;
         ffa.bots = 1;
         config.rooms = {ffa};
+        config.playerRooms.maps = {"proving_ground"};
+        config.playerRooms.closeAfter = 0.1f; // so the next inputs can open more
         std::string error;
         if (!m->configure(config, &error)) {
             std::fprintf(stderr, "fuzz: rooms: %s\n", error.c_str());
@@ -56,17 +60,31 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     hello.loadout = game::toWire(fuzz::defs().defaultLoadout("medium"));
     hello.room = (size > 0 && (data[0] & 1)) ? "Free for all" : "";
     manager.onPacket(client, net::encode(hello));
+    // Building a room takes a tenth of a second: only some inputs may.
+    const bool mayOpen = size > 0 && (data[0] & 0x1e) == 0;
     for (std::size_t i = 0; i < size;) {
         const std::size_t length = std::min<std::size_t>(data[i], size - i - 1);
-        manager.onPacket(client, std::span(data + i + 1, length));
+        const std::span packet(data + i + 1, length);
+        if (mayOpen || net::peekType(packet) != net::MessageType::CreateRoom)
+            manager.onPacket(client, packet);
         i += 1 + length;
         if (length % 4 == 0)
             manager.tick();
     }
+    manager.finishBuilds(); // rooms the client asked for open too
     manager.tick();
+    // What players chose goes to the account service as JSON: it must be
+    // valid UTF-8 (dump() throws if not).
+    for (const auto& room : manager.roomList(client).rooms)
+        (void)nlohmann::json(room.name).dump();
+    (void)nlohmann::json(manager.nameOf(client)).dump();
     manager.onDisconnect(client);
+    for (int i = 0; i < 8; ++i)
+        manager.tick();
     (void)manager.takeOutgoing();
-    (void)manager.takeResults();
-    (void)manager.takeReports();
+    for (const auto& result : manager.takeResults())
+        (void)game::matchReportJson(result, {}, 0);
+    for (const auto& report : manager.takeReports())
+        (void)game::playerReportJson(report);
     return 0;
 }

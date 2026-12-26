@@ -35,6 +35,17 @@ struct OutgoingPacket {
     bool disconnectAfter = false; // close the connection once this is sent
 };
 
+// How a client's connection is doing (from the transport).
+struct LinkState {
+    std::uint32_t pingMs = 0;     // round trip
+    std::uint32_t jitterMs = 0;   // how much that varies
+    std::size_t queuedBytes = 0;  // reliable data sent but not yet acknowledged
+};
+
+// How far back a client's shots may be lag compensated: what it sees is a
+// round trip plus its interpolation delay old, and no older than that.
+[[nodiscard]] std::uint32_t allowedRewind(const LinkState& link);
+
 // A finished match, for the account service (Phase 9 milestone 6): the
 // signed-in players who were in it (bots and players without accounts
 // aren't), with their stats over the whole match and how long they played.
@@ -100,6 +111,8 @@ public:
     void onConnect(std::uint32_t clientId);
     void onDisconnect(std::uint32_t clientId);
     void onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes);
+    // Until it is told, a client's shots may go back the full kMaxRewindTicks.
+    void setLink(std::uint32_t clientId, const LinkState& link);
 
     // Adds a server-controlled tank using a role preset id or a chassis id (its
     // starter build). Returns its tank id, 0 if neither exists.
@@ -145,6 +158,8 @@ private:
         std::uint32_t id = 0;
         bool welcomed = false; // loading content; no tank yet
         bool joined = false;   // has a tank
+        bool rejected = false; // told to go: nothing more is heard from it
+        std::optional<LinkState> link;
         std::uint64_t welcomedTick = 0;
         sim::Loadout loadout;  // from the Hello, used on Ready
         std::string name;
@@ -213,6 +228,9 @@ private:
         int score = 0, kills = 0, deaths = 0, captures = 0; // from earlier tanks this match (left and came back)
         std::uint32_t tankId = 0;                           // its tank now, 0 if it left
     };
+    // Its tank leaves the world: a death if it was fleeing a fight, and it
+    // can't come straight back to skip its respawn time.
+    void removeClientTank(const Client& client);
     void trackMatch(bool wasPlaying, float dt);
     void bankStats(MatchEntry& entry);
     void finishMatch();
@@ -230,6 +248,7 @@ private:
     std::vector<OutgoingPacket> m_outgoing;
     std::map<std::int64_t, MatchEntry> m_matchPlayers; // by account
     std::vector<MatchResult> m_results;
+    std::map<std::int64_t, std::uint64_t> m_respawnAt; // who left while destroyed (see respawnKey) -> tick they may spawn
     std::uint32_t m_rng = 12345;
     std::uint64_t m_heldTicks = 0; // ticks a debugger has held the scripts paused
     int m_botCount = 0;

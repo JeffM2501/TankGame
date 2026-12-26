@@ -628,3 +628,93 @@ TEST_CASE("Loadout editor keeps every build legal")
     CHECK_FALSE(ed.slotSummary().empty());
     CHECK(game::LoadoutEditor::weaponDetail(*d.findWeapon("rockets")).find("25 rounds") != std::string::npos);
 }
+
+TEST_CASE("Changing the loadout is no way to refill in a fight")
+{
+    World world(defs(), arena());
+    const Loadout first = build("medium", "machinegun", "shotgun");
+    const Loadout second = build("medium", "blaster", "shotgun");
+    const std::uint32_t id = world.addTank(first, 0); // in its spawn zone throughout
+    run(world, 2);
+
+    TankInput fire;
+    fire.fire = fire.fireAlt = true;
+    world.setInput(id, fire);
+    run(world, 30);
+    world.setInput(id, TankInput{});
+    const float charge = tank(world, id).charge;
+    const auto ammo = tank(world, id).ammo;
+    REQUIRE((charge < tank(world, id).stats.capacitor || ammo != tank(world, id).stats.maxAmmo));
+
+    // Asking for the build it has: granted, and nothing changes.
+    CHECK(world.requestLoadout(id, first) == LoadoutChange::Applied);
+    CHECK(tank(world, id).charge == charge);
+    CHECK(tank(world, id).ammo == ammo);
+
+    // Another one, straight after firing, waits until the tank has been out
+    // of combat a while; it needn't respawn or ask again.
+    CHECK(world.requestLoadout(id, second) == LoadoutChange::Pending);
+    auto events = run(world, static_cast<int>(kRefitCombatSeconds * 60.0f) - 5);
+    CHECK(tank(world, id).loadout == first);
+    events = run(world, 10);
+    CHECK(count(events, SimEvent::Type::LoadoutChanged, id) == 1);
+    CHECK(tank(world, id).loadout == second);
+    CHECK(tank(world, id).ammo == tank(world, id).stats.maxAmmo);
+
+    // And back again at once: not until some time after that change.
+    CHECK(world.requestLoadout(id, first) == LoadoutChange::Pending);
+    run(world, static_cast<int>(kRefitSeconds * 60.0f) - 15);
+    CHECK(tank(world, id).loadout == second);
+    run(world, 20);
+    CHECK(tank(world, id).loadout == first);
+
+    // Asking for the current build calls off a waiting change.
+    CHECK(world.requestLoadout(id, second) == LoadoutChange::Pending);
+    CHECK(world.requestLoadout(id, first) == LoadoutChange::Applied);
+    run(world, 400);
+    CHECK(tank(world, id).loadout == first);
+}
+
+TEST_CASE("Being hurt holds a loadout change back, and leaving then is a death")
+{
+    World world(defs(), arena());
+    const auto enemy = place(world, build("medium", "laser"), 1, {0, 0, -30}, 180.0f);
+    const std::uint32_t id = world.addTank(build("heavy", "cannon"), 0);
+    run(world, 2);
+    CHECK_FALSE(world.forfeitTank(id)); // unhurt: free to go
+
+    world.setInput(enemy, aimAt(world, enemy, tank(world, id).hitbox().center()));
+    run(world, 5);
+    TankInput fire = aimAt(world, enemy, tank(world, id).hitbox().center());
+    fire.fire = true;
+    world.setInput(enemy, fire);
+    run(world, 1);
+    fire.fire = false;
+    world.setInput(enemy, fire);
+    const float hurt = tank(world, id).hitPoints;
+    REQUIRE(hurt < tank(world, id).stats.maxHitPoints);
+    CHECK(world.requestLoadout(id, build("heavy", "blaster")) == LoadoutChange::Pending);
+    run(world, 60);
+    CHECK(tank(world, id).hitPoints == hurt);
+
+    // Leaving within kEscapeSeconds of the hit: the enemy gets the kill.
+    CHECK(world.forfeitTank(id));
+    CHECK_FALSE(tank(world, id).alive);
+    CHECK(tank(world, id).deaths == 1);
+    CHECK(tank(world, enemy).kills == 1);
+    CHECK_FALSE(world.forfeitTank(id)); // once
+    world.removeTank(id);
+
+    // Long after a hit, it isn't one.
+    const std::uint32_t other = world.addTank(build("heavy", "cannon"), 0);
+    run(world, 2);
+    fire = aimAt(world, enemy, tank(world, other).hitbox().center());
+    fire.fire = true;
+    world.setInput(enemy, fire);
+    run(world, 1);
+    fire.fire = false;
+    world.setInput(enemy, fire);
+    REQUIRE(tank(world, other).hitPoints < tank(world, other).stats.maxHitPoints);
+    run(world, static_cast<int>(kEscapeSeconds * 60.0f) + 5);
+    CHECK_FALSE(world.forfeitTank(other));
+}

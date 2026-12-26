@@ -28,4 +28,10 @@ Windows and Linux.
   on separate volume buses.
 - **Performance:** an on-screen profile (P); 32 tanks at 60 fps and beyond on
   a mid-range GPU, the server's tick checked against its budget.
+- **Hostile clients:** a server limits what any one player or address can
+  take from it (messages, room moves and lists, connections, queued data) and
+  drops those that flood. Changing loadout no longer refills armor and ammo in
+  a fight; leaving a room right after a hit counts as a death and doesn't skip
+  the respawn; lag compensation reaches back only as far as a player's ping
+  explains; room names are cleaned and filtered like player names.
 - **Packages:** a Windows zip and a Linux tarball (`tools/package.py`).

@@ -3,6 +3,7 @@
 // Chat text rules shared by the server and the client: cleaning untrusted
 // text, the word filter, and the per-player rate limit.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -48,6 +49,31 @@ private:
         bool prefix = false;
     };
     std::vector<Word> m_words;
+};
+
+// A token bucket for traffic: up to `burst` at once, then `perTick`. Full to
+// begin with.
+class Budget {
+public:
+    Budget(double burst, double perTick) : m_burst(burst), m_perTick(perTick), m_left(burst) {}
+    // Spends `cost` if there is that much left; false (and spends nothing) if not.
+    bool take(std::uint64_t tick, double cost)
+    {
+        if (tick > m_lastTick) {
+            m_left = std::min(m_burst, m_left + m_perTick * static_cast<double>(tick - m_lastTick));
+            m_lastTick = tick;
+        }
+        if (m_left < cost)
+            return false;
+        m_left -= cost;
+        return true;
+    }
+
+private:
+    double m_burst;
+    double m_perTick;
+    double m_left;
+    std::uint64_t m_lastTick = 0;
 };
 
 // A token bucket: `burst` messages at once, then one every `refillTicks`.

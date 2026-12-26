@@ -47,6 +47,33 @@ Whatever is chosen, these hold:
 - `Central:TrustedProxies` set to the proxy's addresses, so rate limits see
   players' real addresses and nobody else can claim one.
 
+## Cheats and floods
+
+What a game server does about hostile clients by itself, so that they don't
+spoil the game for the others:
+
+- **The server decides everything.** Clients send inputs; positions, damage,
+  cooldowns, ammo and scores are the server's, and enemies a player can't see
+  aren't sent to them.
+- **Lag compensation** goes back as far as the player's measured ping and the
+  drawing delay explain, at most 333 ms. A player who fakes a high ping can
+  still reach that most.
+- **Loadouts** change in the spawn zone only 3 s after firing or being hurt and
+  5 s after the last change. **Leaving** (or disconnecting) within 5 s of an
+  enemy's hit is a death; coming straight back waits out the respawn.
+- **Budgets per client** (`RoomManager.h`): 240 messages and 60 KB a second,
+  with room for bursts, and tighter ones for room lists, moves, new rooms,
+  loadouts, downloads and block lists. A client far over them is dropped.
+- **Per address** (`Transport.cpp`): connections, key exchanges and
+  address checks. Data a client doesn't take is capped at 4 MB.
+- **Deadlines:** 5 s for the key exchange, 10 s to say Hello, 5 s to go once
+  told to, 150 s of silence.
+
+What it can't do: tell an aimbot from a good shot (the turret follows the
+player's aim at once, for everyone), or keep a flood larger than the line from
+filling it, which is what the filtering above is for. `/report`, `kick` and
+bans deal with the first.
+
 ## Backups
 
 The database holds accounts, friends, servers and their keys, seasons,

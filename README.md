@@ -130,7 +130,10 @@ still match the server's.
 
 A server takes at most 8 connections from one IP address (`--max-per-address N` to
 change it, e.g. for a LAN party behind one router or many local test clients); any
-more get no answer and fail to connect.
+more get no answer and fail to connect. Each address may also start only so many
+connections in a short time (twice that number, then 2 a second), and a client
+that floods the server, never says who it is, or stops answering is dropped. What
+a player can and can't get away with is in `docs/OPERATIONS.md` ("Cheats and floods").
 
 All game traffic is encrypted (libsodium). A server proves who it is with its
 identity key, `server_identity.key` in its working folder (or `--identity FILE`),

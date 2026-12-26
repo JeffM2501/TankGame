@@ -19,6 +19,12 @@
 // read-only), so each plays exactly as it would alone. A player room is
 // built on a thread of its own, and opens (or is refused) at a later tick.
 //
+// Clients are not trusted: each has a budget of messages and bytes, and of
+// each request that costs the server something (see the Client struct); what
+// is over it is ignored or refused, and a client that keeps flooding is
+// dropped. One told to go (a Reject) is out of its room at once, and nothing
+// more is heard from it.
+//
 // Server config (server --config FILE; JSON, comments allowed):
 //
 // {
@@ -109,7 +115,8 @@ struct ServerConfig {
     PlayerRoomRules playerRooms;
 };
 
-// 1 to 32 printable characters, not starting or ending with a space.
+// 1 to 32 bytes of valid UTF-8 as cleanText() leaves it: no control, invisible
+// or direction-changing characters, no spaces at either end or doubled.
 [[nodiscard]] bool isValidRoomName(std::string_view name);
 
 // Reads a server config file; nullopt (and *error) if it doesn't parse or
@@ -146,6 +153,8 @@ private:
 
     std::uint32_t m_id = 0;    // set by the RoomManager
     std::uint32_t m_owner = 0; // player rooms: who opened it
+    std::int64_t m_ownerAccount = 0;   // ...the account, 0 on no-auth servers
+    std::uint32_t m_ownerAddress = 0;  // ...and from which IP address (0: unknown)
     std::uint64_t m_emptyTicks = 0;
     double m_lastTickSeconds = 0.0;
     std::string m_name;
@@ -186,7 +195,10 @@ public:
 
     // connectionKey: the client's exchange key (the transport's Connected
     // event carries it); join tickets must name it.
-    void onConnect(std::uint32_t clientId, const net::PublicKey& connectionKey = {});
+    // address: the client's IP address (any number that identifies it; 0: unknown).
+    void onConnect(std::uint32_t clientId, const net::PublicKey& connectionKey = {}, std::uint32_t address = 0);
+    // How the client's connection is doing: bounds lag compensation and paces downloads.
+    void setLink(std::uint32_t clientId, const LinkState& link);
     void onDisconnect(std::uint32_t clientId);
 
     // Join tickets (Phase 9): with a checker, every Hello needs a good ticket,
@@ -269,12 +281,35 @@ private:
         std::set<std::int64_t> blocked;  // accounts this player blocks (BlockList)
         std::deque<SeenLine> seen;       // chat lines it was sent lately, from signed-in players
         std::uint64_t nextReport = 0;    // tick its next report may come
+        std::uint32_t address = 0;
+        bool announced = false;          // its room was told it joined
+        bool leaving = false;            // told to go: ignored until its connection ends
+        std::uint64_t lastHeard = 0;     // tick of its last message (connecting counts)
+        // What it may send. A player sends 60 inputs a second, about 100 bytes each.
+        Budget messages{600.0, 4.0};               // 10 s of inputs at once, then 240/s
+        Budget bytes{128.0 * 1024.0, 1024.0};      // then 60 KB/s
+        int overBudget = 0;                        // messages ignored lately; too many and it is dropped
+        RateLimiter lists{10, 15};                 // room lists: 4/s
+        RateLimiter moves{20, 30};                 // join, leave and create requests: 2/s
+        RateLimiter builds{4, 600};                // rooms built for it: one every 10 s
+        RateLimiter loadouts{20, 15};              // build changes: 4/s
+        RateLimiter downloads{20, 30};             // content requests: 2/s
+        RateLimiter blockLists{5, 60};             // 1/s; the latest over that waits here
+        std::vector<std::uint8_t> nextBlockList;
     };
+
+    // Sends the client a Reject, takes it out of its room and ignores it from
+    // here on; the connection closes once the Reject is sent.
+    void dropClient(std::uint32_t clientId, Client& client, const std::string& reason);
+    void leaveRoomForGood(std::uint32_t clientId, Client& client);
+    // Whether to handle this message at all (drops the client if it floods).
+    bool withinBudget(std::uint32_t clientId, Client& client, std::size_t bytes);
+    void checkClients(); // once a second: silent connections, waiting block lists
 
     void handleRoomPacket(std::uint32_t clientId, Client& client, std::span<const std::uint8_t> bytes);
     void createRoom(std::uint32_t clientId, Client& client, const net::CreateRoom& request);
     // Why players may not open this room, or empty.
-    [[nodiscard]] std::string checkPlayerRoom(std::uint32_t clientId, const RoomSpec& spec) const;
+    [[nodiscard]] std::string checkPlayerRoom(std::uint32_t clientId, const Client& client, const RoomSpec& spec) const;
     void closeEmptyRooms();
     void openBuiltRooms(bool wait);
     void moveClient(std::uint32_t clientId, Client& client, std::size_t to);
@@ -319,6 +354,8 @@ private:
     // Player rooms being built: they count against the caps and hold their names.
     struct PendingRoom {
         std::uint32_t owner = 0;
+        std::int64_t account = 0;
+        std::uint32_t address = 0;
         std::string name;
         std::future<std::pair<std::unique_ptr<HostedRoom>, std::string>> result; // the room, or why not
     };

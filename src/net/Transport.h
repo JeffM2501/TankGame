@@ -52,6 +52,7 @@ public:
 
     void configure(const LinkSimulation& sim) { m_sim = sim; }
     [[nodiscard]] bool enabled() const { return m_sim.enabled(); }
+    [[nodiscard]] const LinkSimulation& simulation() const { return m_sim; }
     // Returns false if the packet was dropped.
     bool push(Item item, double now);
     // Moves items whose time has come into `ready`, in release order.
@@ -62,6 +63,14 @@ private:
     std::deque<Item> m_items; // sorted by releaseAt
     double m_lastReliableRelease = 0.0;
     std::uint32_t m_rng = 0x9E3779B9u;
+};
+
+// How one connection is doing.
+struct PeerStats {
+    std::uint32_t peerId = 0;
+    std::uint32_t pingMs = 0;    // round trip, the link simulation's delay included
+    std::uint32_t jitterMs = 0;  // how much it varies
+    std::size_t queuedBytes = 0; // reliable data sent but not yet acknowledged
 };
 
 // Both transports encrypt everything they carry (see net/Secure.h): the
@@ -84,13 +93,21 @@ public:
     [[nodiscard]] const PublicKey& identityKey() const { return m_identity.publicKey; }
     // Connections that haven't finished their key exchange by then are dropped.
     void setHandshakeTimeout(double seconds) { m_handshakeSeconds = seconds; }
+    // A connection told to close (disconnectLater) is cut by then, sent or not.
+    void setCloseTimeout(double seconds) { m_closeSeconds = seconds; }
     // At most maxPerAddress connections from one IP address; further ones get
     // no answer. Client packets over kMaxClientPacketBytes are dropped unread.
     bool listen(std::uint16_t port, std::size_t maxPeers, std::size_t maxPerAddress = kDefaultMaxPerAddress);
     void setLinkSimulation(const LinkSimulation& sim);
-    // Waits up to waitMs for network activity, then appends events.
+    // Waits up to waitMs for network activity, then appends events. Handles a
+    // bounded amount at a time, so a flood can't keep the caller from its
+    // other work; the rest waits for the next call.
     void poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0);
+    // A peer with more than kMaxClientQueuedBytes waiting is dropped.
     void send(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable);
+    [[nodiscard]] std::vector<PeerStats> stats() const;
+    // The peer's IP address as a number (0: no such peer).
+    [[nodiscard]] std::uint32_t addressOf(std::uint32_t peerId) const;
     // Disconnects once queued packets have been sent.
     void disconnectLater(std::uint32_t peerId);
     void flush();
@@ -104,11 +121,24 @@ private:
         _ENetPeer* peer = nullptr;
         bool ready = false;   // key exchange done; the game knows it
         double connectedAt = 0.0;
+        double closeAt = 0.0; // > 0: told to close, and cut then
+        std::shared_ptr<std::size_t> queued = std::make_shared<std::size_t>(0); // reliable bytes ENet holds for it
         SecureChannel channel;
+    };
+    // One IP address: the ports of it that passed the address check (oldest
+    // first), and how many key exchanges it may still start.
+    struct Host {
+        std::deque<std::uint16_t> ports;
+        double handshakes = 0.0;
+        double handshakesAt = 0.0;
     };
     void sendNow(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable);
     void drop(std::uint32_t peerId, const char* why); // ends a connection that broke the rules
     [[nodiscard]] bool verified(std::uint64_t address, double now);
+    void verify(std::uint32_t host, std::uint16_t port, double now);
+    void forgetExpired(double now); // checked addresses, and hosts with nothing left to remember
+    // Whether this address may start another key exchange (each costs a signature and more).
+    [[nodiscard]] bool mayHandshake(std::uint32_t host, double now);
     static constexpr int kMaxProofAnswersPerSecond = 20;
     double m_proofWindowStart = 0.0;
     int m_proofAnswers = 0;
@@ -117,8 +147,15 @@ private:
     ServerIdentity m_identity;
     bool m_hasIdentity = false;
     double m_handshakeSeconds = 5.0;
+    double m_closeSeconds = 5.0;
+    std::size_t m_maxPerAddress = kDefaultMaxPerAddress;
     CookieMaker m_cookies;
     std::unordered_map<std::uint64_t, double> m_verified; // address -> until when it may connect
+    std::deque<std::pair<double, std::uint64_t>> m_expiries; // when to look at each again, in order
+    std::unordered_map<std::uint32_t, Host> m_hosts;
+    double m_nextHostSweep = 0.0;
+    double m_handshakes = 0.0, m_handshakesAt = 0.0; // the same allowance for everyone together
+    std::vector<TransportEvent> m_late; // from outside poll(): given at the next one
     std::map<std::uint32_t, Peer> m_peers;
     std::uint32_t m_nextPeerId = 1;
     std::vector<TransportEvent>* m_events = nullptr; // during poll()

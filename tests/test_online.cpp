@@ -6,6 +6,8 @@
 #include "online/CentralClient.h"
 #include "online/CredentialStore.h"
 #include "online/Pkce.h"
+#include "online/ServerCentral.h"
+#include "net/Secure.h"
 
 #include <doctest/doctest.h>
 
@@ -311,4 +313,46 @@ TEST_CASE("A central service that can't be reached is reported, not waited on")
     const auto events = waitFor(client, CentralEvent::Kind::Providers);
     REQUIRE(!events.empty());
     CHECK(events.back().kind == CentralEvent::Kind::Failed);
+}
+
+TEST_CASE("The game server's link to the account service survives whatever players name things")
+{
+    ix::initNetSystem();
+    ix::HttpServer service{0, "127.0.0.1"};
+    std::mutex mutex;
+    std::vector<std::string> beats;
+    service.setOnConnectionCallback([&](ix::HttpRequestPtr r, std::shared_ptr<ix::ConnectionState>) {
+        if (r->uri == "/servers/heartbeat") {
+            const std::lock_guard lock(mutex);
+            beats.push_back(r->body);
+        }
+        return FakeCentral::reply(200, R"({"status":"listed","keys":[]})");
+    });
+    const auto [listening, why] = service.listen();
+    REQUIRE_MESSAGE(listening, why);
+    service.start();
+    {
+        ServerCentral::Config config;
+        config.serviceUrl = "http://127.0.0.1:" + std::to_string(service.getPort());
+        config.identity = tg::net::makeIdentity();
+        config.name = "Broken \xc3 name";
+        config.heartbeatSeconds = 0.05;
+        ServerCentral link(config);
+        ServerFigures figures;
+        RoomFigures room;
+        room.name = "\xff\xfe";
+        figures.rooms.push_back(room);
+        link.setFigures(figures);
+        link.start();
+        const auto enough = [&] {
+            const std::lock_guard lock(mutex);
+            return beats.size() >= 3;
+        };
+        for (int i = 0; i < 1000 && !enough(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        REQUIRE(enough());
+    }
+    service.stop();
+    for (const std::string& body : beats)
+        CHECK(nlohmann::json::accept(body));
 }

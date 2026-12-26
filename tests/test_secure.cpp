@@ -725,3 +725,99 @@ TEST_CASE("Fuzz: damaged packets never crash the decoders or the handshake")
     MESSAGE(cases, " damaged packets fed to every decoder");
     CHECK(cases > 10000);
 }
+
+// ---------------------------------------------------------------------------
+// Limits on what one address or one connection can take from the server
+// ---------------------------------------------------------------------------
+
+TEST_CASE("One address can't fill the table of checked addresses")
+{
+    ServerHarness h;
+    // More ports than the server remembers for one address: the oldest go,
+    // and the next one still gets in.
+    std::vector<std::unique_ptr<RawClient>> crowd;
+    for (int i = 0; i < 90; ++i) {
+        crowd.push_back(std::make_unique<RawClient>(h.port));
+        RawClient& raw = *crowd.back();
+        g_rawCookie.clear();
+        raw.datagram(cookieRequest());
+        h.pumpUntil([] { return !g_rawCookie.empty(); }, {&raw}, {});
+        REQUIRE_FALSE(g_rawCookie.empty());
+        for (int again = 0; again < 20; ++again) // repeating it gains nothing
+            raw.datagram(cookieMessage(kCookieEcho, g_rawCookie));
+        h.pumpUntil([] { return false; }, {&raw}, {}, nullptr, 1);
+    }
+    EnetClientTransport client;
+    REQUIRE(client.connect("127.0.0.1", h.port));
+    h.pumpUntil([&] { return client.connected(); }, {}, {&client});
+    CHECK(client.connected());
+    // One of the first has been forgotten, and must be checked again.
+    crowd.front()->connect();
+    h.pumpUntil([&] { return crowd.front()->connected; }, {crowd.front().get()}, {}, nullptr, 100);
+    CHECK_FALSE(crowd.front()->connected);
+    crowd.back()->connect();
+    h.pumpUntil([&] { return crowd.back()->connected; }, {crowd.back().get()}, {});
+    CHECK(crowd.back()->connected);
+}
+
+TEST_CASE("Key exchanges are rationed per address")
+{
+    ServerHarness h; // 8 connections an address: 16 key exchanges at once, then 2 a second
+    int connected = 0;
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 40; ++i) {
+        EnetClientTransport client;
+        std::vector<TransportEvent> events;
+        REQUIRE(client.connect("127.0.0.1", h.port));
+        h.pumpUntil([&] { return client.connected() || !events.empty(); }, {}, {&client}, &events, 100);
+        connected += client.connected();
+        client.disconnect();
+        h.pumpUntil([] { return false; }, {}, {}, nullptr, 3);
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    CHECK(connected >= 16);
+    CHECK(connected <= 17 + static_cast<int>(2.0 * seconds));
+    CHECK(connected < 40);
+}
+
+TEST_CASE("A connection that stops answering can't outstay its welcome or hoard memory")
+{
+    ServerHarness h;
+    h.server.setCloseTimeout(0.3);
+    EnetClientTransport client;
+    REQUIRE(client.connect("127.0.0.1", h.port));
+    h.pumpUntil([&] { return client.connected() && h.saw(TransportEvent::Type::Connected); }, {}, {&client});
+    REQUIRE(h.saw(TransportEvent::Type::Connected));
+    const std::uint32_t id = h.events.back().peerId;
+    CHECK(h.server.addressOf(id) != 0);
+    h.events.clear();
+    // From here on the client reads nothing.
+    const std::vector<std::uint8_t> big(1024 * 1024, 7);
+    SUBCASE("told to close")
+    {
+        h.server.send(id, big, true);
+        h.server.disconnectLater(id);
+        const auto start = std::chrono::steady_clock::now();
+        h.pumpUntil([&] { return h.saw(TransportEvent::Type::Disconnected); }, {}, {}, nullptr, 2000);
+        CHECK(h.saw(TransportEvent::Type::Disconnected));
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(3));
+    }
+    SUBCASE("sent more than it takes")
+    {
+        h.server.send(id, big, true);
+        const auto stats = h.server.stats();
+        REQUIRE(stats.size() == 1);
+        CHECK(stats[0].queuedBytes >= big.size());
+        for (int i = 0; i < 20; ++i)
+            h.server.send(id, big, true);
+        CHECK(h.server.stats().empty());
+        h.pumpUntil([&] { return h.saw(TransportEvent::Type::Disconnected); }, {}, {}, nullptr, 10);
+        CHECK(h.saw(TransportEvent::Type::Disconnected));
+    }
+    SUBCASE("taking it all: the count comes back to nothing")
+    {
+        h.server.send(id, big, true);
+        h.pumpUntil([&] { return h.server.stats().at(0).queuedBytes == 0; }, {}, {&client}, nullptr, 3000);
+        CHECK(h.server.stats().at(0).queuedBytes == 0);
+    }
+}

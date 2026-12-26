@@ -964,7 +964,7 @@ void Game::requestLoadout(const sim::Loadout& loadout, const std::string& label)
     case sim::LoadoutChange::Applied:
         break; // reported by the LoadoutChanged event
     case sim::LoadoutChange::Pending:
-        notify(ui::MessageKind::Info, label + " will be fitted when you respawn or return to your spawn zone");
+        notify(ui::MessageKind::Info, label + " will be fitted when you respawn, or in your spawn zone once you are out of combat");
         break;
     case sim::LoadoutChange::Invalid:
         notify(ui::MessageKind::Bad, label + " refused");
@@ -2110,7 +2110,7 @@ bool Game::stepOnline(double elapsedSeconds)
         case net::LoadoutResult::Status::Applied:
             break; // reported by the LoadoutChanged event
         case net::LoadoutResult::Status::PendingRespawn:
-            notify(ui::MessageKind::Info, "Your new loadout will be fitted when you respawn or return to your spawn zone");
+            notify(ui::MessageKind::Info, "Your new loadout will be fitted when you respawn, or in your spawn zone once you are out of combat");
             break;
         case net::LoadoutResult::Status::Refused:
             notify(ui::MessageKind::Bad, "Loadout refused: " + result->reason);

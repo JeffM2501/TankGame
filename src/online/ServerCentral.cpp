@@ -14,6 +14,13 @@ namespace tg::online {
 
 namespace {
 
+// Names in what we send come from players: a broken character is replaced
+// rather than thrown about (dump()'s default).
+std::string toText(const nlohmann::json& body)
+{
+    return body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 std::string hex(const std::uint8_t* bytes, std::size_t size)
 {
     std::string out(size * 2 + 1, '\0');
@@ -161,24 +168,34 @@ void ServerCentral::run()
                 nextBeat = Clock::now();
             resultsDue = applied && !m_results.empty() && Clock::now() >= m_results.front().next;
         }
-        const auto now = Clock::now();
-        if (keysWanted || now >= nextKeys) {
-            fetchKeys();
-            nextKeys = now + std::chrono::milliseconds(static_cast<long long>(m_config.keysSeconds * 1000.0));
-        }
-        if (!applied && now >= nextApply) {
-            applied = apply();
-            nextApply = now + std::chrono::seconds(60); // the service may be down: try again
-            nextBeat = now;
-        }
-        if (resultsDue)
-            sendResults();
-        if (applied && Clock::now() >= nextBeat) {
-            lastBeat = Clock::now();
-            heartbeat();
-            nextBeat = Clock::now() + std::chrono::milliseconds(static_cast<long long>(m_config.heartbeatSeconds * 1000.0));
-            if (m_lastStatus == "unknown_server")
-                applied = false; // forgotten (a fresh database): apply again
+        // An exception leaving this thread would end the whole server, and
+        // every match on it: log it and carry on.
+        try {
+            const auto now = Clock::now();
+            if (keysWanted || now >= nextKeys) {
+                fetchKeys();
+                nextKeys = now + std::chrono::milliseconds(static_cast<long long>(m_config.keysSeconds * 1000.0));
+            }
+            if (!applied && now >= nextApply) {
+                applied = apply();
+                nextApply = now + std::chrono::seconds(60); // the service may be down: try again
+                nextBeat = now;
+            }
+            if (resultsDue)
+                sendResults();
+            if (applied && Clock::now() >= nextBeat) {
+                lastBeat = Clock::now();
+                heartbeat();
+                nextBeat = Clock::now() + std::chrono::milliseconds(static_cast<long long>(m_config.heartbeatSeconds * 1000.0));
+                if (m_lastStatus == "unknown_server")
+                    applied = false; // forgotten (a fresh database): apply again
+            }
+        } catch (const std::exception& e) {
+            TG_ERROR("account service: {}", e.what());
+            nextBeat = std::max(nextBeat, Clock::now() + std::chrono::seconds(5));
+            std::unique_lock lock(m_mutex);
+            if (m_wake.wait_for(lock, std::chrono::seconds(5), [&] { return m_quit; })) // not in a tight loop
+                return;
         }
     }
 }
@@ -188,7 +205,7 @@ bool ServerCentral::apply()
     nlohmann::json body = {{"name", m_config.name}, {"port", m_config.port}};
     if (!m_config.host.empty())
         body["host"] = m_config.host;
-    const std::string text = body.dump();
+    const std::string text = toText(body);
     const auto t = nextTime();
     const auto response = m_http->postSigned(m_config.serviceUrl, "/servers/apply", text, m_keyHex,
                                              signRequest(m_config.identity, "POST", "/servers/apply", t, text), t);
@@ -234,7 +251,7 @@ void ServerCentral::heartbeat()
                                      {"players", r.players},
                                      {"max_players", r.maxPlayers}});
     }
-    const std::string text = body.dump();
+    const std::string text = toText(body);
     const auto t = nextTime();
     const auto response = m_http->postSigned(m_config.serviceUrl, "/servers/heartbeat", text, m_keyHex,
                                              signRequest(m_config.identity, "POST", "/servers/heartbeat", t, text), t);

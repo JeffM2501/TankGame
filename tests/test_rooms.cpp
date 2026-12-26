@@ -1404,3 +1404,218 @@ TEST_CASE("A map made in the editor plays through a local server, and reloads wh
     CHECK(rooms.command("reload Nowhere").front() == "no room called 'Nowhere'");
     std::filesystem::remove_all(dir.parent_path());
 }
+
+TEST_CASE("Room names from players: valid text, nothing hidden, filtered, and no look-alikes by case")
+{
+    CHECK(isValidRoomName("Ann's room"));
+    CHECK(isValidRoomName("\xc3\x89t\xc3\xa9")); // Été
+    for (const char* bad : {"\xff\xfe", "half \xc3", "a\xe2\x80\xae" "b", "a\xe2\x80\x8b" "b", "tab\there", "two  spaces", " x", "x "}) {
+        CAPTURE(bad);
+        CHECK_FALSE(isValidRoomName(bad));
+    }
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(ServerConfig{}, &error), error);
+    rooms.chatFilter().addWord("zorkle");
+    Player ann(rooms, 1, hello("Ann"));
+    pump(rooms, {&ann});
+    const auto tryName = [&](const std::string& name) {
+        ann.send(ann.session.createRoom(ownRoom(name)));
+        pump(rooms, {&ann});
+        return refusal(ann);
+    };
+    CHECK(tryName("\xff\xfe").find("room name") != std::string::npos);
+    CHECK(tryName("Zorkle club") == "that room name isn't allowed here");
+    CHECK(tryName("LOBBY").find("already a room named") != std::string::npos);
+    CHECK(rooms.roomCount() == 1);
+
+    // Whatever gets into a report, writing it never throws.
+    MatchResult result;
+    result.room = "\xff\xfe";
+    result.players.resize(2);
+    std::string json;
+    CHECK_NOTHROW(json = matchReportJson(result, {}, 0));
+    CHECK(nlohmann::json::accept(json));
+}
+
+TEST_CASE("A client that floods is dropped at once, and the others play on")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(ServerConfig{}, &error), error);
+    Player ann(rooms, 1, hello("Ann"));
+    Player bo(rooms, 2, hello("Bo"));
+    pump(rooms, {&ann, &bo}, 3);
+    REQUIRE(rooms.roomOf(2) != nullptr);
+
+    // A player's real traffic never comes near: inputs every tick, for half a minute.
+    for (int i = 0; i < 1800; ++i) {
+        bo.send(bo.session.tick({}));
+        pump(rooms, {&ann, &bo});
+    }
+    CHECK(rooms.roomOf(2) != nullptr);
+    // Nor does catching up after a stall of several seconds.
+    for (int i = 0; i < 400; ++i)
+        bo.send(bo.session.tick({}));
+    pump(rooms, {&ann, &bo});
+    CHECK(rooms.roomOf(2) != nullptr);
+
+    int sent = 0;
+    const auto junk = net::encode(net::Ready{});
+    for (; sent < 100000 && rooms.roomOf(1); ++sent)
+        ann.send(junk);
+    CHECK(sent < 2000);
+    CHECK(rooms.room(0).room().playerCount() == 1); // its tank went with it
+    bool told = false;
+    for (const auto& p : rooms.takeOutgoing())
+        told = told || (p.clientId == 1 && p.disconnectAfter && net::peekType(p.bytes) == net::MessageType::Reject);
+    CHECK(told);
+    ann.send(net::encode(hello("Ann"))); // not heard any more
+    CHECK(rooms.roomOf(1) == nullptr);
+    CHECK(rooms.takeOutgoing().empty());
+    pump(rooms, {&bo}, 5);
+    CHECK(bo.session.state() == ClientSession::State::Playing);
+    CHECK(rooms.playerCount() == 1);
+}
+
+TEST_CASE("Requests that cost the server something are limited per client")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(twoRooms(), &error), error);
+    TicketedServer server(rooms);
+    auto ann = ticketed(rooms, server, 1, 101, "Ann", "Lobby");
+    auto bo = ticketed(rooms, server, 2, 102, "Bo", "Lobby");
+    std::vector<Player*> all = {ann.get(), bo.get()};
+    pump(rooms, all, 2);
+    const auto answers = [&](std::uint32_t id, net::MessageType type) {
+        int n = 0;
+        for (const auto& p : rooms.takeOutgoing())
+            n += p.clientId == id && net::peekType(p.bytes) == type;
+        return n;
+    };
+
+    for (int i = 0; i < 200; ++i)
+        ann->send(net::encode(net::RoomListRequest{false}));
+    CHECK(answers(1, net::MessageType::RoomList) <= 10);
+
+    // Moving back and forth: a couple of dozen, then refused until time passes.
+    const std::uint32_t ffa = rooms.findRoom("Free for all")->id();
+    for (int i = 0; i < 100; ++i) {
+        ann->send(net::encode(net::JoinRoom{ffa}));
+        ann->send(net::encode(net::LeaveRoom{}));
+    }
+    CHECK(answers(1, net::MessageType::Welcome) <= 20);
+    pump(rooms, all, 120);
+    REQUIRE(rooms.roomOf(1));
+
+    // Block lists: however many come at once, the last one counts.
+    for (int i = 0; i < 50; ++i)
+        ann->send(net::encode(net::BlockList{}));
+    ann->send(net::encode(net::BlockList{{102}}));
+    pump(rooms, all, 130);
+    directOf(*ann);
+    REQUIRE(rooms.roomOf(1) == rooms.roomOf(2));
+    bo->send(bo->session.chatSend(net::ChatChannel::Room, "hello"));
+    pump(rooms, all);
+    CHECK(directOf(*ann).empty());
+}
+
+TEST_CASE("Connections that never say Hello are dropped, and one refused isn't heard again")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(ServerConfig{}, &error), error);
+    const auto rejects = [&](std::uint32_t id) {
+        int n = 0;
+        for (const auto& p : rooms.takeOutgoing())
+            n += p.clientId == id && p.disconnectAfter;
+        return n;
+    };
+    rooms.onConnect(1);
+    for (int i = 0; i < 5 * 60; ++i)
+        rooms.tick();
+    rooms.onPacket(1, net::encode(net::Ready{})); // not a Hello: buys no time
+    CHECK(rejects(1) == 0);
+    for (int i = 0; i < 6 * 60; ++i)
+        rooms.tick();
+    CHECK(rejects(1) == 1);
+
+    // Refused by the manager (no such room) or by the room (a bad loadout).
+    rooms.onConnect(2);
+    rooms.onPacket(2, net::encode(hello("Bo", "Now\xffhere")));
+    for (int i = 0; i < 20; ++i)
+        rooms.onPacket(2, net::encode(hello("Bo")));
+    CHECK(rejects(2) == 1);
+    CHECK(rooms.roomOf(2) == nullptr);
+    rooms.onConnect(3);
+    net::Hello bad = hello("Cy");
+    bad.loadout.main = "nope";
+    rooms.onPacket(3, net::encode(bad));
+    CHECK(rejects(3) == 1);
+    CHECK(rooms.roomOf(3) == nullptr);
+    rooms.onPacket(3, net::encode(hello("Cy")));
+    CHECK(rejects(3) == 0);
+    CHECK(rooms.playerCount() == 0);
+}
+
+TEST_CASE("A player's room stays theirs when they connect again")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    SUBCASE("by account")
+    {
+        REQUIRE_MESSAGE(rooms.configure(ServerConfig{}, &error), error);
+        TicketedServer server(rooms);
+        auto ann = ticketed(rooms, server, 1, 101, "Ann", "");
+        pump(rooms, {ann.get()}, 2);
+        ann->send(ann->session.createRoom(ownRoom("Ann's room")));
+        pump(rooms, {ann.get()}, 2);
+        REQUIRE(rooms.roomCount() == 2);
+        rooms.onDisconnect(1);
+        auto again = ticketed(rooms, server, 2, 101, "Ann", "");
+        pump(rooms, {again.get()}, 2);
+        again->send(again->session.createRoom(ownRoom("Another")));
+        pump(rooms, {again.get()}, 2);
+        CHECK(refusal(*again) == "you already have a room open");
+        CHECK(rooms.roomCount() == 2);
+    }
+    SUBCASE("by address, without accounts")
+    {
+        REQUIRE_MESSAGE(rooms.configure(ServerConfig{}, &error), error);
+        constexpr std::uint32_t kHome = 0x0100007f;
+        const auto open = [&](std::uint32_t id, std::uint32_t address, const std::string& name) {
+            rooms.onConnect(id, {}, address);
+            rooms.onPacket(id, net::encode(hello("P" + std::to_string(id))));
+            rooms.onPacket(id, net::encode(net::Ready{}));
+            const std::size_t before = rooms.roomCount();
+            rooms.onPacket(id, net::encode(ownRoom(name)));
+            rooms.finishBuilds();
+            return rooms.roomCount() > before;
+        };
+        CHECK(open(1, kHome, "One"));
+        CHECK(open(2, kHome, "Two")); // someone else in the same house
+        rooms.onDisconnect(1);
+        CHECK_FALSE(open(3, kHome, "Three")); // left one behind
+        CHECK(open(4, 0x0200007f, "Four"));
+    }
+}
+
+TEST_CASE("Kicked players are out of their room at once")
+{
+    std::string error;
+    RoomManager rooms(defs(), dataDir());
+    REQUIRE_MESSAGE(rooms.configure(ServerConfig{}, &error), error);
+    Player ann(rooms, 1, hello("Ann"));
+    Player bo(rooms, 2, hello("Bo"));
+    pump(rooms, {&ann, &bo}, 2);
+    REQUIRE(rooms.room(0).room().world().tanks().size() == 2);
+    rooms.command("kick Bo");
+    CHECK(rooms.roomOf(2) == nullptr);
+    CHECK(rooms.room(0).room().world().tanks().size() == 1);
+    bo.send(bo.session.tick({}));
+    pump(rooms, {&ann, &bo});
+    CHECK(bo.session.state() == ClientSession::State::Rejected);
+    rooms.onDisconnect(2); // when the connection ends
+    CHECK(rooms.playerCount() == 1);
+}

@@ -32,6 +32,11 @@ inline constexpr std::size_t kMaxServerWaitingBytes = 4 * 1024 * 1024;
 // few local test clients, too few to fill a server.
 inline constexpr std::size_t kDefaultMaxPerAddress = 8;
 
+// Reliable data the server holds for one client that isn't taking it (sent but
+// not acknowledged); past this the client is dropped. Downloads wait well
+// before it (see ServerRoom), so only a client that has stopped gets there.
+inline constexpr std::size_t kMaxClientQueuedBytes = 4 * 1024 * 1024;
+
 // RAII wrapper around enet_initialize / enet_deinitialize.
 class EnetLibrary {
 public:

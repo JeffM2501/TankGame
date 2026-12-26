@@ -705,7 +705,7 @@ float World::topFor(const CollisionShape& shape, glm::vec2 xz) const
     return walkable(shape) ? shape.base.y + shape.surfaceAt(xz) : shape.top();
 }
 
-std::uint32_t World::addTank(const Loadout& loadout, int team)
+std::uint32_t World::addTank(const Loadout& loadout, int team, float spawnDelay)
 {
     Tank tank;
     if (!applyLoadout(m_defs, loadout, tank))
@@ -714,7 +714,16 @@ std::uint32_t World::addTank(const Loadout& loadout, int team)
     tank.team = team;
     if (m_scripts && m_scripts->wants(ScriptEvent::PlayerJoined))
         m_scripts->queue(ScriptEvent::PlayerJoined, {script::Value::tank(tank.id)});
-    spawnTank(tank);
+    if (spawnDelay > 0.0f) {
+        for (const SpawnPoint& sp : m_spawns)
+            if (m_rules.teams <= 1 || sp.team == team) {
+                tank.position = sp.position; // where its player looks from until then
+                break;
+            }
+        tank.respawnTimer = spawnDelay;
+    } else {
+        spawnTank(tank);
+    }
     m_tanks.push_back(std::move(tank));
     m_inputs.emplace_back();
     return m_tanks.back().id; // scripts hear of it at the next step, once the caller has named it
@@ -749,6 +758,17 @@ void World::removeTank(std::uint32_t id)
     std::erase_if(m_drones, [&](const Drone& d) { return d.owner == id; });
     if (m_scripts)
         m_scripts->forgetTank(id);
+}
+
+bool World::forfeitTank(std::uint32_t id)
+{
+    Tank* tank = findTankMutable(id);
+    if (!tank || !tank->alive || !playing() || tank->lastHitTimer <= 0.0f || !findTank(tank->lastHitBy))
+        return false;
+    killTank(*tank, tank->lastHitBy);
+    if (!m_inStep)
+        flushScripts(); // scores it while the tank is still there
+    return true;
 }
 
 void World::setInput(std::uint32_t tankId, const TankInput& input)
@@ -800,15 +820,26 @@ LoadoutChange World::requestLoadout(std::uint32_t tankId, const Loadout& loadout
         if (!allowed || !tank)
             return LoadoutChange::Refused;
     }
-    if (tank->alive && inSpawnZone(*tank)) {
-        applyLoadout(m_defs, loadout, *tank);
+    if (loadout == tank->loadout) {
         tank->pendingLoadout.reset();
-        refit(*tank);
-        m_events.push_back({SimEvent::Type::LoadoutChanged, tank->id, 0, 0, 0.0f, tank->position});
+        return LoadoutChange::Applied;
+    }
+    if (tank->alive && tank->refitLock <= 0.0f && inSpawnZone(*tank)) {
+        changeLoadout(*tank, loadout);
         return LoadoutChange::Applied;
     }
     tank->pendingLoadout = loadout;
     return LoadoutChange::Pending;
+}
+
+void World::changeLoadout(Tank& tank, const Loadout& loadout)
+{
+    const Loadout wanted = loadout; // may be the tank's own pendingLoadout
+    applyLoadout(m_defs, wanted, tank);
+    tank.pendingLoadout.reset();
+    refit(tank);
+    tank.refitLock = kRefitSeconds;
+    m_events.push_back({SimEvent::Type::LoadoutChanged, tank.id, 0, 0, 0.0f, tank.position});
 }
 
 void World::refit(Tank& tank)
@@ -902,6 +933,9 @@ void World::spawnTank(Tank& tank)
     tank.markedBy = 0;
     tank.alive = true;
     tank.respawnTimer = 0.0f;
+    tank.refitLock = 0.0f;
+    tank.lastHitBy = 0;
+    tank.lastHitTimer = 0.0f;
     m_events.push_back({SimEvent::Type::TankSpawned, tank.id, 0, 0, 0.0f, tank.position});
     if (m_scripts && m_scripts->wants(ScriptEvent::TankSpawned))
         m_scripts->queue(ScriptEvent::TankSpawned, {script::Value::tank(tank.id)});
@@ -1022,7 +1056,13 @@ void World::stepTank(Tank& tank, const TankInput& input, float dt)
             spawnTank(tank);
         return;
     }
+    tank.lastHitTimer = std::max(0.0f, tank.lastHitTimer - dt);
+    tank.refitLock = std::max(0.0f, tank.refitLock - dt);
+    if (tank.pendingLoadout && tank.refitLock <= 0.0f && inSpawnZone(tank))
+        changeLoadout(tank, *tank.pendingLoadout);
     const unsigned fired = advanceTank(tank, input, dt);
+    if (fired != 0)
+        tank.refitLock = std::max(tank.refitLock, kRefitCombatSeconds);
     if (fired & kFiredMain)
         fireWeapon(tank, 0, input);
     if (fired & kFiredAlt)
@@ -1684,6 +1724,11 @@ void World::applyDamage(Tank& victim, float amount, std::uint32_t owner, int tea
             return; // cancelled, or the hook's actions finished it
     }
     victim.hitPoints -= amount;
+    victim.refitLock = std::max(victim.refitLock, kRefitCombatSeconds);
+    if (owner != 0 && isEnemy(team, owner, victim.team, victim.id)) {
+        victim.lastHitBy = owner;
+        victim.lastHitTimer = kEscapeSeconds;
+    }
     m_events.push_back({SimEvent::Type::TankDamaged, victim.id, owner, 0, amount, victim.position});
     if (m_scripts && m_scripts->wants(ScriptEvent::TankDamaged))
         m_scripts->queue(ScriptEvent::TankDamaged,

@@ -85,9 +85,28 @@ std::uint8_t channelFor(std::span<const std::uint8_t> bytes, bool reliable)
     return kChannelUnreliable;
 }
 
-void sendPacket(ENetPeer* peer, std::uint8_t channel, std::span<const std::uint8_t> bytes, bool reliable)
+// Goes with a packet until ENet frees it (delivered, or its peer gone).
+struct Queued {
+    std::shared_ptr<std::size_t> total;
+    std::size_t bytes = 0;
+};
+
+void ENET_CALLBACK onPacketFreed(ENetPacket* packet)
+{
+    const std::unique_ptr<Queued> q(static_cast<Queued*>(packet->userData));
+    *q->total -= q->bytes;
+}
+
+// `queued`: counts the packet's bytes for as long as ENet holds it.
+void sendPacket(ENetPeer* peer, std::uint8_t channel, std::span<const std::uint8_t> bytes, bool reliable,
+                const std::shared_ptr<std::size_t>& queued = nullptr)
 {
     ENetPacket* packet = makePacket(bytes, reliable);
+    if (packet && queued && reliable) {
+        *queued += bytes.size();
+        packet->userData = new Queued{queued, bytes.size()};
+        packet->freeCallback = onPacketFreed;
+    }
     // A refused packet (peer going away, or over the size limit) is still ours.
     if (packet && enet_peer_send(peer, channel, packet) != 0)
         enet_packet_destroy(packet);
@@ -97,6 +116,20 @@ void sendPacket(ENetPeer* peer, std::uint8_t channel, std::span<const std::uint8
 constexpr double kVerifiedSeconds = 30.0;
 constexpr double kCookiePeriodSeconds = 10.0;
 constexpr std::size_t kMaxVerifiedAddresses = 16384;
+// Ports of one IP address remembered at once (the oldest goes): no address
+// can fill the table for the others. More when more connections are allowed.
+constexpr std::size_t kMinPortsPerHost = 64;
+// Key exchanges: a burst (enough for all an address may have at once, twice),
+// then so many a second; and for all addresses together.
+constexpr double kHostHandshakesPerSecond = 2.0;
+constexpr double kHandshakesPerSecond = 200.0;
+double handshakeBurst(std::size_t maxPerAddress)
+{
+    return std::max(8.0, 2.0 * static_cast<double>(maxPerAddress));
+}
+// What one poll() handles at most.
+constexpr int kMaxEventsPerPoll = 4096;
+constexpr double kMaxPollSeconds = 0.006;
 constexpr double kAddressCheckSeconds = 5.0; // client: give up if the server never answers
 constexpr double kResendSeconds = 0.25;
 
@@ -175,6 +208,7 @@ bool EnetServerTransport::listen(std::uint16_t port, std::size_t maxPeers, std::
     if (!m_host)
         return false;
     m_host->duplicatePeers = maxPerAddress;
+    m_maxPerAddress = maxPerAddress;
     m_host->maximumPacketSize = kMaxClientPacketBytes + kSealOverhead;
     m_host->maximumWaitingData = kMaxClientWaitingBytes;
     m_host->intercept = interceptHook;
@@ -192,6 +226,66 @@ bool EnetServerTransport::verified(std::uint64_t address, double now)
 {
     const auto it = m_verified.find(address);
     return it != m_verified.end() && it->second > now;
+}
+
+void EnetServerTransport::verify(std::uint32_t host, std::uint16_t port, double now)
+{
+    const std::uint64_t key = (static_cast<std::uint64_t>(host) << 16) | port;
+    if (const auto it = m_verified.find(key); it != m_verified.end()) {
+        // Renewed only once half spent, so repeating an echo costs nothing.
+        if (it->second - now < kVerifiedSeconds / 2.0) {
+            it->second = now + kVerifiedSeconds;
+            m_expiries.emplace_back(it->second, key);
+        }
+        return;
+    }
+    forgetExpired(now);
+    Host& h = m_hosts[host];
+    if (h.ports.size() >= std::max(kMinPortsPerHost, 4 * m_maxPerAddress)) {
+        m_verified.erase((static_cast<std::uint64_t>(host) << 16) | h.ports.front());
+        h.ports.pop_front();
+    }
+    if (m_verified.size() >= kMaxVerifiedAddresses)
+        return; // hundreds of addresses at once: newcomers wait for room
+    m_verified[key] = now + kVerifiedSeconds;
+    h.ports.push_back(port);
+    m_expiries.emplace_back(now + kVerifiedSeconds, key);
+}
+
+void EnetServerTransport::forgetExpired(double now)
+{
+    while (!m_expiries.empty() && m_expiries.front().first <= now) {
+        const std::uint64_t key = m_expiries.front().second;
+        m_expiries.pop_front();
+        const auto it = m_verified.find(key);
+        if (it == m_verified.end() || it->second > now)
+            continue; // pushed out already, or renewed since
+        m_verified.erase(it);
+        if (const auto h = m_hosts.find(static_cast<std::uint32_t>(key >> 16)); h != m_hosts.end())
+            std::erase(h->second.ports, static_cast<std::uint16_t>(key));
+    }
+    if (now < m_nextHostSweep)
+        return;
+    m_nextHostSweep = now + 10.0;
+    const double full = handshakeBurst(m_maxPerAddress) / kHostHandshakesPerSecond;
+    std::erase_if(m_hosts, [&](const auto& entry) {
+        return entry.second.ports.empty() && now - entry.second.handshakesAt > full; // its allowance is whole again
+    });
+}
+
+bool EnetServerTransport::mayHandshake(std::uint32_t host, double now)
+{
+    const auto take = [now](double& left, double& at, double burst, double perSecond) {
+        left = at == 0.0 ? burst : std::min(burst, left + (now - at) * perSecond);
+        at = now;
+        if (left < 1.0)
+            return false;
+        left -= 1.0;
+        return true;
+    };
+    Host& h = m_hosts[host];
+    return take(h.handshakes, h.handshakesAt, handshakeBurst(m_maxPerAddress), kHostHandshakesPerSecond) &&
+           take(m_handshakes, m_handshakesAt, kHandshakesPerSecond, kHandshakesPerSecond);
 }
 
 int EnetServerTransport::intercept()
@@ -224,10 +318,7 @@ int EnetServerTransport::intercept()
         if (datagram->kind == kCookieRequest) {
             sendDatagram(m_host, from, cookieMessage(kCookieReply, m_cookies.make(address, window)));
         } else if (datagram->kind == kCookieEcho && m_cookies.check(address, datagram->cookie, window)) {
-            if (m_verified.size() >= kMaxVerifiedAddresses)
-                std::erase_if(m_verified, [&](const auto& entry) { return entry.second <= now; });
-            if (m_verified.size() < kMaxVerifiedAddresses)
-                m_verified[addressKey(from)] = now + kVerifiedSeconds;
+            verify(from.host, from.port, now);
         }
         return 1;
     }
@@ -251,8 +342,9 @@ void EnetServerTransport::drop(std::uint32_t peerId, const char* why)
     enet_peer_disconnect_now(it->second.peer, 0);
     const bool known = it->second.ready;
     m_peers.erase(it);
-    if (known && m_events)
-        deliverIncoming(m_incoming, *m_events, {TransportEvent::Type::Disconnected, peerId, {}, why}, true);
+    if (known)
+        deliverIncoming(m_incoming, m_events ? *m_events : m_late,
+                        {TransportEvent::Type::Disconnected, peerId, {}, why}, true);
 }
 
 void EnetServerTransport::poll(std::vector<TransportEvent>& out, std::uint32_t waitMs)
@@ -260,12 +352,24 @@ void EnetServerTransport::poll(std::vector<TransportEvent>& out, std::uint32_t w
     if (!m_host)
         return;
     m_events = &out;
+    for (TransportEvent& late : m_late)
+        out.push_back(std::move(late));
+    m_late.clear();
     ENetEvent ev;
+    int handled = 0;
+    double stopAt = 0.0;
     int got = enet_host_service(m_host, &ev, waitMs);
     while (got > 0) {
+        if (stopAt == 0.0)
+            stopAt = monotonicSeconds() + kMaxPollSeconds; // from the first event: waiting for it doesn't count
         switch (ev.type) {
         case ENET_EVENT_TYPE_CONNECT: {
             // Not the game's yet: first the key exchange.
+            if (!mayHandshake(ev.peer->address.host, monotonicSeconds())) {
+                ev.peer->data = nullptr;
+                enet_peer_disconnect_now(ev.peer, 0);
+                break;
+            }
             const std::uint32_t id = m_nextPeerId++;
             ev.peer->data = reinterpret_cast<void*>(static_cast<std::uintptr_t>(id));
             Peer& peer = m_peers[id];
@@ -326,16 +430,25 @@ void EnetServerTransport::poll(std::vector<TransportEvent>& out, std::uint32_t w
         default:
             break;
         }
+        if (++handled >= kMaxEventsPerPoll || monotonicSeconds() >= stopAt)
+            break;
         got = enet_host_service(m_host, &ev, 0);
     }
-    // Connections that never finish their key exchange are dropped.
+    // Connections that never finish their key exchange are dropped, and so
+    // are those told to close that linger.
     const double now = monotonicSeconds();
-    std::vector<std::uint32_t> stalled;
-    for (const auto& [id, peer] : m_peers)
+    forgetExpired(now);
+    std::vector<std::uint32_t> stalled, closing;
+    for (const auto& [id, peer] : m_peers) {
         if (!peer.ready && now - peer.connectedAt > m_handshakeSeconds)
             stalled.push_back(id);
+        else if (peer.closeAt > 0.0 && now >= peer.closeAt)
+            closing.push_back(id);
+    }
     for (const std::uint32_t id : stalled)
         drop(id, "no key exchange in time");
+    for (const std::uint32_t id : closing)
+        drop(id, "told to close, and didn't");
     releaseIncoming(m_incoming, out);
     m_events = nullptr;
 }
@@ -350,8 +463,29 @@ void EnetServerTransport::sendNow(std::uint32_t peerId, std::span<const std::uin
     // ENet has one size limit for both directions, and the server sends bigger
     // messages than it accepts. Receiving only happens in poll().
     m_host->maximumPacketSize = kMaxServerPacketBytes + kSealOverhead;
-    sendPacket(it->second.peer, channel, sealed, reliable);
+    sendPacket(it->second.peer, channel, sealed, reliable, it->second.queued);
     m_host->maximumPacketSize = kMaxClientPacketBytes + kSealOverhead;
+    if (*it->second.queued > kMaxClientQueuedBytes)
+        drop(peerId, "it isn't taking what it is sent");
+}
+
+std::vector<PeerStats> EnetServerTransport::stats() const
+{
+    std::vector<PeerStats> out;
+    out.reserve(m_peers.size());
+    // The simulator delays both directions, unseen by ENet.
+    const std::uint32_t delay = 2 * static_cast<std::uint32_t>(std::max(0, m_outgoing.simulation().latencyMs));
+    const std::uint32_t jitter = static_cast<std::uint32_t>(std::max(0, m_outgoing.simulation().jitterMs));
+    for (const auto& [id, peer] : m_peers)
+        if (peer.ready)
+            out.push_back({id, peer.peer->roundTripTime + delay, peer.peer->roundTripTimeVariance + jitter, *peer.queued});
+    return out;
+}
+
+std::uint32_t EnetServerTransport::addressOf(std::uint32_t peerId) const
+{
+    const auto it = m_peers.find(peerId);
+    return it == m_peers.end() ? 0 : it->second.peer->address.host;
 }
 
 void EnetServerTransport::send(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable)
@@ -366,8 +500,10 @@ void EnetServerTransport::send(std::uint32_t peerId, std::span<const std::uint8_
 void EnetServerTransport::disconnectLater(std::uint32_t peerId)
 {
     const auto it = m_peers.find(peerId);
-    if (it != m_peers.end())
-        enet_peer_disconnect_later(it->second.peer, 0);
+    if (it == m_peers.end() || it->second.closeAt > 0.0)
+        return;
+    it->second.closeAt = monotonicSeconds() + m_closeSeconds;
+    enet_peer_disconnect_later(it->second.peer, 0);
 }
 
 void EnetServerTransport::flush()

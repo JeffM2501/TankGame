@@ -297,7 +297,7 @@ void ScriptDebugServer::poll(double now)
     }
     m_service.update(now);
     for (auto& [client, message] : m_service.takeOutgoing()) {
-        const std::string text = message.dump();
+        const std::string text = message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
         m_transport.send(client, std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), true);
     }
 }

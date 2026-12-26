@@ -36,6 +36,11 @@ std::vector<std::filesystem::file_time_type> fileTimes(const std::vector<std::fi
     return times;
 }
 
+constexpr const char* kTooQuickly = "you're doing that too quickly: wait a moment";
+constexpr int kMaxOverBudget = 600;             // messages over budget before a client is dropped
+constexpr std::uint64_t kHelloSeconds = 10;     // from connecting to its Hello
+constexpr std::uint64_t kSilentSeconds = 150;   // a running game sends inputs all the time (longer than a room's loadTimeout)
+
 std::string limitText(int score, float seconds)
 {
     const std::string scoreText = score == 0 ? std::string("none") : std::to_string(score);
@@ -79,12 +84,8 @@ RoomSpec parseRoomSpec(const Json& j)
 
 bool isValidRoomName(std::string_view name)
 {
-    if (name.empty() || name.size() > net::kMaxRoomNameLength || name.front() == ' ' || name.back() == ' ')
-        return false;
-    return std::all_of(name.begin(), name.end(), [](char c) {
-        const auto u = static_cast<unsigned char>(c);
-        return u >= 0x20 && u != 0x7f; // printable ASCII or UTF-8
-    });
+    return !name.empty() && name.size() <= net::kMaxRoomNameLength &&
+           cleanText(name, net::kMaxRoomNameLength, net::kMaxRoomNameLength) == name;
 }
 
 std::optional<ServerConfig> loadServerConfig(const std::filesystem::path& file, std::string* error)
@@ -304,7 +305,7 @@ bool RoomManager::addRoom(const RoomSpec& spec, std::string* error)
 {
     if (!isValidRoomName(spec.name)) {
         if (error)
-            *error = "room name '" + spec.name + "': 1 to 32 printable characters, no space at either end";
+            *error = "room name '" + spec.name + "': 1 to 32 printable characters, no space at either end or doubled";
         return false;
     }
     if (findRoom(spec.name)) {
@@ -414,11 +415,76 @@ std::size_t RoomManager::playerCount() const
     return n;
 }
 
-void RoomManager::onConnect(std::uint32_t clientId, const net::PublicKey& connectionKey)
+void RoomManager::onConnect(std::uint32_t clientId, const net::PublicKey& connectionKey, std::uint32_t address)
 {
     Client client;
     client.connectionKey = connectionKey;
+    client.address = address;
+    client.lastHeard = m_ticks;
     m_clients[clientId] = std::move(client);
+}
+
+void RoomManager::setLink(std::uint32_t clientId, const LinkState& link)
+{
+    const auto it = m_clients.find(clientId);
+    if (it != m_clients.end() && it->second.room != kNoRoom)
+        m_rooms[it->second.room]->room().setLink(clientId, link);
+}
+
+void RoomManager::leaveRoomForGood(std::uint32_t clientId, Client& client)
+{
+    if (client.room == kNoRoom)
+        return;
+    const std::size_t from = std::exchange(client.room, kNoRoom);
+    m_rooms[from]->room().onDisconnect(clientId);
+    if (std::exchange(client.announced, false))
+        announce(from, client.hello.playerName + " left the server");
+}
+
+void RoomManager::dropClient(std::uint32_t clientId, Client& client, const std::string& reason)
+{
+    if (client.leaving)
+        return;
+    m_outgoing.push_back({clientId, net::encode(net::Reject{reason}), true, true});
+    client.leaving = true;
+    leaveRoomForGood(clientId, client);
+    client.accountId = 0;
+    client.ticketId = {};
+    client.subscribed = false;
+}
+
+bool RoomManager::withinBudget(std::uint32_t clientId, Client& client, std::size_t bytes)
+{
+    if (client.messages.take(m_ticks, 1.0) && client.bytes.take(m_ticks, static_cast<double>(bytes)))
+        return true;
+    if (++client.overBudget > kMaxOverBudget) {
+        TG_WARN("client {} dropped: flooding the server", clientId);
+        dropClient(clientId, client, "sending too much to the server");
+    }
+    return false;
+}
+
+void RoomManager::checkClients()
+{
+    constexpr auto kSecond = static_cast<std::uint64_t>(sim::kTickRate);
+    for (auto& [id, client] : m_clients) {
+        if (client.leaving)
+            continue;
+        client.overBudget = std::max(0, client.overBudget - kMaxOverBudget / 10);
+        if (!client.nextBlockList.empty() && client.blockLists.take(m_ticks)) {
+            if (const auto list = net::decodeBlockList(client.nextBlockList))
+                client.blocked = std::set<std::int64_t>(list->accounts.begin(), list->accounts.end());
+            client.nextBlockList.clear();
+        }
+        const std::uint64_t silent = (m_ticks - client.lastHeard) / kSecond;
+        if (client.room == kNoRoom && silent >= kHelloSeconds) {
+            TG_WARN("client {} dropped: no hello in {} s", id, silent);
+            dropClient(id, client, "no hello in time");
+        } else if (silent >= kSilentSeconds) {
+            TG_WARN("client {} ({}) dropped: nothing heard for {} s", id, client.hello.playerName, silent);
+            dropClient(id, client, "nothing heard from your game for a while");
+        }
+    }
 }
 
 void RoomManager::requireTickets(net::TicketChecker* checker, std::function<std::int64_t()> now)
@@ -441,10 +507,7 @@ void RoomManager::onDisconnect(std::uint32_t clientId)
     const auto it = m_clients.find(clientId);
     if (it == m_clients.end())
         return;
-    if (it->second.room != kNoRoom) {
-        m_rooms[it->second.room]->room().onDisconnect(clientId);
-        announce(it->second.room, it->second.hello.playerName + " left the server");
-    }
+    leaveRoomForGood(clientId, it->second);
     m_clients.erase(it);
 }
 
@@ -472,54 +535,77 @@ void RoomManager::handleRoomPacket(std::uint32_t clientId, Client& client, std::
     case net::MessageType::RoomListRequest:
         if (const auto request = net::decodeRoomListRequest(bytes)) {
             client.subscribed = request->subscribe;
-            sendList(clientId, client, false);
+            if (client.lists.take(m_ticks))
+                sendList(clientId, client, false);
         }
         break;
     case net::MessageType::JoinRoom:
         if (const auto join = net::decodeJoinRoom(bytes)) {
             const std::size_t to = indexOf(join->roomId);
-            if (to == kNoRoom)
+            if (!client.moves.take(m_ticks))
+                refuse(clientId, join->roomId, kTooQuickly);
+            else if (to == kNoRoom)
                 refuse(clientId, join->roomId, "that room is gone");
             else
                 moveClient(clientId, client, to);
         }
         break;
     case net::MessageType::LeaveRoom:
-        if (net::decodeLeaveRoom(bytes))
+        if (!net::decodeLeaveRoom(bytes))
+            break;
+        if (client.moves.take(m_ticks))
             moveClient(clientId, client, 0);
+        else
+            refuse(clientId, m_rooms[0]->id(), kTooQuickly);
         break;
     case net::MessageType::CreateRoom:
-        if (const auto request = net::decodeCreateRoom(bytes))
-            createRoom(clientId, client, *request);
+        if (const auto request = net::decodeCreateRoom(bytes)) {
+            if (client.moves.take(m_ticks))
+                createRoom(clientId, client, *request);
+            else
+                refuse(clientId, 0, kTooQuickly);
+        }
         break;
     default:
         break;
     }
 }
 
-std::string RoomManager::checkPlayerRoom(std::uint32_t clientId, const RoomSpec& spec) const
+std::string RoomManager::checkPlayerRoom(std::uint32_t clientId, const Client& client, const RoomSpec& spec) const
 {
     const PlayerRoomRules& rules = m_playerRules;
     if (!rules.enabled)
         return "this server doesn't let players open rooms";
     if (!isValidRoomName(spec.name))
-        return "a room name is 1 to 32 printable characters, no space at either end";
+        return "a room name is 1 to 32 printable characters, no space at either end or doubled";
+    if (m_filter.apply(spec.name).filtered)
+        return "that room name isn't allowed here";
     for (const auto& r : m_rooms)
-        if (r->name() == spec.name)
-            return "there is already a room named " + spec.name;
+        if (sameName(r->name(), spec.name))
+            return "there is already a room named " + r->name();
     for (const PendingRoom& p : m_pending)
-        if (p.name == spec.name)
-            return "there is already a room named " + spec.name;
+        if (sameName(p.name, spec.name))
+            return "there is already a room named " + p.name;
+    // Whose room it is: the player's account, so that connecting again
+    // doesn't get them more. Without accounts, this connection's, and those
+    // left behind by connections from the same address that are gone.
+    const auto theirs = [&](std::uint32_t owner, std::int64_t account, std::uint32_t address) {
+        if (owner == clientId || (client.accountId != 0 && account == client.accountId))
+            return true;
+        const auto it = m_clients.find(owner);
+        return account == 0 && client.address != 0 && address == client.address &&
+               (it == m_clients.end() || it->second.leaving);
+    };
     std::size_t open = 0, mine = 0;
     for (const auto& r : m_rooms)
         if (!r->permanent()) {
             ++open;
-            if (r->owner() == clientId)
+            if (theirs(r->owner(), r->m_ownerAccount, r->m_ownerAddress))
                 ++mine;
         }
     for (const PendingRoom& p : m_pending) {
         ++open;
-        if (p.owner == clientId)
+        if (theirs(p.owner, p.account, p.address))
             ++mine;
     }
     if (open >= rules.maxRooms)
@@ -565,19 +651,30 @@ void RoomManager::createRoom(std::uint32_t clientId, Client& client, const net::
     spec.botSkill = static_cast<BotSkill>(std::min<int>(request.botSkill, static_cast<int>(BotSkill::Hard)));
     spec.scripts = request.scripts;
 
-    if (const std::string why = checkPlayerRoom(clientId, spec); !why.empty())
+    if (const std::string why = checkPlayerRoom(clientId, client, spec); !why.empty())
         return refuse(clientId, 0, why);
+    if (!client.builds.take(m_ticks))
+        return refuse(clientId, 0, "you've just opened a room: wait a moment before the next");
     // Loading the map and its content takes a while: off this thread. The
     // build reads only the (read-only) Defs and files, and the result is
     // picked up by openBuiltRooms().
     TG_INFO("'{}' is opening room '{}' (client {})", client.hello.playerName, spec.name, clientId);
     PendingRoom pending;
     pending.owner = clientId;
+    pending.account = client.accountId;
+    pending.address = client.address;
     pending.name = spec.name;
     pending.result = std::async(std::launch::async, [&defs = m_defs, dataDir = m_dataDir, spec,
                                                      rate = m_contentBytesPerSecond] {
         std::string error;
-        auto hosted = HostedRoom::build(defs, dataDir, spec, rate, &error);
+        std::unique_ptr<HostedRoom> hosted;
+        try {
+            hosted = HostedRoom::build(defs, dataDir, spec, rate, &error);
+        } catch (const std::exception& e) { // it would be thrown at the tick that picks the room up
+            TG_ERROR("building room '{}': {}", spec.name, e.what());
+            hosted.reset();
+            error = "the room could not be built";
+        }
         return std::make_pair(std::move(hosted), std::move(error));
     });
     m_pending.push_back(std::move(pending));
@@ -593,6 +690,8 @@ void RoomManager::openBuiltRooms(bool wait)
         }
         auto [hosted, error] = p.result.get();
         const std::uint32_t owner = p.owner;
+        const std::int64_t account = p.account;
+        const std::uint32_t address = p.address;
         const std::string name = p.name;
         m_pending.erase(m_pending.begin() + static_cast<std::ptrdiff_t>(i));
         const auto client = m_clients.find(owner);
@@ -607,6 +706,8 @@ void RoomManager::openBuiltRooms(bool wait)
         }
         hosted->m_id = m_nextRoomId++;
         hosted->m_owner = owner;
+        hosted->m_ownerAccount = account;
+        hosted->m_ownerAddress = address;
         TG_INFO("'{}' opened room '{}' (client {})", client->second.hello.playerName, name, owner);
         for (const std::string& line : hosted->description())
             TG_INFO("  {}", line);
@@ -701,6 +802,7 @@ void RoomManager::moveClient(std::uint32_t clientId, Client& client, std::size_t
     sendIdentity(clientId, client);
     target.room().onPacket(clientId, net::encode(client.hello));
     announce(to, client.hello.playerName + " joined", clientId);
+    client.announced = true;
 }
 
 void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes)
@@ -709,7 +811,10 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
     if (it == m_clients.end() || m_rooms.empty())
         return;
     Client& client = it->second;
+    if (client.leaving || !withinBudget(clientId, client, bytes.size()))
+        return;
     if (client.room != kNoRoom) {
+        client.lastHeard = m_ticks;
         switch (net::peekType(bytes).value_or(net::MessageType{})) {
         case net::MessageType::RoomListRequest:
         case net::MessageType::JoinRoom:
@@ -721,8 +826,30 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
             handleChat(clientId, client, bytes);
             break;
         case net::MessageType::BlockList:
-            if (const auto list = net::decodeBlockList(bytes))
-                client.blocked = std::set<std::int64_t>(list->accounts.begin(), list->accounts.end());
+            if (client.blockLists.take(m_ticks)) {
+                if (const auto list = net::decodeBlockList(bytes)) {
+                    client.blocked = std::set<std::int64_t>(list->accounts.begin(), list->accounts.end());
+                    client.nextBlockList.clear();
+                }
+            } else {
+                client.nextBlockList.assign(bytes.begin(), bytes.end()); // the latest counts: read in a moment
+            }
+            break;
+        case net::MessageType::LoadoutRequest:
+            if (client.loadouts.take(m_ticks)) {
+                m_rooms[client.room]->room().onPacket(clientId, bytes);
+            } else {
+                net::LoadoutResult result;
+                result.status = net::LoadoutResult::Status::Refused;
+                result.reason = kTooQuickly;
+                m_outgoing.push_back({clientId, net::encode(result), true, false});
+            }
+            break;
+        case net::MessageType::ContentRequest:
+            if (client.downloads.take(m_ticks))
+                m_rooms[client.room]->room().onPacket(clientId, bytes);
+            else
+                dropClient(clientId, client, "too many content requests");
             break;
         case net::MessageType::ReportPlayer:
             handleReport(clientId, client, bytes);
@@ -754,28 +881,19 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
                 : result == net::TicketChecker::Result::UnknownKey
                     ? "the server is catching up with the account service's keys; try again in a moment"
                     : std::string("refused ") + net::TicketChecker::describe(result) + "; try joining again";
-            m_outgoing.push_back({clientId, net::encode(net::Reject{why}), true, true});
+            dropClient(clientId, client, why);
             return;
         }
         if (const Sanction* ban = sanction(checked.accountId, true)) {
             TG_INFO("client {} rejected: account {} is banned", clientId, checked.accountId);
-            m_outgoing.push_back({clientId,
-                                  net::encode(net::Reject{"You are banned " + describeUntil(*ban, unixNow()) + ": " +
-                                                          ban->reason}),
-                                  true, true});
+            dropClient(clientId, client, "You are banned " + describeUntil(*ban, unixNow()) + ": " + ban->reason);
             return;
         }
         ticket = std::move(checked);
         // One connection per account: an older one (a dropped game coming back) goes.
         for (auto& [otherId, other] : m_clients) {
-            if (otherId != clientId && other.accountId == ticket->accountId) {
-                m_outgoing.push_back(
-                    {otherId, net::encode(net::Reject{"you joined this server again from somewhere else"}), true, true});
-                other.accountId = 0;
-                other.ticketId = {};
-                if (other.room != kNoRoom)
-                    sendIdentity(otherId, other);
-            }
+            if (otherId != clientId && other.accountId == ticket->accountId)
+                dropClient(otherId, other, "you joined this server again from somewhere else");
         }
         client.accountId = ticket->accountId;
         client.ticketId = ticket->id;
@@ -785,8 +903,9 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
         const auto found = std::find_if(m_rooms.begin(), m_rooms.end(),
                                         [&](const auto& r) { return r->name() == hello->room; });
         if (found == m_rooms.end()) {
-            TG_WARN("client {} rejected: no room named '{}'", clientId, hello->room);
-            m_outgoing.push_back({clientId, net::encode(net::Reject{"no room named '" + hello->room + "'"}), true, true});
+            const std::string asked = cleanText(hello->room, net::kMaxRoomNameLength, net::kMaxRoomNameLength);
+            TG_WARN("client {} rejected: no room named '{}'", clientId, asked);
+            dropClient(clientId, client, "no room named '" + asked + "'");
             return;
         }
         index = static_cast<std::size_t>(found - m_rooms.begin());
@@ -808,8 +927,10 @@ void RoomManager::onPacket(std::uint32_t clientId, std::span<const std::uint8_t>
                                      : chooseName(clientId, hello->playerName);
     room.onPacket(clientId, net::encode(client.hello));
     const auto members = room.members();
-    if (std::any_of(members.begin(), members.end(), [&](const auto& m) { return m.clientId == clientId; }))
+    if (std::any_of(members.begin(), members.end(), [&](const auto& m) { return m.clientId == clientId; })) {
         announce(index, client.hello.playerName + " joined", clientId);
+        client.announced = true;
+    }
 }
 
 void RoomManager::setSeason(const std::string& season)
@@ -907,11 +1028,7 @@ void RoomManager::setSanctions(SanctionMap sanctions)
             continue;
         if (const Sanction* ban = sanction(client.accountId, true)) {
             TG_INFO("client {} ({}) dropped: account {} is banned", id, client.hello.playerName, client.accountId);
-            m_outgoing.push_back({id,
-                                  net::encode(net::Reject{"You are banned " + describeUntil(*ban, unixNow()) + ": " +
-                                                          ban->reason}),
-                                  true, true});
-            client.accountId = 0; // once
+            dropClient(id, client, "You are banned " + describeUntil(*ban, unixNow()) + ": " + ban->reason);
         }
     }
 }
@@ -1177,7 +1294,7 @@ std::vector<std::string> RoomManager::command(std::string_view line)
         const std::string name = c.hello.playerName;
         if (verb == "kick") {
             const std::string reason = words.size() > 2 ? "kicked: " + rest(2) : "kicked by the server operator";
-            m_outgoing.push_back({id, net::encode(net::Reject{reason}), true, true});
+            dropClient(id, c, reason);
             return {"kicked " + name};
         }
         if (verb == "unmute") {
@@ -1215,6 +1332,8 @@ bool RoomManager::reloadRoom(std::size_t index, std::string* error)
         return false;
     hosted->m_id = m_nextRoomId++;
     hosted->m_owner = old.m_owner;
+    hosted->m_ownerAccount = old.m_ownerAccount;
+    hosted->m_ownerAddress = old.m_ownerAddress;
 
     // Everyone in the old room leaves it (loadouts kept), the new one takes its
     // place, and they join that as if they had moved rooms.
@@ -1282,10 +1401,12 @@ void RoomManager::tick()
     });
     closeEmptyRooms();
     ++m_ticks;
-    if (m_ticks % static_cast<std::uint64_t>(sim::kTickRate) == 0)
+    if (m_ticks % static_cast<std::uint64_t>(sim::kTickRate) == 0) {
+        checkClients();
         for (auto& [id, client] : m_clients)
             if (client.subscribed)
                 sendList(id, client, true);
+    }
 }
 
 std::vector<OutgoingPacket> RoomManager::takeOutgoing()
@@ -1294,6 +1415,18 @@ std::vector<OutgoingPacket> RoomManager::takeOutgoing()
     for (auto& r : m_rooms)
         for (OutgoingPacket& p : r->room().takeOutgoing())
             out.push_back(std::move(p));
+    // Clients a room rejected are out of it from here on.
+    for (const OutgoingPacket& p : out) {
+        if (!p.disconnectAfter)
+            continue;
+        const auto it = m_clients.find(p.clientId);
+        if (it == m_clients.end() || it->second.leaving)
+            continue;
+        it->second.leaving = true;
+        leaveRoomForGood(p.clientId, it->second);
+        it->second.accountId = 0;
+        it->second.subscribed = false;
+    }
     return out;
 }
 

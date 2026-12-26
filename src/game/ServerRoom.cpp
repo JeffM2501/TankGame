@@ -24,6 +24,13 @@ constexpr std::uint32_t kRadarInterval = 6;      // 10 radar updates/s; a multip
 constexpr std::size_t kSnapshotHistory = 64;     // ~2 s of baselines at 30 Hz, per client
 constexpr std::size_t kMaxPendingInputs = 8;     // beyond this the client is too far ahead
 constexpr std::size_t kPendingAfterTrim = 3;
+constexpr std::size_t kMaxDownloadQueue = 512 * 1024; // downloads wait while a slow client has this much coming
+
+// Who m_respawnAt remembers: an account, or on no-auth servers a connection.
+std::int64_t respawnKey(std::int64_t accountId, std::uint32_t clientId)
+{
+    return accountId != 0 ? accountId : -static_cast<std::int64_t>(clientId);
+}
 
 struct BotSkillParams {
     float reaction;   // seconds from first sight to first shot
@@ -109,6 +116,16 @@ const char* botSkillName(BotSkill skill)
     default:
         return "normal";
     }
+}
+
+std::uint32_t allowedRewind(const LinkState& link)
+{
+    // The spare ticks cover the wait for the next snapshot and for the next
+    // frame at each end.
+    constexpr std::uint32_t kSpareTicks = kSnapshotInterval + 2;
+    const std::uint32_t ms = std::min(link.pingMs, 1000u) + 2 * std::min(link.jitterMs, 50u);
+    const auto ticks = static_cast<std::uint32_t>(std::ceil(static_cast<double>(ms) * sim::kTickRate / 1000.0));
+    return std::min(kInterpolationDelayTicks + kSpareTicks + ticks, sim::kMaxRewindTicks);
 }
 
 std::string checkMapForMode(const sim::Map& map, sim::GameMode mode, int teams)
@@ -210,12 +227,40 @@ void ServerRoom::onDisconnect(std::uint32_t clientId)
         return;
     if (it->second.joined) {
         TG_INFO("{}'{}' left (client {})", m_tag, it->second.name, clientId);
-        if (const auto entry = m_matchPlayers.find(it->second.accountId);
-            entry != m_matchPlayers.end() && entry->second.tankId == it->second.tankId)
-            bankStats(entry->second); // their part of this match still counts
-        m_world.removeTank(it->second.tankId);
+        removeClientTank(it->second);
     }
     m_clients.erase(it);
+}
+
+void ServerRoom::removeClientTank(const Client& client)
+{
+    // What this does to the match happens between ticks: its events are
+    // handled here, since the next tick starts a new list.
+    const std::size_t before = m_world.events().size();
+    m_world.forfeitTank(client.tankId);
+    if (const auto entry = m_matchPlayers.find(client.accountId);
+        entry != m_matchPlayers.end() && entry->second.tankId == client.tankId)
+        bankStats(entry->second); // their part of this match still counts
+    const std::uint64_t now = m_world.tickCount();
+    std::erase_if(m_respawnAt, [&](const auto& entry) { return entry.second <= now; });
+    if (const sim::Tank* tank = m_world.findTank(client.tankId); tank && !tank->alive && tank->respawnTimer > 0.0f)
+        m_respawnAt[respawnKey(client.accountId, client.id)] =
+            now + static_cast<std::uint64_t>(std::ceil(tank->respawnTimer * static_cast<float>(sim::kTickRate)));
+    m_world.removeTank(client.tankId);
+    const auto& all = m_world.events();
+    const std::vector<sim::SimEvent> events(all.begin() + static_cast<std::ptrdiff_t>(std::min(before, all.size())),
+                                            all.end());
+    logMatchEvents(events);
+    for (const sim::SimEvent& e : events)
+        if (e.type == sim::SimEvent::Type::MatchEnded)
+            finishMatch(); // that was the deciding point
+    m_pendingEvents.insert(m_pendingEvents.end(), events.begin(), events.end());
+}
+
+void ServerRoom::setLink(std::uint32_t clientId, const LinkState& link)
+{
+    if (const auto it = m_clients.find(clientId); it != m_clients.end())
+        it->second.link = link;
 }
 
 void ServerRoom::onPacket(std::uint32_t clientId, std::span<const std::uint8_t> bytes)
@@ -264,12 +309,13 @@ void ServerRoom::reject(Client& client, const std::string& reason)
     TG_WARN("{}client {} rejected: {}", m_tag, client.id, reason);
     send(client.id, net::encode(net::Reject{reason}), true, true);
     client.welcomed = false;
+    client.rejected = true;
     client.downloads.clear();
 }
 
 void ServerRoom::handleHello(Client& client, std::span<const std::uint8_t> bytes)
 {
-    if (client.joined || client.welcomed)
+    if (client.joined || client.welcomed || client.rejected)
         return;
     const auto hello = net::decodeHello(bytes);
     if (!hello)
@@ -336,7 +382,13 @@ void ServerRoom::handleReady(Client& client, std::span<const std::uint8_t> bytes
     client.welcomed = false;
     client.downloads.clear();
     client.joined = true;
-    client.tankId = m_world.addTank(client.loadout, pickTeam());
+    float spawnDelay = 0.0f;
+    if (const auto left = m_respawnAt.find(respawnKey(client.accountId, client.id)); left != m_respawnAt.end()) {
+        if (left->second > m_world.tickCount())
+            spawnDelay = static_cast<float>(left->second - m_world.tickCount()) / static_cast<float>(sim::kTickRate);
+        m_respawnAt.erase(left);
+    }
+    client.tankId = m_world.addTank(client.loadout, pickTeam(), spawnDelay);
     m_world.setTankName(client.tankId, client.name);
     m_world.setTankRankTier(client.tankId, client.rankTier);
     client.viewTick = static_cast<std::uint32_t>(m_world.tickCount());
@@ -360,6 +412,8 @@ void ServerRoom::sendContent()
             client.downloadBudget = 0.0;
             continue;
         }
+        if (client.link && client.link->queuedBytes > kMaxDownloadQueue)
+            continue; // its line is slower than our rate: let it catch up
         // A token bucket: at most a few chunks' burst, then the configured rate.
         client.downloadBudget = std::min(client.downloadBudget + perTick, std::max(perTick, 4.0 * net::kContentChunkBytes));
         while (!client.downloads.empty() && client.downloadBudget > 0.0) {
@@ -421,7 +475,9 @@ sim::TankInput ServerRoom::nextInput(Client& client)
     }
     sim::TankInput input = client.lastInput;
     const auto now = static_cast<std::uint32_t>(m_world.tickCount());
-    input.rewindTicks = client.viewTick < now ? std::min(now - client.viewTick, sim::kMaxRewindTicks) : 0;
+    // The client says what it saw; its connection bounds how old that can be.
+    const std::uint32_t most = client.link ? allowedRewind(*client.link) : sim::kMaxRewindTicks;
+    input.rewindTicks = client.viewTick < now ? std::min(now - client.viewTick, most) : 0;
     return input;
 }
 
@@ -881,7 +937,7 @@ std::string matchReportJson(const MatchResult& r, const std::array<std::uint8_t,
                                  {"ended", endedUnix},
                                  {"team_scores", r.teamScores},
                                  {"players", std::move(players)}};
-    return body.dump();
+    return body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 void ServerRoom::setAccount(std::uint32_t clientId, std::int64_t accountId,

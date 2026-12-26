@@ -47,6 +47,13 @@ struct TankInput {
 
 // Longest lag compensation the server will apply (about 333 ms at 60 Hz).
 inline constexpr std::uint32_t kMaxRewindTicks = 20;
+// Seconds before a build may change in the spawn zone: after firing or being
+// hurt, and after the last change. Without them, changing back and forth
+// would be endless armor and ammo.
+inline constexpr float kRefitCombatSeconds = 3.0f;
+inline constexpr float kRefitSeconds = 5.0f;
+// Leaving this soon after an enemy's hit counts as being destroyed by it.
+inline constexpr float kEscapeSeconds = 5.0f;
 inline constexpr int kWeaponSlots = 2; // main, alternate
 
 // Room rules that change how the simulation treats tanks. The World makes
@@ -145,6 +152,11 @@ struct Tank {
 
     std::optional<Loadout> pendingLoadout; // server only: applied at the next spawn
     bool bot = false;                      // server only: a bot drives it
+    // Server only: seconds before its build may change in the spawn zone
+    // (recently fought or refitted), and who hurt it last, how long ago.
+    float refitLock = 0.0f;
+    std::uint32_t lastHitBy = 0;
+    float lastHitTimer = 0.0f;
 
     [[nodiscard]] glm::vec3 turretPivot() const;
     [[nodiscard]] glm::vec3 muzzle() const;
@@ -353,13 +365,20 @@ public:
     // Adds a tank and spawns it immediately. Returns its id, or 0 if the
     // loadout names unknown parts (slot rules are the caller's job). Scripts
     // hear of it (player_joined, tank_spawned) at the next step.
-    std::uint32_t addTank(const Loadout& loadout, int team = 0);
+    // With a spawnDelay it is added destroyed and spawns that many seconds later.
+    std::uint32_t addTank(const Loadout& loadout, int team = 0, float spawnDelay = 0.0f);
     // Convenience: the chassis with just a main weapon (tests, tools).
     std::uint32_t addTank(const std::string& chassisId, const std::string& mainWeaponId, int team = 0);
     void removeTank(std::uint32_t id);
+    // Call before removeTank() for a player who leaves: a tank an enemy hurt
+    // in the last kEscapeSeconds is destroyed by that enemy, so leaving isn't
+    // a way out of a lost fight. True if it was.
+    bool forfeitTank(std::uint32_t id);
     void setInput(std::uint32_t tankId, const TankInput& input);
-    // Applied at once if the tank is alive inside its spawn zone (a full refit),
-    // otherwise at its next respawn.
+    // Applied at once if the tank is alive inside its spawn zone (a full refit)
+    // and hasn't fired, been hurt (kRefitCombatSeconds) or changed its build
+    // (kRefitSeconds) just now; otherwise as soon as all that holds, or at its
+    // next respawn. Asking for the build it has changes nothing: no refit.
     LoadoutChange requestLoadout(std::uint32_t tankId, const Loadout& loadout);
     [[nodiscard]] bool inSpawnZone(const Tank& tank) const;
 
@@ -488,6 +507,7 @@ private:
     Tank* findTankMutable(std::uint32_t id);
     void spawnTank(Tank& tank);
     void refit(Tank& tank);
+    void changeLoadout(Tank& tank, const Loadout& loadout);
     void stepTank(Tank& tank, const TankInput& input, float dt);
     void moveTank(Tank& tank, float dt) const;
     void fireWeapon(Tank& tank, int slot, const TankInput& input);

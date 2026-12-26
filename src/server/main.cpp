@@ -404,7 +404,7 @@ int main(int argc, char** argv)
                 tg::net::PublicKey key{};
                 if (ev.bytes.size() == key.size())
                     std::copy(ev.bytes.begin(), ev.bytes.end(), key.begin());
-                rooms.onConnect(ev.peerId, key);
+                rooms.onConnect(ev.peerId, key, transport.addressOf(ev.peerId));
                 break;
             }
             case tg::net::TransportEvent::Type::Disconnected:
@@ -434,6 +434,9 @@ int main(int argc, char** argv)
         const double now = tg::monotonicSeconds();
         const int ticks = clock.advance(now - last);
         last = now;
+        if (ticks > 0)
+            for (const tg::net::PeerStats& s : transport.stats())
+                rooms.setLink(s.peerId, {s.pingMs, s.jitterMs, s.queuedBytes});
         for (int i = 0; i < ticks; ++i)
             rooms.tick();
         for (const tg::game::MatchResult& result : rooms.takeResults()) {

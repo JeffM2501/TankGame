@@ -629,3 +629,133 @@ TEST_CASE("Bots drive and shoot without a human")
     CHECK(teams[0] == 4);
     CHECK(teams[1] == 4);
 }
+
+namespace {
+
+// A client by hand in a room: Hello, Ready, its tank id.
+std::uint32_t enter(ServerRoom& room, std::uint32_t id, net::Hello hello)
+{
+    room.onConnect(id);
+    room.onPacket(id, net::encode(hello));
+    room.onPacket(id, net::encode(net::Ready{}));
+    return room.tankOf(id);
+}
+
+void sendInput(ServerRoom& room, std::uint32_t id, std::uint32_t seq, const sim::TankInput& input,
+               std::uint32_t viewTick)
+{
+    net::InputMessage msg;
+    msg.firstSeq = seq;
+    msg.viewTick = viewTick;
+    msg.frames.push_back(quantize(input));
+    room.onPacket(id, net::encode(msg));
+}
+
+} // namespace
+
+TEST_CASE("Lag compensation reaches back as far as the connection explains, and no further")
+{
+    CHECK(allowedRewind({0, 0, 0}) < sim::kMaxRewindTicks);
+    CHECK(allowedRewind({100, 0, 0}) > allowedRewind({0, 0, 0}));
+    CHECK(allowedRewind({100000, 100000, 0}) == sim::kMaxRewindTicks);
+
+    // What an honest client says it sees is always within it.
+    const GameData& d = gameData();
+    for (const int delay : {0, 1, 3}) { // ticks each way
+        CAPTURE(delay);
+        ServerRoom room(d.defs, d.map, {"proving_ground", d.hash});
+        ClientSession client(d.defs, makeHello());
+        FakeLink up(delay, 5), down(delay, 5);
+        room.onConnect(1);
+        up.send(0, client.helloPacket(), true);
+        std::uint32_t most = 0;
+        for (int now = 0; now < 600; ++now) {
+            up.deliver(now, [&](const auto& bytes) {
+                const auto input = net::decodeInput(bytes);
+                const auto tick = static_cast<std::uint32_t>(room.world().tickCount());
+                if (input && now > 120)
+                    most = std::max(most, tick - std::min(tick, input->viewTick));
+                room.onPacket(1, bytes);
+            });
+            down.deliver(now, [&](const auto& bytes) { client.onPacket(bytes); });
+            if (client.state() == ClientSession::State::Welcomed)
+                up.send(now, client.start(d.map), true);
+            if (client.state() == ClientSession::State::Playing)
+                up.send(now, client.tick({}), false);
+            room.tick();
+            for (auto& packet : room.takeOutgoing())
+                down.send(now, std::move(packet.bytes), packet.reliable);
+            client.advanceTime(kDt);
+        }
+        REQUIRE(most > 0);
+        CHECK(most <= allowedRewind({static_cast<std::uint32_t>(2 * delay * 1000 / 60), 0, 0}));
+    }
+
+    // One that claims to see far into the past gets only that much.
+    ServerRoom room(d.defs, d.map, {"proving_ground", d.hash});
+    const std::uint32_t tankId = enter(room, 1, makeHello());
+    REQUIRE(tankId != 0);
+    for (int i = 0; i < 120; ++i)
+        room.tick();
+    room.setLink(1, {20, 0, 0});
+    sim::TankInput fire;
+    fire.fire = true;
+    fire.aimPitch = 0.3f; // over everything
+    sendInput(room, 1, 1, fire, 5);
+    room.tick();
+    REQUIRE_FALSE(room.world().projectiles().empty());
+    CHECK(room.world().projectiles()[0].rewindTicks == allowedRewind({20, 0, 0}));
+}
+
+TEST_CASE("Leaving a room mid-fight costs the life, and coming back doesn't skip the respawn")
+{
+    const GameData& d = gameData();
+    RoomConfig config{"proving_ground", d.hash};
+    config.teams = 1;
+    config.mode = sim::GameMode::FreeForAll;
+    ServerRoom room(d.defs, d.map, config);
+    net::Hello sniper = makeHello();
+    sniper.loadout.main = "laser";
+    const std::uint32_t shooter = enter(room, 1, sniper);
+    net::Hello heavy = makeHello("heavy");
+    heavy.loadout.main = "cannon";
+    const std::uint32_t victim = enter(room, 2, heavy);
+    REQUIRE(shooter != 0);
+    REQUIRE(victim != 0);
+    for (int i = 0; i < 5; ++i)
+        room.tick();
+
+    // Side by side in the open, the shooter aiming at the victim.
+    auto& world = const_cast<sim::World&>(room.world());
+    const glm::vec3 at = world.findTank(shooter)->position;
+    world.setTankState(victim, at + glm::vec3(0.0f, 0.0f, 8.0f), 0.0f);
+    room.tick();
+    const glm::vec3 to = world.findTank(victim)->hitbox().center() - world.findTank(shooter)->turretPivot();
+    sim::TankInput fire;
+    fire.aimYaw = std::atan2(to.x, to.z);
+    fire.aimPitch = std::atan2(to.y, std::sqrt(to.x * to.x + to.z * to.z));
+    fire.fire = true;
+    sendInput(room, 1, 1, fire, static_cast<std::uint32_t>(world.tickCount()));
+    room.tick();
+    REQUIRE(world.findTank(victim)->hitPoints < world.findTank(victim)->stats.maxHitPoints);
+
+    room.onDisconnect(2);
+    CHECK(world.findTank(victim) == nullptr);
+    CHECK(world.findTank(shooter)->kills == 1);
+
+    // Back at once: destroyed still, until the respawn time is up.
+    const std::uint32_t again = enter(room, 2, heavy);
+    REQUIRE(world.findTank(again));
+    CHECK_FALSE(world.findTank(again)->alive);
+    for (int i = 0; i < 9 * 60; ++i)
+        room.tick();
+    CHECK_FALSE(world.findTank(again)->alive);
+    for (int i = 0; i < 70; ++i)
+        room.tick();
+    CHECK(world.findTank(again)->alive);
+
+    // Left in peace, nothing is held against anyone.
+    room.onDisconnect(1);
+    const std::uint32_t back = enter(room, 1, sniper);
+    CHECK(world.findTank(back)->alive);
+}
