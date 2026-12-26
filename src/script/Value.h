@@ -20,60 +20,89 @@
 #include <string>
 #include <vector>
 
-namespace tg::script {
+namespace tg::script
+{
 
-struct Value {
+struct Value
+{
     std::int32_t i = 0;
     float f = 0.0f;
     glm::vec3 v{0.0f};
     std::shared_ptr<const std::string> s;
     std::shared_ptr<const std::vector<Value>> list;
 
-    static Value boolean(bool b) { return withInt(b ? 1 : 0); }
-    static Value integer(std::int32_t n) { return withInt(n); }
-    static Value number(float x)
+    static Value Boolean(bool b)
+    {
+        return WithInt(b ? 1 : 0);
+    }
+    static Value Integer(std::int32_t n)
+    {
+        return WithInt(n);
+    }
+    static Value Number(float x)
     {
         Value r;
         r.f = x;
         return r;
     }
-    static Value vector(const glm::vec3& x)
+    static Value Vector(const glm::vec3& x)
     {
         Value r;
         r.v = x;
         return r;
     }
-    static Value text(std::string x)
+    static Value Text(std::string x)
     {
         Value r;
         r.s = std::make_shared<const std::string>(std::move(x));
         return r;
     }
-    static Value tank(std::uint32_t id) { return withInt(static_cast<std::int32_t>(id)); }
-    static Value team(int t) { return withInt(t); }
-    static Value flag(int index) { return withInt(index); }
-    static Value entity(int index) { return withInt(index); }
-    static Value items(std::vector<Value> values)
+    static Value Tank(std::uint32_t id)
+    {
+        return WithInt(static_cast<std::int32_t>(id));
+    }
+    static Value Team(int t)
+    {
+        return WithInt(t);
+    }
+    static Value Flag(int index)
+    {
+        return WithInt(index);
+    }
+    static Value Entity(int index)
+    {
+        return WithInt(index);
+    }
+    static Value Items(std::vector<Value> values)
     {
         Value r;
         r.list = std::make_shared<const std::vector<Value>>(std::move(values));
         return r;
     }
     // The zero value of a type: false, 0, "", none, an empty list.
-    static Value zero(ValueType type);
+    static Value Zero(ValueType type);
     // A literal from a checked file (entities are resolved by the compiler).
-    static Value fromLiteral(ValueType type, const Json& literal);
+    static Value FromLiteral(ValueType type, const Json& literal);
 
-    [[nodiscard]] bool asBool() const { return i != 0; }
-    [[nodiscard]] std::uint32_t tankId() const { return static_cast<std::uint32_t>(i); }
-    [[nodiscard]] const std::string& str() const;
-    [[nodiscard]] std::size_t size() const { return list ? list->size() : 0; }
+    [[nodiscard]] bool AsBool() const
+    {
+        return i != 0;
+    }
+    [[nodiscard]] std::uint32_t TankId() const
+    {
+        return static_cast<std::uint32_t>(i);
+    }
+    [[nodiscard]] const std::string& Str() const;
+    [[nodiscard]] std::size_t Size() const
+    {
+        return list ? list->size() : 0;
+    }
 
     // Equality for a value of this type.
-    [[nodiscard]] static bool equal(ValueType type, const Value& a, const Value& b);
+    [[nodiscard]] static bool Equal(ValueType type, const Value& a, const Value& b);
 
 private:
-    static Value withInt(std::int32_t n)
+    static Value WithInt(std::int32_t n)
     {
         Value r;
         r.i = n;

@@ -6,19 +6,23 @@
 #include <cmath>
 #include <limits>
 
-namespace tg::sim {
+namespace tg::sim
+{
 
-void SolidGrid::build(const std::vector<CollisionShape>& shapes)
+void SolidGrid::Build(const std::vector<CollisionShape>& shapes)
 {
     m_cols = m_rows = 0;
     m_cellStart.clear();
     m_items.clear();
     if (shapes.empty())
+    {
         return;
+    }
 
     glm::vec2 lo{std::numeric_limits<float>::max()}, hi{std::numeric_limits<float>::lowest()};
-    for (const CollisionShape& s : shapes) {
-        const float r = s.footprintRadius() + kMargin;
+    for (const CollisionShape& s : shapes)
+    {
+        const float r = s.FootprintRadius() + MARGIN;
         lo = glm::min(lo, glm::vec2(s.base.x, s.base.z) - r);
         hi = glm::max(hi, glm::vec2(s.base.x, s.base.z) + r);
     }
@@ -32,71 +36,102 @@ void SolidGrid::build(const std::vector<CollisionShape>& shapes)
     // index order, so every cell's list is already sorted.
     const auto cells = static_cast<std::size_t>(m_cols) * static_cast<std::size_t>(m_rows);
     std::vector<std::uint32_t> count(cells + 1, 0);
-    auto forCells = [&](const CollisionShape& s, auto&& fn) {
-        const float r = s.footprintRadius() + kMargin;
-        const int c0 = column(s.base.x - r), c1 = column(s.base.x + r);
-        const int r0 = row(s.base.z - r), r1 = row(s.base.z + r);
+    auto forCells = [&](const CollisionShape& s, auto&& fn)
+    {
+        const float r = s.FootprintRadius() + MARGIN;
+        const int c0 = Column(s.base.x - r), c1 = Column(s.base.x + r);
+        const int r0 = Row(s.base.z - r), r1 = Row(s.base.z + r);
         for (int z = r0; z <= r1; ++z)
+        {
             for (int x = c0; x <= c1; ++x)
+            {
                 fn(static_cast<std::size_t>(z) * static_cast<std::size_t>(m_cols) + static_cast<std::size_t>(x));
+            }
+        }
     };
     for (const CollisionShape& s : shapes)
-        forCells(s, [&](std::size_t c) { ++count[c + 1]; });
+    {
+        forCells(s,
+                 [&](std::size_t c)
+                 {
+                     ++count[c + 1];
+                 });
+    }
     m_cellStart.assign(cells + 1, 0);
     for (std::size_t c = 0; c < cells; ++c)
+    {
         m_cellStart[c + 1] = m_cellStart[c] + count[c + 1];
+    }
     m_items.resize(m_cellStart[cells]);
     std::vector<std::uint32_t> fill(m_cellStart.begin(), m_cellStart.end() - 1);
     for (std::size_t i = 0; i < shapes.size(); ++i)
-        forCells(shapes[i], [&](std::size_t c) { m_items[fill[c]++] = static_cast<std::uint32_t>(i); });
+    {
+        forCells(shapes[i],
+                 [&](std::size_t c)
+                 {
+                     m_items[fill[c]++] = static_cast<std::uint32_t>(i);
+                 });
+    }
 }
 
-int SolidGrid::column(float x) const
+int SolidGrid::Column(float x) const
 {
     return std::clamp(static_cast<int>(std::floor((x - m_origin.x) / m_cell)), 0, m_cols - 1);
 }
 
-int SolidGrid::row(float z) const
+int SolidGrid::Row(float z) const
 {
     return std::clamp(static_cast<int>(std::floor((z - m_origin.y) / m_cell)), 0, m_rows - 1);
 }
 
-void SolidGrid::appendCell(int col, int row, std::vector<std::uint32_t>& out) const
+void SolidGrid::AppendCell(int col, int row, std::vector<std::uint32_t>& out) const
 {
-    const std::size_t c = static_cast<std::size_t>(row) * static_cast<std::size_t>(m_cols) + static_cast<std::size_t>(col);
+    const std::size_t c =
+        static_cast<std::size_t>(row) * static_cast<std::size_t>(m_cols) + static_cast<std::size_t>(col);
     out.insert(out.end(), m_items.begin() + m_cellStart[c], m_items.begin() + m_cellStart[c + 1]);
 }
 
-void SolidGrid::finish(std::vector<std::uint32_t>& out)
+void SolidGrid::Finish(std::vector<std::uint32_t>& out)
 {
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
 }
 
-void SolidGrid::queryRect(glm::vec2 lo, glm::vec2 hi, std::vector<std::uint32_t>& out) const
+void SolidGrid::QueryRect(glm::vec2 lo, glm::vec2 hi, std::vector<std::uint32_t>& out) const
 {
     out.clear();
     if (m_cols == 0)
+    {
         return;
+    }
     const glm::vec2 gridHi = m_origin + glm::vec2(static_cast<float>(m_cols), static_cast<float>(m_rows)) * m_cell;
     if (hi.x < m_origin.x || hi.y < m_origin.y || lo.x > gridHi.x || lo.y > gridHi.y)
+    {
         return;
-    const int c0 = column(lo.x), c1 = column(hi.x), r0 = row(lo.y), r1 = row(hi.y);
+    }
+    const int c0 = Column(lo.x), c1 = Column(hi.x), r0 = Row(lo.y), r1 = Row(hi.y);
     for (int z = r0; z <= r1; ++z)
+    {
         for (int x = c0; x <= c1; ++x)
-            appendCell(x, z, out);
-    finish(out);
+        {
+            AppendCell(x, z, out);
+        }
+    }
+    Finish(out);
 }
 
-void SolidGrid::querySegment(const glm::vec3& a, const glm::vec3& b, float radius,
+void SolidGrid::QuerySegment(const glm::vec3& a, const glm::vec3& b, float radius,
                              std::vector<std::uint32_t>& out) const
 {
     out.clear();
     if (m_cols == 0)
+    {
         return;
+    }
     const glm::vec2 p0{a.x, a.z}, p1{b.x, b.z};
-    if (radius > kMargin) { // wider than the cells were grown by: fall back to the box around it
-        queryRect(glm::min(p0, p1) - radius, glm::max(p0, p1) + radius, out);
+    if (radius > MARGIN)
+    { // wider than the cells were grown by: fall back to the box around it
+        QueryRect(glm::min(p0, p1) - radius, glm::max(p0, p1) + radius, out);
         return;
     }
 
@@ -104,53 +139,72 @@ void SolidGrid::querySegment(const glm::vec3& a, const glm::vec3& b, float radiu
     const glm::vec2 d = p1 - p0;
     const glm::vec2 gridHi = m_origin + glm::vec2(static_cast<float>(m_cols), static_cast<float>(m_rows)) * m_cell;
     float t0 = 0.0f, t1 = 1.0f;
-    for (int axis = 0; axis < 2; ++axis) {
-        if (std::abs(d[axis]) < 1e-9f) {
+    for (int axis = 0; axis < 2; ++axis)
+    {
+        if (std::abs(d[axis]) < 1e-9f)
+        {
             if (p0[axis] < m_origin[axis] || p0[axis] > gridHi[axis])
+            {
                 return;
+            }
             continue;
         }
         float ta = (m_origin[axis] - p0[axis]) / d[axis], tb = (gridHi[axis] - p0[axis]) / d[axis];
         if (ta > tb)
+        {
             std::swap(ta, tb);
+        }
         t0 = std::max(t0, ta);
         t1 = std::min(t1, tb);
         if (t0 > t1)
+        {
             return;
+        }
     }
 
     // Walk the cells the segment crosses (Amanatides & Woo).
     const glm::vec2 start = p0 + d * t0;
-    int cx = column(start.x), cz = row(start.y);
+    int cx = Column(start.x), cz = Row(start.y);
     const glm::vec2 end = p0 + d * t1;
-    const int ex = column(end.x), ez = row(end.y);
+    const int ex = Column(end.x), ez = Row(end.y);
     const int stepX = d.x > 0.0f ? 1 : (d.x < 0.0f ? -1 : 0);
     const int stepZ = d.y > 0.0f ? 1 : (d.y < 0.0f ? -1 : 0);
-    constexpr float kNever = std::numeric_limits<float>::max();
-    auto firstCrossing = [&](int cell, int step, int axis) {
+    constexpr float NEVER = std::numeric_limits<float>::max();
+    auto firstCrossing = [&](int cell, int step, int axis)
+    {
         if (step == 0)
-            return kNever;
+        {
+            return NEVER;
+        }
         const float boundary = m_origin[axis] + static_cast<float>(cell + (step > 0 ? 1 : 0)) * m_cell;
         return (boundary - p0[axis]) / d[axis];
     };
     float tMaxX = firstCrossing(cx, stepX, 0), tMaxZ = firstCrossing(cz, stepZ, 1);
-    const float tDeltaX = stepX ? m_cell / std::abs(d.x) : kNever;
-    const float tDeltaZ = stepZ ? m_cell / std::abs(d.y) : kNever;
-    for (int guard = m_cols + m_rows + 2; guard > 0; --guard) {
-        appendCell(cx, cz, out);
+    const float tDeltaX = stepX ? m_cell / std::abs(d.x) : NEVER;
+    const float tDeltaZ = stepZ ? m_cell / std::abs(d.y) : NEVER;
+    for (int guard = m_cols + m_rows + 2; guard > 0; --guard)
+    {
+        AppendCell(cx, cz, out);
         if (cx == ex && cz == ez)
+        {
             break;
-        if (tMaxX < tMaxZ) {
+        }
+        if (tMaxX < tMaxZ)
+        {
             cx += stepX;
             tMaxX += tDeltaX;
-        } else {
+        }
+        else
+        {
             cz += stepZ;
             tMaxZ += tDeltaZ;
         }
         if (cx < 0 || cx >= m_cols || cz < 0 || cz >= m_rows)
+        {
             break;
+        }
     }
-    finish(out);
+    Finish(out);
 }
 
 } // namespace tg::sim

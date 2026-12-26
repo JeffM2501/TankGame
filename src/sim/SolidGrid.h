@@ -2,8 +2,8 @@
 
 // A uniform grid over the map's static solids, so movement, shots and line of
 // sight test only the shapes near them instead of every shape in the map.
-// Each shape is listed in every cell its footprint (grown by kMargin) touches,
-// so a sphere of radius up to kMargin swept along a segment finds every shape
+// Each shape is listed in every cell its footprint (grown by MARGIN) touches,
+// so a sphere of radius up to MARGIN swept along a segment finds every shape
 // it could hit by visiting only the cells the segment crosses.
 //
 // Queries return shape indices sorted ascending, so callers process shapes in
@@ -18,28 +18,39 @@
 #include <cstdint>
 #include <vector>
 
-namespace tg::sim {
+namespace tg::sim
+{
 
-class SolidGrid {
+class SolidGrid
+{
 public:
-    static constexpr float kMargin = 1.0f;
+    static constexpr float MARGIN = 1.0f;
 
-    void build(const std::vector<CollisionShape>& shapes);
+    void Build(const std::vector<CollisionShape>& shapes);
 
     // Shapes whose footprint may overlap the axis-aligned rectangle.
-    void queryRect(glm::vec2 lo, glm::vec2 hi, std::vector<std::uint32_t>& out) const;
+    void QueryRect(glm::vec2 lo, glm::vec2 hi, std::vector<std::uint32_t>& out) const;
     // Shapes a sphere of `radius` swept from a to b may touch.
-    void querySegment(const glm::vec3& a, const glm::vec3& b, float radius, std::vector<std::uint32_t>& out) const;
+    void QuerySegment(const glm::vec3& a, const glm::vec3& b, float radius, std::vector<std::uint32_t>& out) const;
 
-    [[nodiscard]] float cellSize() const { return m_cell; }
-    [[nodiscard]] int columns() const { return m_cols; }
-    [[nodiscard]] int rows() const { return m_rows; }
+    [[nodiscard]] float CellSize() const
+    {
+        return m_cell;
+    }
+    [[nodiscard]] int Columns() const
+    {
+        return m_cols;
+    }
+    [[nodiscard]] int Rows() const
+    {
+        return m_rows;
+    }
 
 private:
-    [[nodiscard]] int column(float x) const;
-    [[nodiscard]] int row(float z) const;
-    void appendCell(int col, int row, std::vector<std::uint32_t>& out) const;
-    static void finish(std::vector<std::uint32_t>& out);
+    [[nodiscard]] int Column(float x) const;
+    [[nodiscard]] int Row(float z) const;
+    void AppendCell(int col, int row, std::vector<std::uint32_t>& out) const;
+    static void Finish(std::vector<std::uint32_t>& out);
 
     glm::vec2 m_origin{0.0f};
     float m_cell = 8.0f;

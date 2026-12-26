@@ -16,15 +16,18 @@
 #include <span>
 #include <vector>
 
-namespace tg::game {
+namespace tg::game
+{
 
-struct TargetState {
+struct TargetState
+{
     bool alive = true;
     float hitPoints = 0.0f;
     bool operator==(const TargetState&) const = default;
 };
 
-struct WorldSnapshot {
+struct WorldSnapshot
+{
     std::uint32_t tick = 0;
     std::vector<sim::Tank> tanks;             // sorted by id
     std::vector<sim::Projectile> projectiles; // sorted by id
@@ -36,15 +39,16 @@ struct WorldSnapshot {
     std::vector<sim::Flag> flags;             // capture the flag only; sent whole
     std::vector<sim::SimEvent> events;        // since the previous snapshot (not delta encoded)
 
-    [[nodiscard]] const sim::Tank* findTank(std::uint32_t id) const;
-    [[nodiscard]] const sim::Projectile* findProjectile(std::uint32_t id) const;
+    [[nodiscard]] const sim::Tank* FindTank(std::uint32_t id) const;
+    [[nodiscard]] const sim::Projectile* FindProjectile(std::uint32_t id) const;
 };
 
 // Captures the world's current state. Events are supplied by the caller
 // (the server accumulates them between snapshots).
-WorldSnapshot captureSnapshot(const sim::World& world, std::vector<sim::SimEvent> events);
+WorldSnapshot CaptureSnapshot(const sim::World& world, std::vector<sim::SimEvent> events);
 
-struct SnapshotHeader {
+struct SnapshotHeader
+{
     std::uint32_t tick = 0;
     std::uint32_t baselineTick = 0; // 0 = full snapshot
     std::uint32_t ackInputSeq = 0;  // newest input of this client the server has applied
@@ -55,16 +59,16 @@ struct SnapshotHeader {
 };
 
 // Writes a complete Snapshot message (type byte included).
-std::vector<std::uint8_t> encodeSnapshot(const SnapshotHeader& header, const WorldSnapshot& snapshot,
+std::vector<std::uint8_t> EncodeSnapshot(const SnapshotHeader& header, const WorldSnapshot& snapshot,
                                          const WorldSnapshot* baseline);
 
 // Reads the header only, so the caller can find the baseline it names.
-std::optional<SnapshotHeader> peekSnapshotHeader(std::span<const std::uint8_t> packet);
+std::optional<SnapshotHeader> PeekSnapshotHeader(std::span<const std::uint8_t> packet);
 
 // Decodes a Snapshot message. `baseline` must be the snapshot named by
 // header.baselineTick (nullptr for a full snapshot). Chassis and weapon ids are
 // resolved through `defs`; unknown ids fail the decode.
-std::optional<WorldSnapshot> decodeSnapshot(std::span<const std::uint8_t> packet, const WorldSnapshot* baseline,
+std::optional<WorldSnapshot> DecodeSnapshot(std::span<const std::uint8_t> packet, const WorldSnapshot* baseline,
                                             const sim::Defs& defs);
 
 } // namespace tg::game

@@ -10,42 +10,50 @@
 #include <cmath>
 #include <limits>
 
-namespace tg::sim {
+namespace tg::sim
+{
 
-namespace {
+namespace
+{
 
-constexpr float kMinPitch = glm::radians(-10.0f);
-constexpr float kMaxPitch = glm::radians(30.0f);
-constexpr int kCollisionIterations = 4;
-constexpr glm::vec3 kDroneSize{1.2f, 1.2f, 1.2f};
-constexpr float kDroneMuzzleHeight = 1.0f;
+constexpr float MIN_PITCH = glm::radians(-10.0f);
+constexpr float MAX_PITCH = glm::radians(30.0f);
+constexpr int COLLISION_ITERATIONS = 4;
+constexpr glm::vec3 DRONE_SIZE{1.2f, 1.2f, 1.2f};
+constexpr float DRONE_MUZZLE_HEIGHT = 1.0f;
 
-float wrapAngle(float a)
+float WrapAngle(float a)
 {
     a = std::fmod(a + glm::pi<float>(), glm::two_pi<float>());
     if (a < 0.0f)
+    {
         a += glm::two_pi<float>();
+    }
     return a - glm::pi<float>();
 }
 
 // Closest point of a (yaw-rotated) box to p.
-glm::vec3 closestPointOnBox(const CollisionBox& box, const glm::vec3& p)
+glm::vec3 ClosestPointOnBox(const CollisionBox& box, const glm::vec3& p)
 {
-    const glm::vec3 c = box.center();
-    const glm::vec3 local = glm::clamp(rotateY(p - c, -box.yaw), -box.half, box.half);
-    return c + rotateY(local, box.yaw);
+    const glm::vec3 c = box.Center();
+    const glm::vec3 local = glm::clamp(RotateY(p - c, -box.yaw), -box.half, box.half);
+    return c + RotateY(local, box.yaw);
 }
 
 // Rotates unit vector `from` towards unit vector `to` by at most maxAngle radians.
-glm::vec3 turnTowards(const glm::vec3& from, const glm::vec3& to, float maxAngle)
+glm::vec3 TurnTowards(const glm::vec3& from, const glm::vec3& to, float maxAngle)
 {
     const float cosAngle = std::clamp(glm::dot(from, to), -1.0f, 1.0f);
     const float angle = std::acos(cosAngle);
     if (angle <= maxAngle)
+    {
         return to;
+    }
     glm::vec3 axis = glm::cross(from, to);
     if (glm::dot(axis, axis) < 1e-8f)
+    {
         axis = std::abs(from.y) < 0.9f ? glm::cross(from, glm::vec3(0, 1, 0)) : glm::cross(from, glm::vec3(1, 0, 0));
+    }
     axis = glm::normalize(axis);
     return glm::normalize(from * std::cos(maxAngle) + glm::cross(axis, from) * std::sin(maxAngle));
 }
@@ -56,49 +64,54 @@ glm::vec3 turnTowards(const glm::vec3& from, const glm::vec3& to, float maxAngle
 // Tank, drone helpers
 // ---------------------------------------------------------------------------
 
-glm::vec3 Tank::turretPivot() const
+glm::vec3 Tank::TurretPivot() const
 {
-    return position + rotateY(chassis->turretPivot, hullYaw);
+    return position + RotateY(chassis->turretPivot, hullYaw);
 }
 
-glm::vec3 Tank::aimDirection() const
+glm::vec3 Tank::AimDirection() const
 {
-    return directionFromYawPitch(aimYaw, aimPitch);
+    return DirectionFromYawPitch(aimYaw, aimPitch);
 }
 
-glm::vec3 Tank::muzzle() const
+glm::vec3 Tank::Muzzle() const
 {
-    return turretPivot() + aimDirection() * chassis->muzzleLength;
+    return TurretPivot() + AimDirection() * chassis->muzzleLength;
 }
 
-CollisionBox Tank::hitbox() const
+CollisionBox Tank::Hitbox() const
 {
-    return CollisionBox::fromSize(position, chassis->hitbox, hullYaw);
+    return CollisionBox::FromSize(position, chassis->hitbox, hullYaw);
 }
 
-CollisionBox Drone::hitbox() const
+CollisionBox Drone::Hitbox() const
 {
-    return CollisionBox::fromSize(position, kDroneSize, 0.0f);
+    return CollisionBox::FromSize(position, DRONE_SIZE, 0.0f);
 }
 
-glm::vec3 Drone::muzzle() const
+glm::vec3 Drone::Muzzle() const
 {
-    return position + glm::vec3(0.0f, kDroneMuzzleHeight, 0.0f) + forwardFromYaw(aimYaw) * 0.9f;
+    return position + glm::vec3(0.0f, DRONE_MUZZLE_HEIGHT, 0.0f) + ForwardFromYaw(aimYaw) * 0.9f;
 }
 
-bool applyLoadout(const Defs& defs, const Loadout& loadout, Tank& tank)
+bool ApplyLoadout(const Defs& defs, const Loadout& loadout, Tank& tank)
 {
-    const ChassisDef* chassis = defs.findChassis(loadout.chassis);
-    const WeaponDef* main = defs.findWeapon(loadout.main);
-    const WeaponDef* alt = loadout.alt.empty() ? nullptr : defs.findWeapon(loadout.alt);
-    const AccessoryDef* active = loadout.active.empty() ? nullptr : defs.findAccessory(loadout.active);
+    const ChassisDef* chassis = defs.FindChassis(loadout.chassis);
+    const WeaponDef* main = defs.FindWeapon(loadout.main);
+    const WeaponDef* alt = loadout.alt.empty() ? nullptr : defs.FindWeapon(loadout.alt);
+    const AccessoryDef* active = loadout.active.empty() ? nullptr : defs.FindAccessory(loadout.active);
     if (!chassis || !main || (!loadout.alt.empty() && !alt) || (!loadout.active.empty() && !active))
+    {
         return false;
+    }
     std::vector<const AccessoryDef*> passives;
-    for (const std::string& id : loadout.passives) {
-        const AccessoryDef* a = defs.findAccessory(id);
+    for (const std::string& id : loadout.passives)
+    {
+        const AccessoryDef* a = defs.FindAccessory(id);
         if (!a)
+        {
             return false;
+        }
         passives.push_back(a);
     }
 
@@ -114,7 +127,8 @@ bool applyLoadout(const Defs& defs, const Loadout& loadout, Tank& tank)
     s.recharge = chassis->recharge;
     float ammoMultiplier = 1.0f;
     float pickupMultiplier = 1.0f;
-    for (const AccessoryDef* p : tank.passives) {
+    for (const AccessoryDef* p : tank.passives)
+    {
         s.maxHitPoints *= p->hitPointsMultiplier;
         s.capacitor *= p->capacitorMultiplier;
         s.recharge *= p->rechargeMultiplier;
@@ -123,9 +137,10 @@ bool applyLoadout(const Defs& defs, const Loadout& loadout, Tank& tank)
         pickupMultiplier *= p->pickupRadiusMultiplier;
     }
     s.pickupRadius = defs.pickups.radius * pickupMultiplier;
-    for (int slot = 0; slot < kWeaponSlots; ++slot) {
+    for (int slot = 0; slot < WEAPON_SLOTS; ++slot)
+    {
         const WeaponDef* w = tank.weapons[slot];
-        s.maxAmmo[slot] = w && w->usesAmmo() ? static_cast<int>(std::lround(w->specialAmmo * ammoMultiplier)) : 0;
+        s.maxAmmo[slot] = w && w->UsesAmmo() ? static_cast<int>(std::lround(w->specialAmmo * ammoMultiplier)) : 0;
     }
     tank.stats = s;
     return true;
@@ -137,55 +152,71 @@ bool applyLoadout(const Defs& defs, const Loadout& loadout, Tank& tank)
 
 World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs), m_map(map), m_rules(rules)
 {
-    m_rules.teams = std::clamp(m_rules.teams, 1, kMaxTeams);
-    if (m_rules.mode == GameMode::Lobby) {
+    m_rules.teams = std::clamp(m_rules.teams, 1, MAX_TEAMS);
+    if (m_rules.mode == GameMode::LOBBY)
+    {
         m_rules.teams = 1; // everyone together
-    } else if (m_rules.mode == GameMode::FreeForAll || m_rules.teams == 1) {
-        m_rules.mode = GameMode::FreeForAll;
+    }
+    else if (m_rules.mode == GameMode::FREE_FOR_ALL || m_rules.teams == 1)
+    {
+        m_rules.mode = GameMode::FREE_FOR_ALL;
         m_rules.teams = 1;
     }
-    auto shapeKind = [](ShapeType type) {
-        return type == ShapeType::Ramp       ? ShapeKind::Ramp
-               : type == ShapeType::Cylinder ? ShapeKind::Cylinder
-                                             : ShapeKind::Box;
+    auto shapeKind = [](ShapeType type)
+    {
+        return type == ShapeType::RAMP       ? ShapeKind::RAMP
+               : type == ShapeType::CYLINDER ? ShapeKind::CYLINDER
+                                             : ShapeKind::BOX;
     };
-    for (std::size_t i = 0; i < m_map.entities.size(); ++i) {
+    for (std::size_t i = 0; i < m_map.entities.size(); ++i)
+    {
         const MapEntity& e = m_map.entities[i];
         const float yaw = glm::radians(e.transform.yawDegrees);
         if (e.model)
+        {
             for (const PlacedShape& c : e.model->colliders)
+            {
                 m_solids.push_back(Solid{e.id,
-                                         CollisionShape::make(shapeKind(c.shape.type), c.transform.position,
+                                         CollisionShape::Make(shapeKind(c.shape.type), c.transform.position,
                                                               c.shape.size, glm::radians(c.transform.yawDegrees)),
                                          c.shape.material, false});
-        if (e.shape) {
-            const auto box = CollisionBox::fromSize(e.transform.position, e.shape->size, yaw);
-            if (e.target) { // targets are boxes (the map parser checks)
+            }
+        }
+        if (e.shape)
+        {
+            const auto box = CollisionBox::FromSize(e.transform.position, e.shape->size, yaw);
+            if (e.target)
+            { // targets are boxes (the map parser checks)
                 Target t;
                 t.entity = e.id;
                 t.box = box;
                 t.maxHitPoints = t.hitPoints = e.target->hitPoints;
                 t.respawnTime = e.target->respawnTime;
                 m_targets.push_back(t);
-            } else {
-                m_solids.push_back(Solid{e.id,
-                                         CollisionShape::make(shapeKind(e.shape->type), e.transform.position,
-                                                              e.shape->size, yaw),
-                                         e.shape->material});
+            }
+            else
+            {
+                m_solids.push_back(Solid{
+                    e.id, CollisionShape::Make(shapeKind(e.shape->type), e.transform.position, e.shape->size, yaw),
+                    e.shape->material});
             }
         }
         if (e.spawn)
+        {
             m_spawns.push_back(SpawnPoint{e.transform.position, yaw, e.spawn->team, e.spawn->radius});
-        if (e.pickup) {
+        }
+        if (e.pickup)
+        {
             PickupSpawner s;
             s.position = e.transform.position;
             s.type = e.pickup->type;
             s.respawnTime = e.pickup->respawnTime;
             m_spawners.push_back(s);
-            addPickup(s.type, s.position, -1.0f, static_cast<int>(m_spawners.size() - 1));
+            AddPickup(s.type, s.position, -1.0f, static_cast<int>(m_spawners.size() - 1));
         }
         // Flags only exist in capture the flag, and only for teams in play.
-        if (e.flag && m_rules.mode == GameMode::CaptureTheFlag && e.flag->team < m_rules.teams) {
+        if (e.flag && m_rules.mode == GameMode::CAPTURE_THE_FLAG && e.flag->team < m_rules.teams)
+        {
             Flag f;
             f.team = e.flag->team;
             f.home = f.position = e.transform.position;
@@ -193,62 +224,85 @@ World::World(const Defs& defs, const Map& map, WorldRules rules) : m_defs(defs),
         }
     }
     if (m_spawns.empty())
+    {
         m_spawns.push_back(SpawnPoint{});
+    }
 
     // Movers take every solid of their entity (its shape and its model's colliders).
-    for (std::size_t i = 0; i < m_map.entities.size(); ++i) {
+    for (std::size_t i = 0; i < m_map.entities.size(); ++i)
+    {
         const MapEntity& e = m_map.entities[i];
         if (!e.mover)
+        {
             continue;
+        }
         Mover m;
         m.entity = e.id;
         m.entityIndex = i;
         m.mode = e.mover->mode;
         m.path = e.mover->path;
-        m.pathTicks = static_cast<std::uint32_t>(std::max(1.0, std::round(m.path.back().time * kTickRate)));
-        m.holdTicks = static_cast<std::uint32_t>(std::max(0.0, std::round(e.mover->hold * kTickRate)));
+        m.pathTicks = static_cast<std::uint32_t>(std::max(1.0, std::round(m.path.back().time * TICK_RATE)));
+        m.holdTicks = static_cast<std::uint32_t>(std::max(0.0, std::round(e.mover->hold * TICK_RATE)));
         m.pivot = e.transform.position;
         m.restYaw = glm::radians(e.transform.yawDegrees);
-        m.state.running = m.mode != MoverMode::Triggered;
+        m.state.running = m.mode != MoverMode::TRIGGERED;
         for (std::size_t s = 0; s < m_solids.size(); ++s)
-            if (m_solids[s].entity == e.id) {
+        {
+            if (m_solids[s].entity == e.id)
+            {
                 m_solids[s].mover = static_cast<int>(m_movers.size());
                 m.parts.push_back({static_cast<std::uint32_t>(s), m_solids[s].shape});
             }
+        }
         m_movers.push_back(std::move(m));
     }
-    for (std::size_t i = 0; i < m_map.entities.size(); ++i) {
+    for (std::size_t i = 0; i < m_map.entities.size(); ++i)
+    {
         const MapEntity& e = m_map.entities[i];
         if (!e.trigger)
+        {
             continue;
+        }
         TriggerZone z;
         z.entity = e.id;
         z.entityIndex = i;
-        z.zone = CollisionShape::make(ShapeKind::Box, e.transform.position, e.trigger->size,
+        z.zone = CollisionShape::Make(ShapeKind::BOX, e.transform.position, e.trigger->size,
                                       glm::radians(e.transform.yawDegrees));
         z.team = e.trigger->team;
         for (const Guid& id : e.trigger->movers)
+        {
             for (std::size_t m = 0; m < m_movers.size(); ++m)
+            {
                 if (m_movers[m].entity == id)
+                {
                     z.movers.push_back(static_cast<std::uint32_t>(m));
+                }
+            }
+        }
         m_triggers.push_back(std::move(z));
     }
 
     // The grid holds the solids that never move.
     std::vector<CollisionShape> shapes;
     shapes.reserve(m_solids.size());
-    for (std::size_t s = 0; s < m_solids.size(); ++s) {
-        if (m_solids[s].mover >= 0) {
+    for (std::size_t s = 0; s < m_solids.size(); ++s)
+    {
+        if (m_solids[s].mover >= 0)
+        {
             m_moverSolids.push_back(static_cast<std::uint32_t>(s));
-        } else {
+        }
+        else
+        {
             m_gridSolids.push_back(static_cast<std::uint32_t>(s));
             shapes.push_back(m_solids[s].shape);
         }
     }
-    m_grid.build(shapes);
+    m_grid.Build(shapes);
     m_flagDroppedFor.assign(m_flags.size(), 0.0f);
     if (m_rules.modeScript)
-        setScripts({});
+    {
+        SetScripts({});
+    }
 }
 
 World::~World() = default;
@@ -257,64 +311,80 @@ World::~World() = default;
 // Scripts
 // ---------------------------------------------------------------------------
 
-void World::setScripts(std::vector<std::shared_ptr<const script::Program>> layers)
+void World::SetScripts(std::vector<std::shared_ptr<const script::Program>> layers)
 {
     std::function<void(bool, const std::string&)> sink;
     if (m_scripts)
+    {
         sink = m_scripts->sink;
+    }
     m_scripts.reset();
     const auto& stock = m_defs.modeScripts[static_cast<std::size_t>(m_rules.mode)];
     if (m_rules.modeScript && stock)
+    {
         layers.insert(layers.begin(), stock);
+    }
     if (layers.empty())
+    {
         return;
+    }
     m_scripts = std::make_unique<WorldScripts>(*this, std::move(layers));
     m_scripts->sink = std::move(sink);
-    if (m_scripts->wants(ScriptEvent::MatchStarted))
-        m_scripts->queue(ScriptEvent::MatchStarted, {});
+    if (m_scripts->Wants(ScriptEvent::MATCH_STARTED))
+    {
+        m_scripts->Queue(ScriptEvent::MATCH_STARTED, {});
+    }
     for (const Tank& t : m_tanks) // tanks already in the room
-        if (m_scripts->wants(ScriptEvent::PlayerJoined))
-            m_scripts->queue(ScriptEvent::PlayerJoined, {script::Value::tank(t.id)});
+    {
+        if (m_scripts->Wants(ScriptEvent::PLAYER_JOINED))
+        {
+            m_scripts->Queue(ScriptEvent::PLAYER_JOINED, {script::Value::Tank(t.id)});
+        }
+    }
 }
 
-std::vector<ScriptMessage> World::takeScriptMessages()
+std::vector<ScriptMessage> World::TakeScriptMessages()
 {
     return std::exchange(m_scriptMessages, {});
 }
 
-void World::setScriptLog(std::function<void(bool error, const std::string& line)> sink)
+void World::SetScriptLog(std::function<void(bool error, const std::string& line)> sink)
 {
     if (m_scripts)
+    {
         m_scripts->sink = std::move(sink);
+    }
 }
 
-std::size_t World::scriptErrorCount() const
+std::size_t World::ScriptErrorCount() const
 {
-    return m_scripts ? m_scripts->errorCount() : 0;
+    return m_scripts ? m_scripts->ErrorCount() : 0;
 }
 
-const script::Runtime* World::scriptRuntime() const
+const script::Runtime* World::ScriptRuntime() const
 {
-    return m_scripts ? &m_scripts->runtime() : nullptr;
+    return m_scripts ? &m_scripts->GetRuntime() : nullptr;
 }
 
-script::Runtime* World::scriptRuntime()
+script::Runtime* World::ScriptRuntime()
 {
-    return m_scripts ? &m_scripts->runtime() : nullptr;
+    return m_scripts ? &m_scripts->GetRuntime() : nullptr;
 }
 
-bool World::scriptsPaused() const
+bool World::ScriptsPaused() const
 {
-    return m_scripts && m_scripts->runtime().paused();
+    return m_scripts && m_scripts->GetRuntime().IsPaused();
 }
 
-void World::flushScripts()
+void World::FlushScripts()
 {
     if (m_scripts)
-        m_scripts->flush();
+    {
+        m_scripts->Flush();
+    }
 }
 
-std::uint32_t World::nextRandom()
+std::uint32_t World::NextRandom()
 {
     m_rng ^= m_rng << 13;
     m_rng ^= m_rng >> 17;
@@ -322,128 +392,159 @@ std::uint32_t World::nextRandom()
     return m_rng;
 }
 
-void World::setTankBot(std::uint32_t id, bool bot)
+void World::SetTankBot(std::uint32_t id, bool bot)
 {
-    if (Tank* t = findTankMutable(id))
+    if (Tank* t = FindTankMutable(id))
+    {
         t->bot = bot;
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Movers and triggers
 // ---------------------------------------------------------------------------
 
-namespace {
+namespace
+{
 
 // Ticks from a mover's start tick to `tick`. The start is a 32-bit tick count
 // that can lie "before 0" (a run reversed early in a room's life), so the
 // difference wraps like the counter does.
-std::int64_t ticksSinceStart(std::uint64_t tick, std::uint32_t start)
+std::int64_t TicksSinceStart(std::uint64_t tick, std::uint32_t start)
 {
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(tick) - start);
 }
 
-double ticksSinceStart(double tick, std::uint32_t start)
+double TicksSinceStart(double tick, std::uint32_t start)
 {
     const double whole = std::floor(std::max(0.0, tick));
-    return static_cast<double>(ticksSinceStart(static_cast<std::uint64_t>(whole), start)) + (std::max(0.0, tick) - whole);
+    return static_cast<double>(TicksSinceStart(static_cast<std::uint64_t>(whole), start)) +
+           (std::max(0.0, tick) - whole);
 }
 
 } // namespace
 
-MoverPose Mover::poseAt(double tick) const
+MoverPose Mover::PoseAt(double tick) const
 {
-    const double tau = std::max(0.0, ticksSinceStart(tick, state.startTick));
+    const double tau = std::max(0.0, TicksSinceStart(tick, state.startTick));
     const double d = pathTicks;
     const double h = holdTicks;
     double t = 0.0; // ticks along the path
-    switch (mode) {
-    case MoverMode::Loop:
+    switch (mode)
+    {
+    case MoverMode::LOOP:
         t = std::fmod(tau, d);
         break;
-    case MoverMode::PingPong: {
+    case MoverMode::PING_PONG:
+    {
         const double p = std::fmod(tau, 2.0 * d);
         t = p <= d ? p : 2.0 * d - p;
         break;
     }
-    case MoverMode::Triggered:
+    case MoverMode::TRIGGERED:
         if (!state.running)
+        {
             t = 0.0;
+        }
         else if (tau < d)
+        {
             t = tau;
+        }
         else if (tau < d + h)
+        {
             t = d;
+        }
         else if (tau < 2.0 * d + h)
+        {
             t = 2.0 * d + h - tau;
+        }
         break;
     }
     const float seconds = static_cast<float>(t / d * static_cast<double>(path.back().time));
     std::size_t k = 0;
     while (k + 2 < path.size() && path[k + 1].time <= seconds)
+    {
         ++k;
+    }
     const MoverKey& a = path[k];
     const MoverKey& b = path[k + 1];
     const float f = std::clamp((seconds - a.time) / (b.time - a.time), 0.0f, 1.0f);
     MoverPose pose;
-    pose.offset = rotateY(a.position + (b.position - a.position) * f, restYaw);
+    pose.offset = RotateY(a.position + (b.position - a.position) * f, restYaw);
     pose.yaw = glm::radians(a.yawDegrees + (b.yawDegrees - a.yawDegrees) * f);
     return pose;
 }
 
-glm::vec3 Mover::apply(const MoverPose& pose, const glm::vec3& restPoint) const
+glm::vec3 Mover::Apply(const MoverPose& pose, const glm::vec3& restPoint) const
 {
-    return pivot + pose.offset + rotateY(restPoint - pivot, pose.yaw);
+    return pivot + pose.offset + RotateY(restPoint - pivot, pose.yaw);
 }
 
-glm::vec3 Mover::unapply(const MoverPose& pose, const glm::vec3& point) const
+glm::vec3 Mover::Unapply(const MoverPose& pose, const glm::vec3& point) const
 {
-    return pivot + rotateY(point - pivot - pose.offset, -pose.yaw);
+    return pivot + RotateY(point - pivot - pose.offset, -pose.yaw);
 }
 
-CollisionShape Mover::partAt(const Part& part, const MoverPose& pose) const
+CollisionShape Mover::PartAt(const Part& part, const MoverPose& pose) const
 {
     CollisionShape s = part.rest;
-    s.base = apply(pose, part.rest.base);
+    s.base = Apply(pose, part.rest.base);
     s.yaw = part.rest.yaw + pose.yaw;
     return s;
 }
 
-void World::setMoverState(std::size_t index, const MoverState& state)
+void World::SetMoverState(std::size_t index, const MoverState& state)
 {
     if (index < m_movers.size())
+    {
         m_movers[index].state = state;
-}
-
-void World::poseMovers(std::uint64_t tick)
-{
-    for (const Mover& m : m_movers) {
-        const MoverPose pose = m.poseAt(static_cast<double>(tick));
-        for (const Mover::Part& part : m.parts)
-            m_solids[part.solid].shape = m.partAt(part, pose);
     }
 }
 
-CollisionShape World::solidShapeAt(std::size_t solid, double tick) const
+void World::PoseMovers(std::uint64_t tick)
+{
+    for (const Mover& m : m_movers)
+    {
+        const MoverPose pose = m.PoseAt(static_cast<double>(tick));
+        for (const Mover::Part& part : m.parts)
+        {
+            m_solids[part.solid].shape = m.PartAt(part, pose);
+        }
+    }
+}
+
+CollisionShape World::SolidShapeAt(std::size_t solid, double tick) const
 {
     const Solid& s = m_solids[solid];
     if (s.mover < 0)
+    {
         return s.shape;
+    }
     const Mover& m = m_movers[static_cast<std::size_t>(s.mover)];
     for (const Mover::Part& part : m.parts)
+    {
         if (part.solid == solid)
-            return m.partAt(part, m.poseAt(tick));
+        {
+            return m.PartAt(part, m.PoseAt(tick));
+        }
+    }
     return s.shape;
 }
 
-int World::moverOfEntity(std::size_t entityIndex) const
+int World::MoverOfEntity(std::size_t entityIndex) const
 {
     for (std::size_t m = 0; m < m_movers.size(); ++m)
+    {
         if (m_movers[m].entityIndex == entityIndex)
+        {
             return static_cast<int>(m);
+        }
+    }
     return -1;
 }
 
-std::optional<World::MoverPush> World::moverPush(const Tank& tank, const Mover& mover, const MoverPose& from,
-                                                 const MoverPose& to) const
+std::optional<World::MoverPush> World::GetMoverPush(const Tank& tank, const Mover& mover, const MoverPose& from,
+                                                    const MoverPose& to) const
 {
     const float radius = tank.chassis->collisionRadius;
     const float height = tank.chassis->hitbox.y;
@@ -452,44 +553,62 @@ std::optional<World::MoverPush> World::moverPush(const Tank& tank, const Mover& 
 
     // Standing on it: carried along, turning with it.
     if (tank.grounded)
-        for (const Mover::Part& part : mover.parts) {
-            const CollisionShape f = mover.partAt(part, from);
-            if (circleOverlapsShape(xz, radius, f) && std::abs(topFor(f, xz) - tank.position.y) < 0.05f)
-                return MoverPush{mover.apply(to, mover.unapply(from, tank.position)), to.yaw - from.yaw};
+    {
+        for (const Mover::Part& part : mover.parts)
+        {
+            const CollisionShape f = mover.PartAt(part, from);
+            if (CircleOverlapsShape(xz, radius, f) && std::abs(TopFor(f, xz) - tank.position.y) < 0.05f)
+            {
+                return MoverPush{mover.Apply(to, mover.Unapply(from, tank.position)), to.yaw - from.yaw};
+            }
         }
+    }
 
     // In its way: lifted onto it if it comes up from below, else pushed aside.
     glm::vec3 p = tank.position;
     bool moved = false;
-    for (int iter = 0; iter < kCollisionIterations; ++iter) {
+    for (int iter = 0; iter < COLLISION_ITERATIONS; ++iter)
+    {
         bool pushed = false;
-        for (const Mover::Part& part : mover.parts) {
-            const CollisionShape t = mover.partAt(part, to);
+        for (const Mover::Part& part : mover.parts)
+        {
+            const CollisionShape t = mover.PartAt(part, to);
             const glm::vec2 pxz{p.x, p.z};
-            if (!circleOverlapsShape(pxz, radius, t) || t.bottom() >= p.y + height - 1e-4f)
+            if (!CircleOverlapsShape(pxz, radius, t) || t.Bottom() >= p.y + height - 1e-4f)
+            {
                 continue;
-            const float top = topFor(t, pxz);
+            }
+            const float top = TopFor(t, pxz);
             if (top <= p.y + 1e-4f)
+            {
                 continue;
-            if (top <= p.y + step) {
+            }
+            if (top <= p.y + step)
+            {
                 p.y = top;
                 pushed = true;
-            } else if (const auto push = circleShapePushOut(pxz, radius, t)) {
+            }
+            else if (const auto push = CircleShapePushOut(pxz, radius, t))
+            {
                 p.x += push->x;
                 p.z += push->y;
                 pushed = true;
             }
         }
         if (!pushed)
+        {
             break;
+        }
         moved = true;
     }
     if (!moved)
+    {
         return std::nullopt;
+    }
     return MoverPush{p, 0.0f};
 }
 
-bool World::tankFits(const Tank& tank, const glm::vec3& position, std::size_t ignore) const
+bool World::TankFits(const Tank& tank, const glm::vec3& position, std::size_t ignore) const
 {
     const float radius = tank.chassis->collisionRadius;
     const float height = tank.chassis->hitbox.y;
@@ -497,352 +616,501 @@ bool World::tankFits(const Tank& tank, const glm::vec3& position, std::size_t ig
     const glm::vec2 xz{position.x, position.z};
     const glm::vec2 half = m_map.size * 0.5f - glm::vec2(radius) + glm::vec2(0.01f);
     if (std::abs(xz.x) > half.x || std::abs(xz.y) > half.y)
+    {
         return false;
+    }
     bool fits = true;
-    const auto test = [&](const CollisionShape& s) {
-        if (fits && circleOverlapsShape(xz, radius, s, 0.05f) && topFor(s, xz) > position.y + step &&
-            s.bottom() < position.y + height - 1e-3f)
+    const auto test = [&](const CollisionShape& s)
+    {
+        if (fits && CircleOverlapsShape(xz, radius, s, 0.05f) && TopFor(s, xz) > position.y + step &&
+            s.Bottom() < position.y + height - 1e-3f)
+        {
             fits = false;
+        }
     };
-    std::vector<std::uint32_t>& ids = scratch();
-    m_grid.queryRect(xz - glm::vec2(radius), xz + glm::vec2(radius), ids);
+    std::vector<std::uint32_t>& ids = GetScratch();
+    m_grid.QueryRect(xz - glm::vec2(radius), xz + glm::vec2(radius), ids);
     ++m_scratchDepth;
     for (const std::uint32_t i : ids)
+    {
         test(m_solids[m_gridSolids[i]].shape);
+    }
     --m_scratchDepth;
     for (const std::uint32_t s : m_moverSolids)
+    {
         if (static_cast<std::size_t>(m_solids[s].mover) != ignore)
+        {
             test(m_solids[s].shape);
+        }
+    }
     for (const Target& t : m_targets)
+    {
         if (t.alive)
-            test(CollisionShape::fromBox(t.box));
+        {
+            test(CollisionShape::FromBox(t.box));
+        }
+    }
     return fits;
 }
 
-void World::startMover(Mover& m)
+void World::StartMover(Mover& m)
 {
     const auto now = static_cast<std::int64_t>(m_tick);
-    if (!m.state.running) {
+    if (!m.state.running)
+    {
         m.state = {static_cast<std::uint32_t>(now), true};
         return;
     }
-    const std::int64_t tau = ticksSinceStart(static_cast<std::uint64_t>(now), m.state.startTick);
+    const std::int64_t tau = TicksSinceStart(static_cast<std::uint64_t>(now), m.state.startTick);
     const std::int64_t d = m.pathTicks, h = m.holdTicks;
     if (tau + 1 < d + h)
+    {
         return; // opening, or holding with time to spare
+    }
     if (tau < d + h)
+    {
         m.state.startTick = static_cast<std::uint32_t>(now - d); // about to close: hold again from the start
+    }
     else if (tau < 2 * d + h)
+    {
         m.state.startTick = static_cast<std::uint32_t>(now - (2 * d + h - tau)); // closing: open again from here
+    }
     else
+    {
         m.state.startTick = static_cast<std::uint32_t>(now);
+    }
 }
 
-void World::stopMover(Mover& m)
+void World::StopMover(Mover& m)
 {
     // Back to rest from where it is: an opening mover reverses, a holding one closes now.
     if (!m.state.running)
+    {
         return;
+    }
     const auto now = static_cast<std::int64_t>(m_tick);
-    const std::int64_t tau = ticksSinceStart(static_cast<std::uint64_t>(now), m.state.startTick);
+    const std::int64_t tau = TicksSinceStart(static_cast<std::uint64_t>(now), m.state.startTick);
     const std::int64_t d = m.pathTicks, h = m.holdTicks;
     if (tau < d)
+    {
         m.state.startTick = static_cast<std::uint32_t>(now - (2 * d + h - tau));
+    }
     else if (tau < d + h)
+    {
         m.state.startTick = static_cast<std::uint32_t>(now - (d + h));
+    }
 }
 
-void World::stepTriggers()
+void World::StepTriggers()
 {
-    for (std::size_t i = 0; i < m_triggers.size(); ++i) {
+    for (std::size_t i = 0; i < m_triggers.size(); ++i)
+    {
         TriggerZone& z = m_triggers[i];
         std::vector<std::uint32_t> inside;
-        for (const Tank& t : m_tanks) {
+        for (const Tank& t : m_tanks)
+        {
             if (!t.alive || (z.team >= 0 && t.team != z.team))
+            {
                 continue;
+            }
             const glm::vec2 xz{t.position.x, t.position.z};
-            if (circleOverlapsShape(xz, t.chassis->collisionRadius, z.zone) && t.position.y < z.zone.top() &&
-                t.position.y + t.chassis->hitbox.y > z.zone.bottom())
+            if (CircleOverlapsShape(xz, t.chassis->collisionRadius, z.zone) && t.position.y < z.zone.Top() &&
+                t.position.y + t.chassis->hitbox.y > z.zone.Bottom())
+            {
                 inside.push_back(t.id);
+            }
         }
         std::sort(inside.begin(), inside.end());
         for (const std::uint32_t id : inside)
-            if (!std::binary_search(z.inside.begin(), z.inside.end(), id)) {
-                m_events.push_back({SimEvent::Type::TriggerEntered, id, 0, i});
-                if (m_scripts && m_scripts->wants(ScriptEvent::TriggerEntered))
-                    m_scripts->queue(ScriptEvent::TriggerEntered,
-                                     {script::Value::tank(id), script::Value::entity(static_cast<int>(z.entityIndex))});
+        {
+            if (!std::binary_search(z.inside.begin(), z.inside.end(), id))
+            {
+                m_events.push_back({SimEvent::Type::TRIGGER_ENTERED, id, 0, i});
+                if (m_scripts && m_scripts->Wants(ScriptEvent::TRIGGER_ENTERED))
+                {
+                    m_scripts->Queue(ScriptEvent::TRIGGER_ENTERED,
+                                     {script::Value::Tank(id), script::Value::Entity(static_cast<int>(z.entityIndex))});
+                }
             }
+        }
         for (const std::uint32_t id : z.inside)
-            if (!std::binary_search(inside.begin(), inside.end(), id)) {
-                m_events.push_back({SimEvent::Type::TriggerLeft, id, 0, i});
-                if (m_scripts && m_scripts->wants(ScriptEvent::TriggerLeft))
-                    m_scripts->queue(ScriptEvent::TriggerLeft,
-                                     {script::Value::tank(id), script::Value::entity(static_cast<int>(z.entityIndex))});
+        {
+            if (!std::binary_search(inside.begin(), inside.end(), id))
+            {
+                m_events.push_back({SimEvent::Type::TRIGGER_LEFT, id, 0, i});
+                if (m_scripts && m_scripts->Wants(ScriptEvent::TRIGGER_LEFT))
+                {
+                    m_scripts->Queue(ScriptEvent::TRIGGER_LEFT,
+                                     {script::Value::Tank(id), script::Value::Entity(static_cast<int>(z.entityIndex))});
+                }
             }
+        }
         if (!inside.empty())
+        {
             for (const std::uint32_t m : z.movers)
-                startMover(m_movers[m]);
+            {
+                StartMover(m_movers[m]);
+            }
+        }
         z.inside = std::move(inside);
     }
 }
 
-void World::stepMovers()
+void World::StepMovers()
 {
     std::vector<std::pair<std::size_t, MoverPush>> moves;
-    for (std::size_t i = 0; i < m_movers.size(); ++i) {
+    for (std::size_t i = 0; i < m_movers.size(); ++i)
+    {
         Mover& m = m_movers[i];
         m.blocked = false;
-        const MoverPose from = m.poseAt(static_cast<double>(m_tick));
-        const MoverPose to = m.poseAt(static_cast<double>(m_tick + 1));
-        if (!(from == to)) {
+        const MoverPose from = m.PoseAt(static_cast<double>(m_tick));
+        const MoverPose to = m.PoseAt(static_cast<double>(m_tick + 1));
+        if (!(from == to))
+        {
             // Every tank it carries or pushes must fit where it ends up; if one
             // doesn't, the mover waits this tick rather than crush it.
             moves.clear();
             bool blocked = false;
-            for (std::size_t t = 0; t < m_tanks.size() && !blocked; ++t) {
+            for (std::size_t t = 0; t < m_tanks.size() && !blocked; ++t)
+            {
                 const Tank& tank = m_tanks[t];
                 if (!tank.alive)
+                {
                     continue;
-                if (const auto push = moverPush(tank, m, from, to)) {
-                    if (tankFits(tank, push->position, i))
+                }
+                if (const auto push = GetMoverPush(tank, m, from, to))
+                {
+                    if (TankFits(tank, push->position, i))
+                    {
                         moves.emplace_back(t, *push);
+                    }
                     else
+                    {
                         blocked = true;
+                    }
                 }
             }
-            if (blocked) {
+            if (blocked)
+            {
                 ++m.state.startTick; // pose(tick + 1) is now pose(tick)
                 m.blocked = true;
                 continue;
             }
             for (const Mover::Part& part : m.parts)
-                m_solids[part.solid].shape = m.partAt(part, to);
-            for (const auto& [t, push] : moves) {
+            {
+                m_solids[part.solid].shape = m.PartAt(part, to);
+            }
+            for (const auto& [t, push] : moves)
+            {
                 m_tanks[t].position = push.position;
-                m_tanks[t].hullYaw = wrapAngle(m_tanks[t].hullYaw + push.yaw);
+                m_tanks[t].hullYaw = WrapAngle(m_tanks[t].hullYaw + push.yaw);
             }
         }
-        if (m.mode == MoverMode::Triggered && m.state.running &&
-            ticksSinceStart(m_tick + 1, m.state.startTick) >=
-                static_cast<std::int64_t>(m.cycleTicks()))
+        if (m.mode == MoverMode::TRIGGERED && m.state.running &&
+            TicksSinceStart(m_tick + 1, m.state.startTick) >= static_cast<std::int64_t>(m.CycleTicks()))
+        {
             m.state.running = false;
+        }
     }
 }
 
-void World::predictMovers(Tank& tank, std::uint64_t tick)
+void World::PredictMovers(Tank& tank, std::uint64_t tick)
 {
     if (tank.alive && tank.chassis)
-        for (const Mover& m : m_movers) {
-            const MoverPose from = m.poseAt(static_cast<double>(tick));
-            const MoverPose to = m.poseAt(static_cast<double>(tick + 1));
+    {
+        for (const Mover& m : m_movers)
+        {
+            const MoverPose from = m.PoseAt(static_cast<double>(tick));
+            const MoverPose to = m.PoseAt(static_cast<double>(tick + 1));
             if (from == to)
+            {
                 continue;
-            if (const auto push = moverPush(tank, m, from, to)) {
+            }
+            if (const auto push = GetMoverPush(tank, m, from, to))
+            {
                 tank.position = push->position;
-                tank.hullYaw = wrapAngle(tank.hullYaw + push->yaw);
+                tank.hullYaw = WrapAngle(tank.hullYaw + push->yaw);
             }
         }
-    poseMovers(tick + 1);
+    }
+    PoseMovers(tick + 1);
 }
 
-std::vector<std::uint32_t>& World::scratch() const
+std::vector<std::uint32_t>& World::GetScratch() const
 {
     if (m_scratchDepth == m_scratch.size())
+    {
         m_scratch.emplace_back();
+    }
     return m_scratch[m_scratchDepth];
 }
 
 template <class Fn>
-void World::forEachBlockerNear(glm::vec2 center, float radius, Fn&& fn) const
+void World::ForEachBlockerNear(glm::vec2 center, float radius, Fn&& fn) const
 {
-    std::vector<std::uint32_t>& ids = scratch();
-    m_grid.queryRect(center - glm::vec2(radius), center + glm::vec2(radius), ids);
+    std::vector<std::uint32_t>& ids = GetScratch();
+    m_grid.QueryRect(center - glm::vec2(radius), center + glm::vec2(radius), ids);
     ++m_scratchDepth;
     for (const std::uint32_t i : ids)
+    {
         fn(m_solids[m_gridSolids[i]].shape);
-    --m_scratchDepth;
-    for (const std::uint32_t s : m_moverSolids) {
-        const CollisionShape& shape = m_solids[s].shape;
-        if (glm::distance(glm::vec2(shape.base.x, shape.base.z), center) <= radius + shape.footprintRadius())
-            fn(shape);
     }
-    for (const Target& t : m_targets)
-        if (t.alive)
-            fn(CollisionShape::fromBox(t.box));
-}
-
-template <class Fn>
-void World::forEachSolidAlong(const glm::vec3& a, const glm::vec3& b, float radius, Fn&& fn) const
-{
-    std::vector<std::uint32_t>& ids = scratch();
-    m_grid.querySegment(a, b, radius, ids);
-    ++m_scratchDepth;
-    for (const std::uint32_t i : ids)
-        fn(m_solids[m_gridSolids[i]]);
     --m_scratchDepth;
     for (const std::uint32_t s : m_moverSolids)
-        fn(m_solids[s]);
+    {
+        const CollisionShape& shape = m_solids[s].shape;
+        if (glm::distance(glm::vec2(shape.base.x, shape.base.z), center) <= radius + shape.FootprintRadius())
+        {
+            fn(shape);
+        }
+    }
+    for (const Target& t : m_targets)
+    {
+        if (t.alive)
+        {
+            fn(CollisionShape::FromBox(t.box));
+        }
+    }
 }
 
 template <class Fn>
-void World::forEachBlockerAlong(const glm::vec3& a, const glm::vec3& b, float radius, Fn&& fn) const
+void World::ForEachSolidAlong(const glm::vec3& a, const glm::vec3& b, float radius, Fn&& fn) const
 {
-    forEachSolidAlong(a, b, radius, [&](const Solid& s) { fn(s.shape); });
+    std::vector<std::uint32_t>& ids = GetScratch();
+    m_grid.QuerySegment(a, b, radius, ids);
+    ++m_scratchDepth;
+    for (const std::uint32_t i : ids)
+    {
+        fn(m_solids[m_gridSolids[i]]);
+    }
+    --m_scratchDepth;
+    for (const std::uint32_t s : m_moverSolids)
+    {
+        fn(m_solids[s]);
+    }
+}
+
+template <class Fn>
+void World::ForEachBlockerAlong(const glm::vec3& a, const glm::vec3& b, float radius, Fn&& fn) const
+{
+    ForEachSolidAlong(a, b, radius,
+                      [&](const Solid& s)
+                      {
+                          fn(s.shape);
+                      });
     for (const Target& t : m_targets)
+    {
         if (t.alive)
-            fn(CollisionShape::fromBox(t.box));
+        {
+            fn(CollisionShape::FromBox(t.box));
+        }
+    }
 }
 
-bool World::walkable(const CollisionShape& shape) const
+bool World::Walkable(const CollisionShape& shape) const
 {
-    return shape.kind == ShapeKind::Ramp &&
-           shape.slope() <= std::tan(glm::radians(std::clamp(m_defs.movement.maxSlope, 0.0f, 89.0f)));
+    return shape.kind == ShapeKind::RAMP &&
+           shape.Slope() <= std::tan(glm::radians(std::clamp(m_defs.movement.maxSlope, 0.0f, 89.0f)));
 }
 
-float World::topFor(const CollisionShape& shape, glm::vec2 xz) const
+float World::TopFor(const CollisionShape& shape, glm::vec2 xz) const
 {
-    return walkable(shape) ? shape.base.y + shape.surfaceAt(xz) : shape.top();
+    return Walkable(shape) ? shape.base.y + shape.SurfaceAt(xz) : shape.Top();
 }
 
-std::uint32_t World::addTank(const Loadout& loadout, int team, float spawnDelay)
+std::uint32_t World::AddTank(const Loadout& loadout, int team, float spawnDelay)
 {
     Tank tank;
-    if (!applyLoadout(m_defs, loadout, tank))
+    if (!ApplyLoadout(m_defs, loadout, tank))
+    {
         return 0;
+    }
     tank.id = m_nextTankId++;
     tank.team = team;
-    if (m_scripts && m_scripts->wants(ScriptEvent::PlayerJoined))
-        m_scripts->queue(ScriptEvent::PlayerJoined, {script::Value::tank(tank.id)});
-    if (spawnDelay > 0.0f) {
+    if (m_scripts && m_scripts->Wants(ScriptEvent::PLAYER_JOINED))
+    {
+        m_scripts->Queue(ScriptEvent::PLAYER_JOINED, {script::Value::Tank(tank.id)});
+    }
+    if (spawnDelay > 0.0f)
+    {
         for (const SpawnPoint& sp : m_spawns)
-            if (m_rules.teams <= 1 || sp.team == team) {
+        {
+            if (m_rules.teams <= 1 || sp.team == team)
+            {
                 tank.position = sp.position; // where its player looks from until then
                 break;
             }
+        }
         tank.respawnTimer = spawnDelay;
-    } else {
-        spawnTank(tank);
+    }
+    else
+    {
+        SpawnTank(tank);
     }
     m_tanks.push_back(std::move(tank));
     m_inputs.emplace_back();
     return m_tanks.back().id; // scripts hear of it at the next step, once the caller has named it
 }
 
-std::uint32_t World::addTank(const std::string& chassisId, const std::string& mainWeaponId, int team)
+std::uint32_t World::AddTank(const std::string& chassisId, const std::string& mainWeaponId, int team)
 {
     Loadout l;
     l.chassis = chassisId;
     l.main = mainWeaponId;
-    return addTank(l, team);
+    return AddTank(l, team);
 }
 
-void World::removeTank(std::uint32_t id)
+void World::RemoveTank(std::uint32_t id)
 {
-    if (!findTank(id))
+    if (!FindTank(id))
+    {
         return;
-    if (m_scripts && m_scripts->wants(ScriptEvent::PlayerLeft)) {
-        m_scripts->queue(ScriptEvent::PlayerLeft, {script::Value::tank(id)});
-        if (!m_inStep)
-            m_scripts->flush();
     }
-    if (const Tank* t = findTank(id))
-        dropFlag(*t);
-    for (std::size_t i = 0; i < m_tanks.size(); ++i) {
-        if (m_tanks[i].id == id) {
+    if (m_scripts && m_scripts->Wants(ScriptEvent::PLAYER_LEFT))
+    {
+        m_scripts->Queue(ScriptEvent::PLAYER_LEFT, {script::Value::Tank(id)});
+        if (!m_inStep)
+        {
+            m_scripts->Flush();
+        }
+    }
+    if (const Tank* t = FindTank(id))
+    {
+        DropFlag(*t);
+    }
+    for (std::size_t i = 0; i < m_tanks.size(); ++i)
+    {
+        if (m_tanks[i].id == id)
+        {
             m_tanks.erase(m_tanks.begin() + static_cast<std::ptrdiff_t>(i));
             m_inputs.erase(m_inputs.begin() + static_cast<std::ptrdiff_t>(i));
             break;
         }
     }
-    std::erase_if(m_drones, [&](const Drone& d) { return d.owner == id; });
+    std::erase_if(m_drones,
+                  [&](const Drone& d)
+                  {
+                      return d.owner == id;
+                  });
     if (m_scripts)
-        m_scripts->forgetTank(id);
+    {
+        m_scripts->ForgetTank(id);
+    }
 }
 
-bool World::forfeitTank(std::uint32_t id)
+bool World::ForfeitTank(std::uint32_t id)
 {
-    Tank* tank = findTankMutable(id);
-    if (!tank || !tank->alive || !playing() || tank->lastHitTimer <= 0.0f || !findTank(tank->lastHitBy))
+    Tank* tank = FindTankMutable(id);
+    if (!tank || !tank->alive || !Playing() || tank->lastHitTimer <= 0.0f || !FindTank(tank->lastHitBy))
+    {
         return false;
-    killTank(*tank, tank->lastHitBy);
+    }
+    KillTank(*tank, tank->lastHitBy);
     if (!m_inStep)
-        flushScripts(); // scores it while the tank is still there
+    {
+        FlushScripts(); // scores it while the tank is still there
+    }
     return true;
 }
 
-void World::setInput(std::uint32_t tankId, const TankInput& input)
+void World::SetInput(std::uint32_t tankId, const TankInput& input)
 {
     for (std::size_t i = 0; i < m_tanks.size(); ++i)
+    {
         if (m_tanks[i].id == tankId)
+        {
             m_inputs[i] = input;
+        }
+    }
 }
 
-const Tank* World::findTank(std::uint32_t id) const
+const Tank* World::FindTank(std::uint32_t id) const
 {
     for (const Tank& t : m_tanks)
+    {
         if (t.id == id)
+        {
             return &t;
+        }
+    }
     return nullptr;
 }
 
-Tank* World::findTankMutable(std::uint32_t id)
+Tank* World::FindTankMutable(std::uint32_t id)
 {
     for (Tank& t : m_tanks)
+    {
         if (t.id == id)
+        {
             return &t;
+        }
+    }
     return nullptr;
 }
 
-bool World::inSpawnZone(const Tank& tank) const
+bool World::InSpawnZone(const Tank& tank) const
 {
-    for (const SpawnPoint& sp : m_spawns) {
+    for (const SpawnPoint& sp : m_spawns)
+    {
         if (m_rules.teams > 1 && sp.team != tank.team)
+        {
             continue;
+        }
         const glm::vec2 d{tank.position.x - sp.position.x, tank.position.z - sp.position.z};
         if (glm::dot(d, d) <= sp.radius * sp.radius)
+        {
             return true;
+        }
     }
     return false;
 }
 
-LoadoutChange World::requestLoadout(std::uint32_t tankId, const Loadout& loadout)
+LoadoutChange World::RequestLoadout(std::uint32_t tankId, const Loadout& loadout)
 {
-    Tank* tank = findTankMutable(tankId);
+    Tank* tank = FindTankMutable(tankId);
     Tank probe;
-    if (!tank || !applyLoadout(m_defs, loadout, probe))
-        return LoadoutChange::Invalid;
-    if (m_scripts && m_scripts->hooks(ScriptHook::AllowLoadout)) {
-        const bool allowed = m_scripts->allowLoadout(tankId);
+    if (!tank || !ApplyLoadout(m_defs, loadout, probe))
+    {
+        return LoadoutChange::INVALID;
+    }
+    if (m_scripts && m_scripts->Hooks(ScriptHook::ALLOW_LOADOUT))
+    {
+        const bool allowed = m_scripts->AllowLoadout(tankId);
         if (!m_inStep)
-            m_scripts->flush();
-        tank = findTankMutable(tankId);
+        {
+            m_scripts->Flush();
+        }
+        tank = FindTankMutable(tankId);
         if (!allowed || !tank)
-            return LoadoutChange::Refused;
+        {
+            return LoadoutChange::REFUSED;
+        }
     }
-    if (loadout == tank->loadout) {
+    if (loadout == tank->loadout)
+    {
         tank->pendingLoadout.reset();
-        return LoadoutChange::Applied;
+        return LoadoutChange::APPLIED;
     }
-    if (tank->alive && tank->refitLock <= 0.0f && inSpawnZone(*tank)) {
-        changeLoadout(*tank, loadout);
-        return LoadoutChange::Applied;
+    if (tank->alive && tank->refitLock <= 0.0f && InSpawnZone(*tank))
+    {
+        ChangeLoadout(*tank, loadout);
+        return LoadoutChange::APPLIED;
     }
     tank->pendingLoadout = loadout;
-    return LoadoutChange::Pending;
+    return LoadoutChange::PENDING;
 }
 
-void World::changeLoadout(Tank& tank, const Loadout& loadout)
+void World::ChangeLoadout(Tank& tank, const Loadout& loadout)
 {
     const Loadout wanted = loadout; // may be the tank's own pendingLoadout
-    applyLoadout(m_defs, wanted, tank);
+    ApplyLoadout(m_defs, wanted, tank);
     tank.pendingLoadout.reset();
-    refit(tank);
-    tank.refitLock = kRefitSeconds;
-    m_events.push_back({SimEvent::Type::LoadoutChanged, tank.id, 0, 0, 0.0f, tank.position});
+    Refit(tank);
+    tank.refitLock = REFIT_SECONDS;
+    m_events.push_back({SimEvent::Type::LOADOUT_CHANGED, tank.id, 0, 0, 0.0f, tank.position});
 }
 
-void World::refit(Tank& tank)
+void World::Refit(Tank& tank)
 {
     tank.hitPoints = tank.stats.maxHitPoints;
     tank.charge = tank.stats.capacitor;
@@ -853,33 +1121,45 @@ void World::refit(Tank& tank)
     tank.shieldUp = false;
 }
 
-void World::spawnTank(Tank& tank)
+void World::SpawnTank(Tank& tank)
 {
-    if (tank.pendingLoadout) {
-        applyLoadout(m_defs, *tank.pendingLoadout, tank);
+    if (tank.pendingLoadout)
+    {
+        ApplyLoadout(m_defs, *tank.pendingLoadout, tank);
         tank.pendingLoadout.reset();
     }
 
     std::size_t chosen = m_nextSpawn % m_spawns.size();
-    if (m_rules.teams <= 1) {
+    if (m_rules.teams <= 1)
+    {
         // Free-for-all: any spawn point, the one furthest from the nearest live tank.
         float bestDistance = -1.0f;
-        for (std::size_t i = 0; i < m_spawns.size(); ++i) {
+        for (std::size_t i = 0; i < m_spawns.size(); ++i)
+        {
             const std::size_t idx = (m_nextSpawn + i) % m_spawns.size();
             float nearest = std::numeric_limits<float>::max();
             for (const Tank& other : m_tanks)
+            {
                 if (other.alive && other.id != tank.id)
+                {
                     nearest = std::min(nearest, glm::distance(other.position, m_spawns[idx].position));
-            if (nearest > bestDistance) {
+                }
+            }
+            if (nearest > bestDistance)
+            {
                 bestDistance = nearest;
                 chosen = idx;
             }
         }
-    } else {
+    }
+    else
+    {
         // Team modes: the team's own spawn points, in rotation.
-        for (std::size_t i = 0; i < m_spawns.size(); ++i) {
+        for (std::size_t i = 0; i < m_spawns.size(); ++i)
+        {
             const std::size_t idx = (m_nextSpawn + i) % m_spawns.size();
-            if (m_spawns[idx].team == tank.team) {
+            if (m_spawns[idx].team == tank.team)
+            {
                 chosen = idx;
                 break;
             }
@@ -890,32 +1170,45 @@ void World::spawnTank(Tank& tank)
     const SpawnPoint& sp = m_spawns[chosen];
     tank.position = sp.position;
     // Someone already on the spot: try nearby places inside the spawn zone.
-    auto crowded = [&](const glm::vec3& p) {
+    auto crowded = [&](const glm::vec3& p)
+    {
         for (const Tank& other : m_tanks)
+        {
             if (other.alive && other.id != tank.id && glm::distance(other.position, p) < 4.0f)
+            {
                 return true;
+            }
+        }
         return false;
     };
-    auto occupied = [&](const glm::vec3& p) {
+    auto occupied = [&](const glm::vec3& p)
+    {
         if (crowded(p))
+        {
             return true;
+        }
         bool blocked = false;
         const glm::vec2 xz{p.x, p.z};
         const float radius = tank.chassis->collisionRadius;
-        forEachBlockerNear(xz, radius, [&](const CollisionShape& shape) {
-            blocked = blocked || (topFor(shape, xz) > p.y + m_defs.movement.stepHeight &&
-                                  circleOverlapsShape(xz, radius, shape));
-        });
+        ForEachBlockerNear(xz, radius,
+                           [&](const CollisionShape& shape)
+                           {
+                               blocked = blocked || (TopFor(shape, xz) > p.y + m_defs.movement.stepHeight &&
+                                                     CircleOverlapsShape(xz, radius, shape));
+                           });
         return blocked;
     };
-    if (crowded(tank.position)) {
+    if (crowded(tank.position))
+    {
         const float reach = std::clamp(sp.radius * 0.6f, 4.0f, 10.0f);
-        for (int attempt = 0; attempt < 12; ++attempt) {
-            const float angle = glm::two_pi<float>() * random01();
-            const float r = reach * (0.5f + 0.5f * random01());
+        for (int attempt = 0; attempt < 12; ++attempt)
+        {
+            const float angle = glm::two_pi<float>() * Random01();
+            const float r = reach * (0.5f + 0.5f * Random01());
             const glm::vec3 p = sp.position + glm::vec3(std::sin(angle) * r, 0.0f, std::cos(angle) * r);
             const glm::vec2 limit = m_map.size * 0.5f - glm::vec2(tank.chassis->collisionRadius);
-            if (std::abs(p.x) < limit.x && std::abs(p.z) < limit.y && !occupied(p)) {
+            if (std::abs(p.x) < limit.x && std::abs(p.z) < limit.y && !occupied(p))
+            {
                 tank.position = p;
                 break;
             }
@@ -926,7 +1219,7 @@ void World::spawnTank(Tank& tank)
     tank.aimYaw = sp.yaw;
     tank.aimPitch = 0.0f;
     tank.grounded = false;
-    refit(tank);
+    Refit(tank);
     tank.activeHeld = false;
     tank.markedTimer = 0.0f;
     tank.markedByTeam = -1;
@@ -936,14 +1229,17 @@ void World::spawnTank(Tank& tank)
     tank.refitLock = 0.0f;
     tank.lastHitBy = 0;
     tank.lastHitTimer = 0.0f;
-    m_events.push_back({SimEvent::Type::TankSpawned, tank.id, 0, 0, 0.0f, tank.position});
-    if (m_scripts && m_scripts->wants(ScriptEvent::TankSpawned))
-        m_scripts->queue(ScriptEvent::TankSpawned, {script::Value::tank(tank.id)});
+    m_events.push_back({SimEvent::Type::TANK_SPAWNED, tank.id, 0, 0, 0.0f, tank.position});
+    if (m_scripts && m_scripts->Wants(ScriptEvent::TANK_SPAWNED))
+    {
+        m_scripts->Queue(ScriptEvent::TANK_SPAWNED, {script::Value::Tank(tank.id)});
+    }
 }
 
-void World::setTankState(std::uint32_t id, const glm::vec3& position, float hullYaw)
+void World::SetTankState(std::uint32_t id, const glm::vec3& position, float hullYaw)
 {
-    if (Tank* t = findTankMutable(id)) {
+    if (Tank* t = FindTankMutable(id))
+    {
         t->position = position;
         t->hullYaw = hullYaw;
         t->aimYaw = hullYaw;
@@ -951,96 +1247,118 @@ void World::setTankState(std::uint32_t id, const glm::vec3& position, float hull
     }
 }
 
-void World::spawnPickup(PickupType type, const glm::vec3& position)
+void World::SpawnPickup(PickupType type, const glm::vec3& position)
 {
-    addPickup(type, position, m_defs.pickups.dropLifetime, -1);
+    AddPickup(type, position, m_defs.pickups.dropLifetime, -1);
 }
 
-bool World::isEnemy(int teamA, std::uint32_t idA, int teamB, std::uint32_t idB) const
+bool World::IsEnemy(int teamA, std::uint32_t idA, int teamB, std::uint32_t idB) const
 {
     if (idA == idB)
+    {
         return false;
+    }
     return m_rules.teams <= 1 || teamA != teamB;
 }
 
-bool World::canDamage(std::uint32_t owner, int team, const Tank& victim) const
+bool World::CanDamage(std::uint32_t owner, int team, const Tank& victim) const
 {
     if (owner == victim.id)
+    {
         return false; // no self damage
-    return isEnemy(team, owner, victim.team, victim.id) || m_rules.friendlyFire;
+    }
+    return IsEnemy(team, owner, victim.team, victim.id) || m_rules.friendlyFire;
 }
 
-float World::random01()
+float World::Random01()
 {
-    return static_cast<float>(nextRandom() >> 8) / static_cast<float>(1u << 24);
+    return static_cast<float>(NextRandom() >> 8) / static_cast<float>(1u << 24);
 }
 
 // ---------------------------------------------------------------------------
 // Stepping
 // ---------------------------------------------------------------------------
 
-void World::step(float dt)
+void World::Step(float dt)
 {
     m_events.clear();
     m_inStep = true;
-    if (m_scripts && m_scripts->held()) { // paused by a debugger: the world waits
+    if (m_scripts && m_scripts->Held())
+    { // paused by a debugger: the world waits
         m_inStep = false;
         return;
     }
-    if (m_scripts) {
-        m_scripts->beginTick();
-        m_scripts->flush(); // what happened between steps (joins, the first match_started)
+    if (m_scripts)
+    {
+        m_scripts->BeginTick();
+        m_scripts->Flush(); // what happened between steps (joins, the first match_started)
     }
-    if (!playing()) {
+    if (!Playing())
+    {
         // Intermission: everything is frozen until the next match starts,
         // except movers, whose poses follow the clock.
-        stepMovers();
-        stepMatch(dt);
-        flushScripts();
+        StepMovers();
+        StepMatch(dt);
+        FlushScripts();
         ++m_tick;
-        recordHitboxHistory();
+        RecordHitboxHistory();
         m_inStep = false;
         return;
     }
-    updateJamming();
-    stepTriggers();
-    stepMovers(); // before tanks, so they drive on where the movers are now
+    UpdateJamming();
+    StepTriggers();
+    StepMovers(); // before tanks, so they drive on where the movers are now
     for (std::size_t i = 0; i < m_tanks.size(); ++i)
-        stepTank(m_tanks[i], m_inputs[i], dt);
-    stepDrones(dt);
-    stepProjectiles(dt);
-    stepPickups(dt);
-    stepTargets(dt);
-    stepFlags(dt);
+    {
+        StepTank(m_tanks[i], m_inputs[i], dt);
+    }
+    StepDrones(dt);
+    StepProjectiles(dt);
+    StepPickups(dt);
+    StepTargets(dt);
+    StepFlags(dt);
     // Scripts: this tick's events, then timers and delays, then event.tick.
-    if (m_scripts) {
-        m_scripts->flush();
-        if (playing()) {
-            m_scripts->update(dt);
-            if (m_scripts->wants(ScriptEvent::Tick))
-                m_scripts->raiseNow(ScriptEvent::Tick, {script::Value::number(dt)});
-            m_scripts->flush();
+    if (m_scripts)
+    {
+        m_scripts->Flush();
+        if (Playing())
+        {
+            m_scripts->Update(dt);
+            if (m_scripts->Wants(ScriptEvent::TICK))
+            {
+                m_scripts->RaiseNow(ScriptEvent::TICK, {script::Value::Number(dt)});
+            }
+            m_scripts->Flush();
         }
     }
-    if (playing())
-        stepMatch(dt);
-    flushScripts();
-    dropOrphanedFlags();
+    if (Playing())
+    {
+        StepMatch(dt);
+    }
+    FlushScripts();
+    DropOrphanedFlags();
     ++m_tick;
-    recordHitboxHistory();
+    RecordHitboxHistory();
     m_inStep = false;
 }
 
-void World::updateJamming()
+void World::UpdateJamming()
 {
-    for (Tank& t : m_tanks) {
+    for (Tank& t : m_tanks)
+    {
         t.jammed = false;
         if (!t.alive)
+        {
             continue;
-        for (const Tank& j : m_tanks) {
-            if (!j.alive || !j.effectOn(AccessoryEffect::Jamming) || !isEnemy(j.team, j.id, t.team, t.id))
+        }
+        for (const Tank& j : m_tanks)
+        {
+            if (!j.alive || !j.EffectOn(AccessoryEffect::JAMMING) || !IsEnemy(j.team, j.id, t.team, t.id))
+            {
                 continue;
-            if (glm::distance(j.position, t.position) <= j.active->radius) {
+            }
+            if (glm::distance(j.position, t.position) <= j.active->radius)
+            {
                 t.jammed = true;
                 break;
             }
@@ -1048,53 +1366,73 @@ void World::updateJamming()
     }
 }
 
-void World::stepTank(Tank& tank, const TankInput& input, float dt)
+void World::StepTank(Tank& tank, const TankInput& input, float dt)
 {
-    if (!tank.alive) {
+    if (!tank.alive)
+    {
         tank.respawnTimer -= dt;
         if (tank.respawnTimer <= 0.0f)
-            spawnTank(tank);
+        {
+            SpawnTank(tank);
+        }
         return;
     }
     tank.lastHitTimer = std::max(0.0f, tank.lastHitTimer - dt);
     tank.refitLock = std::max(0.0f, tank.refitLock - dt);
-    if (tank.pendingLoadout && tank.refitLock <= 0.0f && inSpawnZone(tank))
-        changeLoadout(tank, *tank.pendingLoadout);
-    const unsigned fired = advanceTank(tank, input, dt);
+    if (tank.pendingLoadout && tank.refitLock <= 0.0f && InSpawnZone(tank))
+    {
+        ChangeLoadout(tank, *tank.pendingLoadout);
+    }
+    const unsigned fired = AdvanceTank(tank, input, dt);
     if (fired != 0)
-        tank.refitLock = std::max(tank.refitLock, kRefitCombatSeconds);
-    if (fired & kFiredMain)
-        fireWeapon(tank, 0, input);
-    if (fired & kFiredAlt)
-        fireWeapon(tank, 1, input);
-    if (fired & kDeployDrone)
-        deployDrone(tank);
+    {
+        tank.refitLock = std::max(tank.refitLock, REFIT_COMBAT_SECONDS);
+    }
+    if (fired & FIRED_MAIN)
+    {
+        FireWeapon(tank, 0, input);
+    }
+    if (fired & FIRED_ALT)
+    {
+        FireWeapon(tank, 1, input);
+    }
+    if (fired & DEPLOY_DRONE)
+    {
+        DeployDrone(tank);
+    }
 }
 
-unsigned World::advanceTank(Tank& tank, const TankInput& input, float dt) const
+unsigned World::AdvanceTank(Tank& tank, const TankInput& input, float dt) const
 {
     if (!tank.alive)
+    {
         return 0;
+    }
     const ChassisDef& c = *tank.chassis;
     const float forward = std::clamp(input.forward, -1.0f, 1.0f);
     const float turn = std::clamp(input.turn, -1.0f, 1.0f);
     unsigned result = 0;
 
-    tank.hullYaw = wrapAngle(tank.hullYaw + turn * glm::radians(c.turnRate) * dt);
-    tank.aimYaw = wrapAngle(input.aimYaw);
-    tank.aimPitch = std::clamp(input.aimPitch, kMinPitch, kMaxPitch);
+    tank.hullYaw = WrapAngle(tank.hullYaw + turn * glm::radians(c.turnRate) * dt);
+    tank.aimYaw = WrapAngle(input.aimYaw);
+    tank.aimPitch = std::clamp(input.aimPitch, MIN_PITCH, MAX_PITCH);
 
     // Active accessory: held ones drain charge while running; the drone
     // deploys on the key press.
     tank.activeOn = false;
-    if (const AccessoryDef* a = tank.active) {
-        if (a->effect == AccessoryEffect::Drone) {
-            if (input.active && !tank.activeHeld && tank.activeCooldown <= 0.0f && tank.charge >= a->activationCost) {
+    if (const AccessoryDef* a = tank.active)
+    {
+        if (a->effect == AccessoryEffect::DRONE)
+        {
+            if (input.active && !tank.activeHeld && tank.activeCooldown <= 0.0f && tank.charge >= a->activationCost)
+            {
                 tank.charge -= a->activationCost;
                 tank.activeCooldown = a->cooldown;
-                result |= kDeployDrone;
+                result |= DEPLOY_DRONE;
             }
-        } else if (input.active && tank.charge > 0.0f) {
+        }
+        else if (input.active && tank.charge > 0.0f)
+        {
             tank.charge = std::max(0.0f, tank.charge - a->drain * dt);
             tank.activeOn = true;
         }
@@ -1104,51 +1442,67 @@ unsigned World::advanceTank(Tank& tank, const TankInput& input, float dt) const
 
     // Arcade movement: horizontal velocity follows input instantly.
     float speedScale = tank.stats.speedMultiplier;
-    if (tank.effectOn(AccessoryEffect::Turbo))
+    if (tank.EffectOn(AccessoryEffect::TURBO))
+    {
         speedScale *= tank.active->speedMultiplier;
+    }
     const float speed = forward * c.topSpeed * speedScale * (forward < 0.0f ? c.reverseFactor : 1.0f);
-    const glm::vec3 fwd = forwardFromYaw(tank.hullYaw);
+    const glm::vec3 fwd = ForwardFromYaw(tank.hullYaw);
     tank.velocity.x = fwd.x * speed;
     tank.velocity.z = fwd.z * speed;
-    if (tank.effectOn(AccessoryEffect::JumpJets)) {
+    if (tank.EffectOn(AccessoryEffect::JUMP_JETS))
+    {
         tank.velocity.y = std::min(tank.velocity.y + tank.active->thrust * dt, tank.active->maxRiseSpeed);
         tank.grounded = false;
     }
-    moveTank(tank, dt);
+    MoveTank(tank, dt);
 
     // Capacitor and weapons.
     tank.charge = std::min(tank.stats.capacitor, tank.charge + tank.stats.recharge * dt);
     tank.shieldUp = false;
-    for (int slot = 0; slot < kWeaponSlots; ++slot) {
+    for (int slot = 0; slot < WEAPON_SLOTS; ++slot)
+    {
         const WeaponDef* w = tank.weapons[slot];
         if (!w)
+        {
             continue;
+        }
         tank.cooldown[slot] = std::max(0.0f, tank.cooldown[slot] - dt);
         const bool held = slot == 0 ? input.fire : input.fireAlt;
         if (!held)
+        {
             continue;
-        if (w->type == WeaponType::Shield) {
-            if (tank.charge > 0.0f) {
+        }
+        if (w->type == WeaponType::SHIELD)
+        {
+            if (tank.charge > 0.0f)
+            {
                 tank.charge = std::max(0.0f, tank.charge - w->chargeCost * dt);
                 tank.shieldUp = true;
             }
             continue;
         }
-        if (tank.cooldown[slot] > 0.0f || tank.charge < w->chargeCost || (w->usesAmmo() && tank.ammo[slot] <= 0))
+        if (tank.cooldown[slot] > 0.0f || tank.charge < w->chargeCost || (w->UsesAmmo() && tank.ammo[slot] <= 0))
+        {
             continue;
+        }
         tank.charge -= w->chargeCost;
-        if (w->usesAmmo())
+        if (w->UsesAmmo())
+        {
             --tank.ammo[slot];
+        }
         tank.cooldown[slot] = w->cooldown;
-        result |= slot == 0 ? kFiredMain : kFiredAlt;
+        result |= slot == 0 ? FIRED_MAIN : FIRED_ALT;
     }
     tank.markedTimer = std::max(0.0f, tank.markedTimer - dt);
     if (tank.markedTimer <= 0.0f)
+    {
         tank.markedByTeam = -1;
+    }
     return result;
 }
 
-void World::moveTank(Tank& tank, float dt) const
+void World::MoveTank(Tank& tank, float dt) const
 {
     const ChassisDef& c = *tank.chassis;
     const float radius = c.collisionRadius;
@@ -1159,28 +1513,41 @@ void World::moveTank(Tank& tank, float dt) const
     // from there, or a tank could never leave the top of a ramp.
     const glm::vec2 startXZ{tank.position.x, tank.position.z};
     float stand = tank.position.y;
-    forEachBlockerNear(startXZ, radius, [&](const CollisionShape& shape) {
-        if (walkable(shape) && circleOverlapsShape(startXZ, radius, shape) &&
-            std::abs(shape.base.y + shape.surfaceAt(startXZ) - tank.position.y) < 0.05f)
-            stand = std::max(stand, shape.base.y + shape.surfaceMaxAt(startXZ, radius));
-    });
+    ForEachBlockerNear(startXZ, radius,
+                       [&](const CollisionShape& shape)
+                       {
+                           if (Walkable(shape) && CircleOverlapsShape(startXZ, radius, shape) &&
+                               std::abs(shape.base.y + shape.SurfaceAt(startXZ) - tank.position.y) < 0.05f)
+                           {
+                               stand = std::max(stand, shape.base.y + shape.SurfaceMaxAt(startXZ, radius));
+                           }
+                       });
 
     // Horizontal: move, then push out of anything taller than a step.
     glm::vec2 xz{tank.position.x + tank.velocity.x * dt, tank.position.z + tank.velocity.z * dt};
-    for (int iter = 0; iter < kCollisionIterations; ++iter) {
+    for (int iter = 0; iter < COLLISION_ITERATIONS; ++iter)
+    {
         bool pushed = false;
         // Pushes move us a little within the pass: look a bit wider than the hull.
-        forEachBlockerNear(xz, radius + 2.0f, [&](const CollisionShape& shape) {
-            const bool overlapsVertically = topFor(shape, xz) > stand + step && shape.bottom() < tank.position.y + height;
-            if (!overlapsVertically)
-                return;
-            if (const auto push = circleShapePushOut(xz, radius, shape)) {
-                xz += *push;
-                pushed = true;
-            }
-        });
+        ForEachBlockerNear(xz, radius + 2.0f,
+                           [&](const CollisionShape& shape)
+                           {
+                               const bool overlapsVertically =
+                                   TopFor(shape, xz) > stand + step && shape.Bottom() < tank.position.y + height;
+                               if (!overlapsVertically)
+                               {
+                                   return;
+                               }
+                               if (const auto push = CircleShapePushOut(xz, radius, shape))
+                               {
+                                   xz += *push;
+                                   pushed = true;
+                               }
+                           });
         if (!pushed)
+        {
             break;
+        }
     }
     const glm::vec2 halfSize = m_map.size * 0.5f - glm::vec2(radius);
     xz = glm::clamp(xz, -halfSize, halfSize);
@@ -1196,33 +1563,48 @@ void World::moveTank(Tank& tank, float dt) const
     float floor = 0.0f;
     float floorSlope = 0.0f; // of the ramp we stand on
     float ceiling = std::numeric_limits<float>::max();
-    forEachBlockerNear(xz, radius, [&](const CollisionShape& shape) {
-        if (!circleOverlapsShape(xz, radius, shape))
-            return;
-        const float top = topFor(shape, xz);
-        if (top <= prevY + step + 1e-4f) {
-            if (top > floor)
-                floorSlope = walkable(shape) ? shape.slope() : 0.0f;
-            floor = std::max(floor, top);
-        }
-        else if (shape.bottom() >= prevY + height - 1e-4f)
-            ceiling = std::min(ceiling, shape.bottom());
-    });
+    ForEachBlockerNear(xz, radius,
+                       [&](const CollisionShape& shape)
+                       {
+                           if (!CircleOverlapsShape(xz, radius, shape))
+                           {
+                               return;
+                           }
+                           const float top = TopFor(shape, xz);
+                           if (top <= prevY + step + 1e-4f)
+                           {
+                               if (top > floor)
+                               {
+                                   floorSlope = Walkable(shape) ? shape.Slope() : 0.0f;
+                               }
+                               floor = std::max(floor, top);
+                           }
+                           else if (shape.Bottom() >= prevY + height - 1e-4f)
+                           {
+                               ceiling = std::min(ceiling, shape.Bottom());
+                           }
+                       });
     // Driving down a slope or off a low step keeps us on the ground rather
     // than launching us into a short fall. Onto a ramp, the drop can also be
     // the height its slope gains across the hull (leaving a platform for it).
     if (wasGrounded && tank.velocity.y <= 0.0f && y > floor && floor >= prevY - step - radius * floorSlope - 1e-4f)
+    {
         y = floor;
+    }
 
-    if (y + height > ceiling) {
+    if (y + height > ceiling)
+    {
         y = ceiling - height;
         tank.velocity.y = std::min(tank.velocity.y, 0.0f);
     }
-    if (y <= floor) {
+    if (y <= floor)
+    {
         y = floor;
         tank.velocity.y = 0.0f;
         tank.grounded = true;
-    } else {
+    }
+    else
+    {
         tank.grounded = false;
     }
     tank.position.y = y;
@@ -1232,32 +1614,44 @@ void World::moveTank(Tank& tank, float dt) const
 // Weapons
 // ---------------------------------------------------------------------------
 
-std::uint32_t World::findLockTarget(const Tank& shooter, const WeaponDef& weapon) const
+std::uint32_t World::FindLockTarget(const Tank& shooter, const WeaponDef& weapon) const
 {
-    if (weapon.lock == LockMode::None || shooter.jammed)
+    if (weapon.lock == LockMode::NONE || shooter.jammed)
+    {
         return 0;
-    const glm::vec3 origin = shooter.muzzle();
-    const glm::vec3 aim = shooter.aimDirection();
+    }
+    const glm::vec3 origin = shooter.Muzzle();
+    const glm::vec3 aim = shooter.AimDirection();
     const float cone = glm::radians(weapon.lockCone);
     std::uint32_t best = 0;
     float bestScore = std::numeric_limits<float>::max();
-    for (const Tank& t : m_tanks) {
-        if (!t.alive || !isEnemy(shooter.team, shooter.id, t.team, t.id))
+    for (const Tank& t : m_tanks)
+    {
+        if (!t.alive || !IsEnemy(shooter.team, shooter.id, t.team, t.id))
+        {
             continue;
-        const bool marked = t.markedTimer > 0.0f &&
-                            (m_rules.teams <= 1 ? t.markedBy == shooter.id : t.markedByTeam == shooter.team);
-        if (weapon.lock == LockMode::Designated && !marked)
+        }
+        const bool marked =
+            t.markedTimer > 0.0f && (m_rules.teams <= 1 ? t.markedBy == shooter.id : t.markedByTeam == shooter.team);
+        if (weapon.lock == LockMode::DESIGNATED && !marked)
+        {
             continue;
-        const glm::vec3 to = t.hitbox().center() - origin;
+        }
+        const glm::vec3 to = t.Hitbox().Center() - origin;
         const float dist = glm::length(to);
         if (dist > weapon.lockRange || dist < 1e-3f)
+        {
             continue;
+        }
         // A designated target can be locked from any bearing; others must be in the cone.
         const float angle = std::acos(std::clamp(glm::dot(to / dist, aim), -1.0f, 1.0f));
-        if ((!marked && angle > cone) || !lineOfSight(origin, t.hitbox().center()))
+        if ((!marked && angle > cone) || !LineOfSight(origin, t.Hitbox().Center()))
+        {
             continue;
+        }
         const float score = angle - (marked ? 10.0f : 0.0f); // marked targets first
-        if (score < bestScore) {
+        if (score < bestScore)
+        {
             bestScore = score;
             best = t.id;
         }
@@ -1265,29 +1659,33 @@ std::uint32_t World::findLockTarget(const Tank& shooter, const WeaponDef& weapon
     return best;
 }
 
-void World::fireWeapon(Tank& tank, int slot, const TankInput& input)
+void World::FireWeapon(Tank& tank, int slot, const TankInput& input)
 {
     const WeaponDef& w = *tank.weapons[slot];
-    const float damageScale = tank.effectOn(AccessoryEffect::Zoom) ? tank.active->damageMultiplier : 1.0f;
-    const glm::vec3 muzzle = tank.muzzle();
-    const glm::vec3 aim = tank.aimDirection();
-    const std::uint32_t rewind = std::min(input.rewindTicks, kMaxRewindTicks);
+    const float damageScale = tank.EffectOn(AccessoryEffect::ZOOM) ? tank.active->damageMultiplier : 1.0f;
+    const glm::vec3 muzzle = tank.Muzzle();
+    const glm::vec3 aim = tank.AimDirection();
+    const std::uint32_t rewind = std::min(input.rewindTicks, MAX_REWIND_TICKS);
 
-    SimEvent shot{SimEvent::Type::ShotFired, tank.id, 0, static_cast<std::size_t>(slot), 0.0f, muzzle};
+    SimEvent shot{SimEvent::Type::SHOT_FIRED, tank.id, 0, static_cast<std::size_t>(slot), 0.0f, muzzle};
     shot.weapon = w.index;
     m_events.push_back(shot);
 
-    switch (w.type) {
-    case WeaponType::Projectile: {
-        const std::uint32_t lock = findLockTarget(tank, w);
+    switch (w.type)
+    {
+    case WeaponType::PROJECTILE:
+    {
+        const std::uint32_t lock = FindLockTarget(tank, w);
         // Basis for spread around the aim direction.
         const glm::vec3 right = glm::normalize(glm::cross(aim, glm::vec3(0, 1, 0)));
         const glm::vec3 up = glm::cross(right, aim);
-        for (int i = 0; i < w.pellets; ++i) {
+        for (int i = 0; i < w.pellets; ++i)
+        {
             glm::vec3 dir = aim;
-            if (w.spread > 0.0f) {
-                const float angle = std::tan(glm::radians(w.spread)) * std::sqrt(random01());
-                const float around = glm::two_pi<float>() * random01();
+            if (w.spread > 0.0f)
+            {
+                const float angle = std::tan(glm::radians(w.spread)) * std::sqrt(Random01());
+                const float around = glm::two_pi<float>() * Random01();
                 dir = glm::normalize(aim + right * (angle * std::cos(around)) + up * (angle * std::sin(around)));
             }
             Projectile p;
@@ -1307,58 +1705,77 @@ void World::fireWeapon(Tank& tank, int slot, const TankInput& input)
         }
         break;
     }
-    case WeaponType::Hitscan: {
-        const RayHit hit = castRay(muzzle, aim, w.range, tank.id, rewind);
+    case WeaponType::HITSCAN:
+    {
+        const RayHit hit = CastRay(muzzle, aim, w.range, tank.id, rewind);
         const glm::vec3 end = muzzle + aim * hit.distance;
-        SimEvent beam{SimEvent::Type::Beam, tank.id, 0, static_cast<std::size_t>(slot), 0.0f, muzzle};
+        SimEvent beam{SimEvent::Type::BEAM, tank.id, 0, static_cast<std::size_t>(slot), 0.0f, muzzle};
         beam.end = end;
         beam.weapon = w.index;
         m_events.push_back(beam);
 
-        if (hit.kind == RayHit::Kind::Tank) {
+        if (hit.kind == RayHit::Kind::TANK)
+        {
             Tank& target = m_tanks[hit.index];
-            const bool enemy = isEnemy(tank.team, tank.id, target.team, target.id);
-            if (w.designate > 0.0f && enemy) {
+            const bool enemy = IsEnemy(tank.team, tank.id, target.team, target.id);
+            if (w.designate > 0.0f && enemy)
+            {
                 target.markedTimer = w.designate;
                 target.markedByTeam = tank.team;
                 target.markedBy = tank.id;
-                m_events.push_back({SimEvent::Type::TankMarked, target.id, tank.id, 0, w.designate, end});
+                m_events.push_back({SimEvent::Type::TANK_MARKED, target.id, tank.id, 0, w.designate, end});
             }
             if (w.heal > 0.0f && !enemy)
-                heal(target, w.heal, tank.id);
+            {
+                Heal(target, w.heal, tank.id);
+            }
             if (w.damage > 0.0f)
-                applyDamage(target, w.damage * damageScale, tank.id, tank.team, muzzle);
-        } else if (hit.kind == RayHit::Kind::Target && w.damage > 0.0f) {
-            damageTarget(hit.index, w.damage * damageScale, tank.id, end);
-        } else if (hit.kind == RayHit::Kind::Drone && w.damage > 0.0f) {
-            damageDrone(hit.index, w.damage * damageScale, tank.id, tank.team);
+            {
+                ApplyDamage(target, w.damage * damageScale, tank.id, tank.team, muzzle);
+            }
+        }
+        else if (hit.kind == RayHit::Kind::TARGET && w.damage > 0.0f)
+        {
+            DamageTarget(hit.index, w.damage * damageScale, tank.id, end);
+        }
+        else if (hit.kind == RayHit::Kind::DRONE && w.damage > 0.0f)
+        {
+            DamageDrone(hit.index, w.damage * damageScale, tank.id, tank.team);
         }
         break;
     }
-    case WeaponType::Area: {
-        SimEvent area{SimEvent::Type::AreaEffect, tank.id, 0, 0, w.areaRadius, tank.position};
+    case WeaponType::AREA:
+    {
+        SimEvent area{SimEvent::Type::AREA_EFFECT, tank.id, 0, 0, w.areaRadius, tank.position};
         area.weapon = w.index;
         m_events.push_back(area);
-        for (Tank& t : m_tanks) {
-            if (!t.alive || isEnemy(tank.team, tank.id, t.team, t.id))
+        for (Tank& t : m_tanks)
+        {
+            if (!t.alive || IsEnemy(tank.team, tank.id, t.team, t.id))
+            {
                 continue; // self and allies only
+            }
             if (glm::distance(t.position, tank.position) <= w.areaRadius)
-                heal(t, w.heal, tank.id);
+            {
+                Heal(t, w.heal, tank.id);
+            }
         }
         break;
     }
-    case WeaponType::Shield:
-        break; // handled in advanceTank
+    case WeaponType::SHIELD:
+        break; // handled in AdvanceTank
     }
 }
 
-void World::deployDrone(Tank& tank)
+void World::DeployDrone(Tank& tank)
 {
     const AccessoryDef& a = *tank.active;
     // One drone per tank: a new deployment replaces the old one.
-    for (std::size_t i = 0; i < m_drones.size(); ++i) {
-        if (m_drones[i].owner == tank.id) {
-            m_events.push_back({SimEvent::Type::DroneDestroyed, tank.id, 0, 0, 0.0f, m_drones[i].position});
+    for (std::size_t i = 0; i < m_drones.size(); ++i)
+    {
+        if (m_drones[i].owner == tank.id)
+        {
+            m_events.push_back({SimEvent::Type::DRONE_DESTROYED, tank.id, 0, 0, 0.0f, m_drones[i].position});
             m_drones.erase(m_drones.begin() + static_cast<std::ptrdiff_t>(i));
             break;
         }
@@ -1368,8 +1785,8 @@ void World::deployDrone(Tank& tank)
     d.owner = tank.id;
     d.team = tank.team;
     d.def = &a;
-    d.weapon = m_defs.findWeapon(a.weapon);
-    d.position = tank.position + rotateY({0.0f, 0.0f, -(tank.chassis->hitbox.z * 0.5f + 1.5f)}, tank.hullYaw);
+    d.weapon = m_defs.FindWeapon(a.weapon);
+    d.position = tank.position + RotateY({0.0f, 0.0f, -(tank.chassis->hitbox.z * 0.5f + 1.5f)}, tank.hullYaw);
     const glm::vec2 limit = m_map.size * 0.5f - glm::vec2(1.0f);
     d.position.x = std::clamp(d.position.x, -limit.x, limit.x);
     d.position.z = std::clamp(d.position.z, -limit.y, limit.y);
@@ -1377,39 +1794,47 @@ void World::deployDrone(Tank& tank)
     d.hitPoints = a.hitPoints;
     d.timeLeft = a.lifetime;
     m_drones.push_back(d);
-    m_events.push_back({SimEvent::Type::DroneDeployed, tank.id, 0, 0, 0.0f, d.position});
+    m_events.push_back({SimEvent::Type::DRONE_DEPLOYED, tank.id, 0, 0, 0.0f, d.position});
 }
 
-void World::stepDrones(float dt)
+void World::StepDrones(float dt)
 {
-    for (std::size_t i = 0; i < m_drones.size();) {
+    for (std::size_t i = 0; i < m_drones.size();)
+    {
         Drone& d = m_drones[i];
         d.timeLeft -= dt;
-        if (d.timeLeft <= 0.0f || !d.weapon) {
-            m_events.push_back({SimEvent::Type::DroneDestroyed, d.owner, 0, 0, 0.0f, d.position});
+        if (d.timeLeft <= 0.0f || !d.weapon)
+        {
+            m_events.push_back({SimEvent::Type::DRONE_DESTROYED, d.owner, 0, 0, 0.0f, d.position});
             m_drones.erase(m_drones.begin() + static_cast<std::ptrdiff_t>(i));
             continue;
         }
         d.cooldown = std::max(0.0f, d.cooldown - dt);
 
-        const glm::vec3 eye = d.position + glm::vec3(0.0f, kDroneMuzzleHeight, 0.0f);
+        const glm::vec3 eye = d.position + glm::vec3(0.0f, DRONE_MUZZLE_HEIGHT, 0.0f);
         const Tank* target = nullptr;
         float best = d.def->range;
-        for (const Tank& t : m_tanks) {
-            if (!t.alive || !isEnemy(d.team, d.owner, t.team, t.id))
+        for (const Tank& t : m_tanks)
+        {
+            if (!t.alive || !IsEnemy(d.team, d.owner, t.team, t.id))
+            {
                 continue;
-            const float dist = glm::distance(eye, t.hitbox().center());
-            if (dist < best && lineOfSight(eye, t.hitbox().center())) {
+            }
+            const float dist = glm::distance(eye, t.Hitbox().Center());
+            if (dist < best && LineOfSight(eye, t.Hitbox().Center()))
+            {
                 best = dist;
                 target = &t;
             }
         }
-        if (target) {
-            const glm::vec3 to = target->hitbox().center() - eye;
+        if (target)
+        {
+            const glm::vec3 to = target->Hitbox().Center() - eye;
             d.aimYaw = std::atan2(to.x, to.z);
-            if (d.cooldown <= 0.0f) {
-                const glm::vec3 muzzle = d.muzzle();
-                const glm::vec3 dir = glm::normalize(target->hitbox().center() - muzzle);
+            if (d.cooldown <= 0.0f)
+            {
+                const glm::vec3 muzzle = d.Muzzle();
+                const glm::vec3 dir = glm::normalize(target->Hitbox().Center() - muzzle);
                 Projectile p;
                 p.id = m_nextProjectileId++;
                 p.owner = d.owner;
@@ -1423,7 +1848,7 @@ void World::stepDrones(float dt)
                 p.radius = d.weapon->radius;
                 m_projectiles.push_back(p);
                 d.cooldown = d.weapon->cooldown * 2.0f; // drones fire at half rate
-                SimEvent shot{SimEvent::Type::ShotFired, 0, d.id, 0, 0.0f, muzzle};
+                SimEvent shot{SimEvent::Type::SHOT_FIRED, 0, d.id, 0, 0.0f, muzzle};
                 shot.weapon = d.weapon->index;
                 m_events.push_back(shot);
             }
@@ -1432,79 +1857,111 @@ void World::stepDrones(float dt)
     }
 }
 
-void World::recordHitboxHistory()
+void World::RecordHitboxHistory()
 {
     std::vector<HitboxRecord> records;
     records.reserve(m_tanks.size());
     for (const Tank& t : m_tanks)
-        records.push_back({t.id, t.hitbox(), t.alive});
+    {
+        records.push_back({t.id, t.Hitbox(), t.alive});
+    }
     m_hitboxHistory.emplace_back(m_tick, std::move(records));
-    if (m_hitboxHistory.size() > kMaxRewindTicks + 4)
+    if (m_hitboxHistory.size() > MAX_REWIND_TICKS + 4)
+    {
         m_hitboxHistory.erase(m_hitboxHistory.begin());
+    }
 }
 
-const std::vector<World::HitboxRecord>* World::rewoundHitboxes(std::uint32_t rewindTicks) const
+const std::vector<World::HitboxRecord>* World::RewoundHitboxes(std::uint32_t rewindTicks) const
 {
     if (rewindTicks == 0 || m_tick < rewindTicks)
+    {
         return nullptr;
+    }
     const std::uint64_t wanted = m_tick - rewindTicks;
     for (const auto& [tick, records] : m_hitboxHistory)
+    {
         if (tick == wanted)
+        {
             return &records;
+        }
+    }
     return nullptr;
 }
 
-World::RayHit World::castRay(const glm::vec3& origin, const glm::vec3& dir, float maxDistance,
-                             std::uint32_t ignoreTank, std::uint32_t rewindTicks) const
+World::RayHit World::CastRay(const glm::vec3& origin, const glm::vec3& dir, float maxDistance, std::uint32_t ignoreTank,
+                             std::uint32_t rewindTicks) const
 {
     RayHit hit;
     hit.distance = maxDistance;
     const glm::vec3 end = origin + dir * maxDistance;
     float best = 1.0f;
-    if (end.y < 0.0f && origin.y >= 0.0f) {
+    if (end.y < 0.0f && origin.y >= 0.0f)
+    {
         best = origin.y / (origin.y - end.y);
-        hit.kind = RayHit::Kind::Ground;
+        hit.kind = RayHit::Kind::GROUND;
     }
-    forEachSolidAlong(origin, end, 0.0f, [&](const Solid& s) {
-        if (const auto h = sweepSphereShape(origin, end, 0.0f, s.shape); h && h->t < best) {
-            best = h->t;
-            hit.kind = RayHit::Kind::Solid;
-        }
-    });
-    for (std::size_t i = 0; i < m_targets.size(); ++i) {
+    ForEachSolidAlong(origin, end, 0.0f,
+                      [&](const Solid& s)
+                      {
+                          if (const auto h = SweepSphereShape(origin, end, 0.0f, s.shape); h && h->t < best)
+                          {
+                              best = h->t;
+                              hit.kind = RayHit::Kind::SOLID;
+                          }
+                      });
+    for (std::size_t i = 0; i < m_targets.size(); ++i)
+    {
         if (!m_targets[i].alive)
+        {
             continue;
-        if (const auto t = sweepSphereBox(origin, end, 0.0f, m_targets[i].box); t && *t < best) {
+        }
+        if (const auto t = SweepSphereBox(origin, end, 0.0f, m_targets[i].box); t && *t < best)
+        {
             best = *t;
-            hit.kind = RayHit::Kind::Target;
+            hit.kind = RayHit::Kind::TARGET;
             hit.index = i;
         }
     }
-    for (std::size_t i = 0; i < m_drones.size(); ++i) {
+    for (std::size_t i = 0; i < m_drones.size(); ++i)
+    {
         if (m_drones[i].owner == ignoreTank)
+        {
             continue;
-        if (const auto t = sweepSphereBox(origin, end, 0.0f, m_drones[i].hitbox()); t && *t < best) {
+        }
+        if (const auto t = SweepSphereBox(origin, end, 0.0f, m_drones[i].Hitbox()); t && *t < best)
+        {
             best = *t;
-            hit.kind = RayHit::Kind::Drone;
+            hit.kind = RayHit::Kind::DRONE;
             hit.index = i;
         }
     }
-    const auto* rewound = rewoundHitboxes(rewindTicks);
-    for (std::size_t i = 0; i < m_tanks.size(); ++i) {
+    const auto* rewound = RewoundHitboxes(rewindTicks);
+    for (std::size_t i = 0; i < m_tanks.size(); ++i)
+    {
         const Tank& t = m_tanks[i];
         if (!t.alive || t.id == ignoreTank)
+        {
             continue;
-        CollisionBox box = t.hitbox();
-        if (rewound) {
+        }
+        CollisionBox box = t.Hitbox();
+        if (rewound)
+        {
             const auto it = std::find_if(rewound->begin(), rewound->end(),
-                                         [&](const HitboxRecord& r) { return r.id == t.id; });
+                                         [&](const HitboxRecord& r)
+                                         {
+                                             return r.id == t.id;
+                                         });
             if (it == rewound->end() || !it->alive)
+            {
                 continue;
+            }
             box = it->box;
         }
-        if (const auto tHit = sweepSphereBox(origin, end, 0.0f, box); tHit && *tHit < best) {
+        if (const auto tHit = SweepSphereBox(origin, end, 0.0f, box); tHit && *tHit < best)
+        {
             best = *tHit;
-            hit.kind = RayHit::Kind::Tank;
+            hit.kind = RayHit::Kind::TANK;
             hit.index = i;
         }
     }
@@ -1512,24 +1969,31 @@ World::RayHit World::castRay(const glm::vec3& origin, const glm::vec3& dir, floa
     return hit;
 }
 
-void World::stepProjectiles(float dt)
+void World::StepProjectiles(float dt)
 {
     const float gravity = m_defs.movement.gravity;
-    for (std::size_t i = 0; i < m_projectiles.size();) {
+    for (std::size_t i = 0; i < m_projectiles.size();)
+    {
         Projectile& p = m_projectiles[i];
         const WeaponDef* w = p.weapon;
 
         // Flight: gravity for lobbed shots, steering for homing ones.
         if (w && w->gravity > 0.0f)
+        {
             p.velocity.y -= gravity * w->gravity * dt;
-        if (p.homingTarget != 0 && w) {
-            const Tank* target = findTank(p.homingTarget);
-            if (!target || !target->alive) {
+        }
+        if (p.homingTarget != 0 && w)
+        {
+            const Tank* target = FindTank(p.homingTarget);
+            if (!target || !target->alive)
+            {
                 p.homingTarget = 0;
-            } else {
+            }
+            else
+            {
                 const float speed = glm::length(p.velocity);
-                const glm::vec3 desired = glm::normalize(target->hitbox().center() - p.position);
-                p.velocity = turnTowards(p.velocity / speed, desired, glm::radians(w->homing) * dt) * speed;
+                const glm::vec3 desired = glm::normalize(target->Hitbox().Center() - p.position);
+                p.velocity = TurnTowards(p.velocity / speed, desired, glm::radians(w->homing) * dt) * speed;
             }
         }
 
@@ -1538,206 +2002,295 @@ void World::stepProjectiles(float dt)
 
         // Find the earliest hit along this tick's path.
         float bestT = std::numeric_limits<float>::max();
-        enum class HitKind { None, Ground, Solid, Target, Tank, Drone } kind = HitKind::None;
+        enum class HitKind
+        {
+            NONE,
+            GROUND,
+            SOLID,
+            TARGET,
+            TANK,
+            DRONE
+        } kind = HitKind::NONE;
         std::size_t hitIndex = 0;
 
-        if (to.y < 0.0f && from.y >= 0.0f) {
+        if (to.y < 0.0f && from.y >= 0.0f)
+        {
             bestT = from.y / (from.y - to.y);
-            kind = HitKind::Ground;
+            kind = HitKind::GROUND;
         }
-        forEachSolidAlong(from, to, p.radius, [&](const Solid& s) {
-            if (const auto h = sweepSphereShape(from, to, p.radius, s.shape); h && h->t < bestT) {
-                bestT = h->t;
-                kind = HitKind::Solid;
-            }
-        });
-        for (std::size_t ti = 0; ti < m_targets.size(); ++ti) {
+        ForEachSolidAlong(from, to, p.radius,
+                          [&](const Solid& s)
+                          {
+                              if (const auto h = SweepSphereShape(from, to, p.radius, s.shape); h && h->t < bestT)
+                              {
+                                  bestT = h->t;
+                                  kind = HitKind::SOLID;
+                              }
+                          });
+        for (std::size_t ti = 0; ti < m_targets.size(); ++ti)
+        {
             if (!m_targets[ti].alive)
+            {
                 continue;
-            if (const auto t = sweepSphereBox(from, to, p.radius, m_targets[ti].box); t && *t < bestT) {
+            }
+            if (const auto t = SweepSphereBox(from, to, p.radius, m_targets[ti].box); t && *t < bestT)
+            {
                 bestT = *t;
-                kind = HitKind::Target;
+                kind = HitKind::TARGET;
                 hitIndex = ti;
             }
         }
-        for (std::size_t di = 0; di < m_drones.size(); ++di) {
+        for (std::size_t di = 0; di < m_drones.size(); ++di)
+        {
             if (m_drones[di].owner == p.owner)
+            {
                 continue;
-            if (const auto t = sweepSphereBox(from, to, p.radius, m_drones[di].hitbox()); t && *t < bestT) {
+            }
+            if (const auto t = SweepSphereBox(from, to, p.radius, m_drones[di].Hitbox()); t && *t < bestT)
+            {
                 bestT = *t;
-                kind = HitKind::Drone;
+                kind = HitKind::DRONE;
                 hitIndex = di;
             }
         }
         // Tanks: test against where the shooter saw them (lag compensation).
-        const auto* rewound = rewoundHitboxes(p.rewindTicks);
-        for (std::size_t ti = 0; ti < m_tanks.size(); ++ti) {
+        const auto* rewound = RewoundHitboxes(p.rewindTicks);
+        for (std::size_t ti = 0; ti < m_tanks.size(); ++ti)
+        {
             const Tank& t = m_tanks[ti];
             if (!t.alive || t.id == p.owner)
+            {
                 continue;
-            CollisionBox box = t.hitbox();
-            if (rewound) {
+            }
+            CollisionBox box = t.Hitbox();
+            if (rewound)
+            {
                 const auto it = std::find_if(rewound->begin(), rewound->end(),
-                                             [&](const HitboxRecord& r) { return r.id == t.id; });
+                                             [&](const HitboxRecord& r)
+                                             {
+                                                 return r.id == t.id;
+                                             });
                 if (it == rewound->end() || !it->alive)
+                {
                     continue; // wasn't there (or was dead) when the shot was aimed
+                }
                 box = it->box;
             }
-            if (const auto hit = sweepSphereBox(from, to, p.radius, box); hit && *hit < bestT) {
+            if (const auto hit = SweepSphereBox(from, to, p.radius, box); hit && *hit < bestT)
+            {
                 bestT = *hit;
-                kind = HitKind::Tank;
+                kind = HitKind::TANK;
                 hitIndex = ti;
             }
         }
 
-        if (kind != HitKind::None) {
+        if (kind != HitKind::NONE)
+        {
             const Projectile shot = p; // p is invalidated by the erase below
             m_projectiles.erase(m_projectiles.begin() + static_cast<std::ptrdiff_t>(i));
             const glm::vec3 impact = from + (to - from) * bestT;
-            SimEvent hitEvent{SimEvent::Type::ProjectileHit, shot.owner, 0, 0, 0.0f, impact};
-            hitEvent.weapon = w ? w->index : SimEvent::kNoWeapon;
+            SimEvent hitEvent{SimEvent::Type::PROJECTILE_HIT, shot.owner, 0, 0, 0.0f, impact};
+            hitEvent.weapon = w ? w->index : SimEvent::NO_WEAPON;
             m_events.push_back(hitEvent);
 
             std::uint32_t directTank = 0;
-            if (kind == HitKind::Target && shot.damage > 0.0f) {
-                damageTarget(hitIndex, shot.damage, shot.owner, impact);
-            } else if (kind == HitKind::Tank) {
+            if (kind == HitKind::TARGET && shot.damage > 0.0f)
+            {
+                DamageTarget(hitIndex, shot.damage, shot.owner, impact);
+            }
+            else if (kind == HitKind::TANK)
+            {
                 directTank = m_tanks[hitIndex].id;
                 if (shot.damage > 0.0f)
-                    applyDamage(m_tanks[hitIndex], shot.damage, shot.owner, shot.team, from);
-            } else if (kind == HitKind::Drone && shot.damage > 0.0f) {
-                damageDrone(hitIndex, shot.damage, shot.owner, shot.team);
+                {
+                    ApplyDamage(m_tanks[hitIndex], shot.damage, shot.owner, shot.team, from);
+                }
+            }
+            else if (kind == HitKind::DRONE && shot.damage > 0.0f)
+            {
+                DamageDrone(hitIndex, shot.damage, shot.owner, shot.team);
             }
             if (w && w->splashRadius > 0.0f)
-                explode(impact - glm::normalize(shot.velocity) * 0.05f, w->splashRadius, shot.splashDamage, shot.owner,
+            {
+                Explode(impact - glm::normalize(shot.velocity) * 0.05f, w->splashRadius, shot.splashDamage, shot.owner,
                         shot.team, w, directTank);
+            }
             continue;
         }
 
         p.position = to;
         p.timeLeft -= dt;
-        if (p.timeLeft <= 0.0f) {
+        if (p.timeLeft <= 0.0f)
+        {
             const Projectile shot = p;
             m_projectiles.erase(m_projectiles.begin() + static_cast<std::ptrdiff_t>(i));
             if (w && w->explodeOnExpire && w->splashRadius > 0.0f)
-                explode(shot.position, w->splashRadius, shot.splashDamage, shot.owner, shot.team, w, 0);
+            {
+                Explode(shot.position, w->splashRadius, shot.splashDamage, shot.owner, shot.team, w, 0);
+            }
             continue;
         }
         ++i;
     }
 }
 
-bool World::lineOfSight(const glm::vec3& a, const glm::vec3& b) const
+bool World::LineOfSight(const glm::vec3& a, const glm::vec3& b) const
 {
-    return lineOfSight(a, b, nullptr);
+    return LineOfSight(a, b, nullptr);
 }
 
-bool World::lineOfSight(const glm::vec3& a, const glm::vec3& b, CollisionShape* blocker) const
+bool World::LineOfSight(const glm::vec3& a, const glm::vec3& b, CollisionShape* blocker) const
 {
     bool clear = true;
-    forEachBlockerAlong(a, b, 0.0f, [&](const CollisionShape& shape) {
-        if (clear)
-            if (const auto h = sweepSphereShape(a, b, 0.0f, shape); h && h->t < 0.98f) {
-                clear = false;
-                if (blocker)
-                    *blocker = shape;
-            }
-    });
+    ForEachBlockerAlong(a, b, 0.0f,
+                        [&](const CollisionShape& shape)
+                        {
+                            if (clear)
+                            {
+                                if (const auto h = SweepSphereShape(a, b, 0.0f, shape); h && h->t < 0.98f)
+                                {
+                                    clear = false;
+                                    if (blocker)
+                                    {
+                                        *blocker = shape;
+                                    }
+                                }
+                            }
+                        });
     return clear;
 }
 
-void World::explode(const glm::vec3& center, float radius, float damage, std::uint32_t owner, int team,
+void World::Explode(const glm::vec3& center, float radius, float damage, std::uint32_t owner, int team,
                     const WeaponDef* weapon, std::uint32_t excludeTank)
 {
-    SimEvent ev{SimEvent::Type::Explosion, owner, 0, 0, radius, center};
-    ev.weapon = weapon ? weapon->index : SimEvent::kNoWeapon;
+    SimEvent ev{SimEvent::Type::EXPLOSION, owner, 0, 0, radius, center};
+    ev.weapon = weapon ? weapon->index : SimEvent::NO_WEAPON;
     m_events.push_back(ev);
     if (damage <= 0.0f)
+    {
         return;
+    }
 
     // Linear falloff from the closest point of each box; walls block the blast.
-    auto falloff = [&](const CollisionBox& box) -> float {
-        const glm::vec3 closest = closestPointOnBox(box, center);
+    auto falloff = [&](const CollisionBox& box) -> float
+    {
+        const glm::vec3 closest = ClosestPointOnBox(box, center);
         const float d = glm::distance(center, closest);
         if (d >= radius)
+        {
             return 0.0f;
+        }
         // Aim the line of sight slightly into the box so its own surface doesn't block.
-        const glm::vec3 probe = glm::mix(closest, box.center(), 0.05f);
-        if (!lineOfSight(center, probe))
+        const glm::vec3 probe = glm::mix(closest, box.Center(), 0.05f);
+        if (!LineOfSight(center, probe))
+        {
             return 0.0f;
+        }
         return damage * (1.0f - d / radius);
     };
 
-    for (Tank& t : m_tanks) {
+    for (Tank& t : m_tanks)
+    {
         if (!t.alive || t.id == excludeTank)
+        {
             continue;
-        if (const float amount = falloff(t.hitbox()); amount > 0.0f)
-            applyDamage(t, amount, owner, team, center);
-    }
-    for (std::size_t i = 0; i < m_targets.size(); ++i) {
-        if (!m_targets[i].alive)
-            continue;
-        // A target's own box would block the probe; test against other blockers only.
-        const glm::vec3 closest = closestPointOnBox(m_targets[i].box, center);
-        const float d = glm::distance(center, closest);
-        if (d < radius)
-            damageTarget(i, damage * (1.0f - d / radius), owner, closest);
-    }
-    for (std::size_t i = 0; i < m_drones.size();) {
-        const float amount = falloff(m_drones[i].hitbox());
-        const std::size_t before = m_drones.size();
-        if (amount > 0.0f)
-            damageDrone(i, amount, owner, team);
-        if (m_drones.size() == before)
-            ++i;
-    }
-}
-
-void World::applyDamage(Tank& victim, float amount, std::uint32_t owner, int team, const glm::vec3& source)
-{
-    if (!victim.alive || !canDamage(owner, team, victim))
-        return;
-
-    // Shield Projector: a bubble that stops everything.
-    bool blocked = victim.effectOn(AccessoryEffect::Shield);
-    // Directional Shield: stops damage arriving within its frontal arc.
-    if (!blocked && victim.shieldUp) {
-        const WeaponDef* shield = nullptr;
-        for (const WeaponDef* w : victim.weapons)
-            if (w && w->type == WeaponType::Shield)
-                shield = w;
-        glm::vec3 toSource = source - victim.turretPivot();
-        toSource.y = 0.0f;
-        if (shield && glm::dot(toSource, toSource) > 1e-6f) {
-            const float cosHalfArc = std::cos(glm::radians(shield->arc * 0.5f));
-            blocked = glm::dot(glm::normalize(toSource), forwardFromYaw(victim.aimYaw)) >= cosHalfArc;
+        }
+        if (const float amount = falloff(t.Hitbox()); amount > 0.0f)
+        {
+            ApplyDamage(t, amount, owner, team, center);
         }
     }
-    if (blocked) {
-        m_events.push_back({SimEvent::Type::ShieldBlocked, victim.id, owner, 0, amount, victim.turretPivot()});
+    for (std::size_t i = 0; i < m_targets.size(); ++i)
+    {
+        if (!m_targets[i].alive)
+        {
+            continue;
+        }
+        // A target's own box would block the probe; test against other blockers only.
+        const glm::vec3 closest = ClosestPointOnBox(m_targets[i].box, center);
+        const float d = glm::distance(center, closest);
+        if (d < radius)
+        {
+            DamageTarget(i, damage * (1.0f - d / radius), owner, closest);
+        }
+    }
+    for (std::size_t i = 0; i < m_drones.size();)
+    {
+        const float amount = falloff(m_drones[i].Hitbox());
+        const std::size_t before = m_drones.size();
+        if (amount > 0.0f)
+        {
+            DamageDrone(i, amount, owner, team);
+        }
+        if (m_drones.size() == before)
+        {
+            ++i;
+        }
+    }
+}
+
+void World::ApplyDamage(Tank& victim, float amount, std::uint32_t owner, int team, const glm::vec3& source)
+{
+    if (!victim.alive || !CanDamage(owner, team, victim))
+    {
         return;
     }
 
-    if (m_scripts && m_scripts->hooks(ScriptHook::Damage)) {
-        amount = m_scripts->damage(victim.id, owner, amount);
+    // Shield Projector: a bubble that stops everything.
+    bool blocked = victim.EffectOn(AccessoryEffect::SHIELD);
+    // Directional Shield: stops damage arriving within its frontal arc.
+    if (!blocked && victim.shieldUp)
+    {
+        const WeaponDef* shield = nullptr;
+        for (const WeaponDef* w : victim.weapons)
+        {
+            if (w && w->type == WeaponType::SHIELD)
+            {
+                shield = w;
+            }
+        }
+        glm::vec3 toSource = source - victim.TurretPivot();
+        toSource.y = 0.0f;
+        if (shield && glm::dot(toSource, toSource) > 1e-6f)
+        {
+            const float cosHalfArc = std::cos(glm::radians(shield->arc * 0.5f));
+            blocked = glm::dot(glm::normalize(toSource), ForwardFromYaw(victim.aimYaw)) >= cosHalfArc;
+        }
+    }
+    if (blocked)
+    {
+        m_events.push_back({SimEvent::Type::SHIELD_BLOCKED, victim.id, owner, 0, amount, victim.TurretPivot()});
+        return;
+    }
+
+    if (m_scripts && m_scripts->Hooks(ScriptHook::DAMAGE))
+    {
+        amount = m_scripts->Damage(victim.id, owner, amount);
         if (!victim.alive || amount <= 0.0f)
+        {
             return; // cancelled, or the hook's actions finished it
+        }
     }
     victim.hitPoints -= amount;
-    victim.refitLock = std::max(victim.refitLock, kRefitCombatSeconds);
-    if (owner != 0 && isEnemy(team, owner, victim.team, victim.id)) {
+    victim.refitLock = std::max(victim.refitLock, REFIT_COMBAT_SECONDS);
+    if (owner != 0 && IsEnemy(team, owner, victim.team, victim.id))
+    {
         victim.lastHitBy = owner;
-        victim.lastHitTimer = kEscapeSeconds;
+        victim.lastHitTimer = ESCAPE_SECONDS;
     }
-    m_events.push_back({SimEvent::Type::TankDamaged, victim.id, owner, 0, amount, victim.position});
-    if (m_scripts && m_scripts->wants(ScriptEvent::TankDamaged))
-        m_scripts->queue(ScriptEvent::TankDamaged,
-                         {script::Value::tank(victim.id), script::Value::tank(owner), script::Value::number(amount)});
+    m_events.push_back({SimEvent::Type::TANK_DAMAGED, victim.id, owner, 0, amount, victim.position});
+    if (m_scripts && m_scripts->Wants(ScriptEvent::TANK_DAMAGED))
+    {
+        m_scripts->Queue(ScriptEvent::TANK_DAMAGED,
+                         {script::Value::Tank(victim.id), script::Value::Tank(owner), script::Value::Number(amount)});
+    }
     if (victim.hitPoints <= 0.0f)
-        killTank(victim, owner);
+    {
+        KillTank(victim, owner);
+    }
 }
 
-void World::killTank(Tank& victim, std::uint32_t attacker)
+void World::KillTank(Tank& victim, std::uint32_t attacker)
 {
     victim.hitPoints = 0.0f;
     victim.alive = false;
@@ -1746,53 +2299,68 @@ void World::killTank(Tank& victim, std::uint32_t attacker)
     victim.markedTimer = 0.0f;
     victim.markedByTeam = -1;
     victim.respawnTimer = victim.chassis->respawnTime;
-    m_events.push_back({SimEvent::Type::TankDestroyed, victim.id, attacker, 0, 0.0f, victim.position});
-    if (m_scripts && m_scripts->wants(ScriptEvent::TankDestroyed))
-        m_scripts->queue(ScriptEvent::TankDestroyed, {script::Value::tank(victim.id), script::Value::tank(attacker)});
+    m_events.push_back({SimEvent::Type::TANK_DESTROYED, victim.id, attacker, 0, 0.0f, victim.position});
+    if (m_scripts && m_scripts->Wants(ScriptEvent::TANK_DESTROYED))
+    {
+        m_scripts->Queue(ScriptEvent::TANK_DESTROYED, {script::Value::Tank(victim.id), script::Value::Tank(attacker)});
+    }
 
     // Combat drops.
     const PickupRules& rules = m_defs.pickups;
-    auto scatter = [&] {
-        const float angle = glm::two_pi<float>() * random01();
+    auto scatter = [&]
+    {
+        const float angle = glm::two_pi<float>() * Random01();
         return victim.position + glm::vec3(std::sin(angle), 0.0f, std::cos(angle)) * 1.5f;
     };
-    if (random01() < rules.armorDropChance)
-        addPickup(PickupType::Armor, scatter(), rules.dropLifetime, -1);
-    if (random01() < rules.ammoDropChance)
-        addPickup(PickupType::Ammo, scatter(), rules.dropLifetime, -1);
-}
-
-void World::heal(Tank& tank, float amount, std::uint32_t healer)
-{
-    if (!tank.alive || tank.hitPoints >= tank.stats.maxHitPoints)
-        return;
-    const float before = tank.hitPoints;
-    tank.hitPoints = std::min(tank.stats.maxHitPoints, tank.hitPoints + amount);
-    m_events.push_back({SimEvent::Type::Healed, tank.id, healer, 0, tank.hitPoints - before, tank.position});
-}
-
-void World::damageTarget(std::size_t index, float amount, std::uint32_t owner, const glm::vec3& at)
-{
-    Target& t = m_targets[index];
-    if (!t.alive)
-        return;
-    t.hitPoints -= amount;
-    m_events.push_back({SimEvent::Type::TargetDamaged, 0, owner, index, amount, at});
-    if (t.hitPoints <= 0.0f) {
-        t.alive = false;
-        t.respawnTimer = t.respawnTime;
-        m_events.push_back({SimEvent::Type::TargetDestroyed, 0, owner, index, 0.0f, t.box.center()});
+    if (Random01() < rules.armorDropChance)
+    {
+        AddPickup(PickupType::ARMOR, scatter(), rules.dropLifetime, -1);
+    }
+    if (Random01() < rules.ammoDropChance)
+    {
+        AddPickup(PickupType::AMMO, scatter(), rules.dropLifetime, -1);
     }
 }
 
-void World::damageDrone(std::size_t index, float amount, std::uint32_t owner, int team)
+void World::Heal(Tank& tank, float amount, std::uint32_t healer)
+{
+    if (!tank.alive || tank.hitPoints >= tank.stats.maxHitPoints)
+    {
+        return;
+    }
+    const float before = tank.hitPoints;
+    tank.hitPoints = std::min(tank.stats.maxHitPoints, tank.hitPoints + amount);
+    m_events.push_back({SimEvent::Type::HEALED, tank.id, healer, 0, tank.hitPoints - before, tank.position});
+}
+
+void World::DamageTarget(std::size_t index, float amount, std::uint32_t owner, const glm::vec3& at)
+{
+    Target& t = m_targets[index];
+    if (!t.alive)
+    {
+        return;
+    }
+    t.hitPoints -= amount;
+    m_events.push_back({SimEvent::Type::TARGET_DAMAGED, 0, owner, index, amount, at});
+    if (t.hitPoints <= 0.0f)
+    {
+        t.alive = false;
+        t.respawnTimer = t.respawnTime;
+        m_events.push_back({SimEvent::Type::TARGET_DESTROYED, 0, owner, index, 0.0f, t.box.Center()});
+    }
+}
+
+void World::DamageDrone(std::size_t index, float amount, std::uint32_t owner, int team)
 {
     Drone& d = m_drones[index];
-    if (owner == d.owner || !(isEnemy(team, owner, d.team, d.owner) || m_rules.friendlyFire))
+    if (owner == d.owner || !(IsEnemy(team, owner, d.team, d.owner) || m_rules.friendlyFire))
+    {
         return;
+    }
     d.hitPoints -= amount;
-    if (d.hitPoints <= 0.0f) {
-        m_events.push_back({SimEvent::Type::DroneDestroyed, d.owner, owner, 0, 0.0f, d.position});
+    if (d.hitPoints <= 0.0f)
+    {
+        m_events.push_back({SimEvent::Type::DRONE_DESTROYED, d.owner, owner, 0, 0.0f, d.position});
         m_drones.erase(m_drones.begin() + static_cast<std::ptrdiff_t>(index));
     }
 }
@@ -1801,7 +2369,7 @@ void World::damageDrone(std::size_t index, float amount, std::uint32_t owner, in
 // Pickups and targets
 // ---------------------------------------------------------------------------
 
-void World::addPickup(PickupType type, const glm::vec3& position, float timeLeft, int spawner)
+void World::AddPickup(PickupType type, const glm::vec3& position, float timeLeft, int spawner)
 {
     Pickup p;
     p.id = m_nextPickupId++;
@@ -1812,20 +2380,26 @@ void World::addPickup(PickupType type, const glm::vec3& position, float timeLeft
     m_pickups.push_back(p);
 }
 
-bool World::collect(Tank& tank, PickupType type)
+bool World::Collect(Tank& tank, PickupType type)
 {
     const PickupRules& rules = m_defs.pickups;
-    if (type == PickupType::Armor) {
+    if (type == PickupType::ARMOR)
+    {
         if (tank.hitPoints >= tank.stats.maxHitPoints)
+        {
             return false;
+        }
         tank.hitPoints = std::min(tank.stats.maxHitPoints, tank.hitPoints + rules.armorAmount);
         return true;
     }
     bool useful = false;
-    for (int slot = 0; slot < kWeaponSlots; ++slot) {
+    for (int slot = 0; slot < WEAPON_SLOTS; ++slot)
+    {
         const int max = tank.stats.maxAmmo[slot];
         if (max <= 0 || tank.ammo[slot] >= max)
+        {
             continue;
+        }
         const int amount = std::max(1, static_cast<int>(std::ceil(max * rules.ammoAmount)));
         tank.ammo[slot] = std::min(max, tank.ammo[slot] + amount);
         useful = true;
@@ -1833,48 +2407,66 @@ bool World::collect(Tank& tank, PickupType type)
     return useful;
 }
 
-void World::stepPickups(float dt)
+void World::StepPickups(float dt)
 {
-    for (std::size_t i = 0; i < m_spawners.size(); ++i) {
+    for (std::size_t i = 0; i < m_spawners.size(); ++i)
+    {
         PickupSpawner& s = m_spawners[i];
         if (s.present)
+        {
             continue;
+        }
         s.timer -= dt;
-        if (s.timer <= 0.0f) {
+        if (s.timer <= 0.0f)
+        {
             s.present = true;
-            addPickup(s.type, s.position, -1.0f, static_cast<int>(i));
+            AddPickup(s.type, s.position, -1.0f, static_cast<int>(i));
         }
     }
 
-    for (std::size_t i = 0; i < m_pickups.size();) {
+    for (std::size_t i = 0; i < m_pickups.size();)
+    {
         bool remove = false;
-        if (m_pickups[i].timeLeft >= 0.0f) {
+        if (m_pickups[i].timeLeft >= 0.0f)
+        {
             m_pickups[i].timeLeft -= dt;
             remove = m_pickups[i].timeLeft <= 0.0f;
         }
-        for (Tank& t : m_tanks) {
+        for (Tank& t : m_tanks)
+        {
             if (remove || !t.alive)
+            {
                 continue;
+            }
             const Pickup& p = m_pickups[i]; // again each time: a hook's actions may add pickups
             const glm::vec2 d{t.position.x - p.position.x, t.position.z - p.position.z};
             const float dy = t.position.y - p.position.y;
             if (glm::dot(d, d) > t.stats.pickupRadius * t.stats.pickupRadius || dy < -1.0f || dy > 3.0f)
+            {
                 continue;
+            }
             const PickupType type = p.type;
-            if (m_scripts && m_scripts->hooks(ScriptHook::AllowPickup) && !m_scripts->allowPickup(t.id, type))
+            if (m_scripts && m_scripts->Hooks(ScriptHook::ALLOW_PICKUP) && !m_scripts->AllowPickup(t.id, type))
+            {
                 continue;
-            if (t.alive && collect(t, type)) {
-                m_events.push_back({SimEvent::Type::PickupCollected, t.id, 0, static_cast<std::size_t>(type), 0.0f,
+            }
+            if (t.alive && Collect(t, type))
+            {
+                m_events.push_back({SimEvent::Type::PICKUP_COLLECTED, t.id, 0, static_cast<std::size_t>(type), 0.0f,
                                     m_pickups[i].position});
-                if (m_scripts && m_scripts->wants(ScriptEvent::PickupCollected))
-                    m_scripts->queue(ScriptEvent::PickupCollected,
-                                     {script::Value::tank(t.id), script::Value::text(pickupKindName(type))});
+                if (m_scripts && m_scripts->Wants(ScriptEvent::PICKUP_COLLECTED))
+                {
+                    m_scripts->Queue(ScriptEvent::PICKUP_COLLECTED,
+                                     {script::Value::Tank(t.id), script::Value::Text(PickupKindName(type))});
+                }
                 remove = true;
             }
         }
         const Pickup& p = m_pickups[i];
-        if (remove) {
-            if (p.spawner >= 0) {
+        if (remove)
+        {
+            if (p.spawner >= 0)
+            {
                 PickupSpawner& s = m_spawners[static_cast<std::size_t>(p.spawner)];
                 s.present = false;
                 s.timer = s.respawnTime;
@@ -1886,24 +2478,29 @@ void World::stepPickups(float dt)
     }
 }
 
-void World::stepTargets(float dt)
+void World::StepTargets(float dt)
 {
-    for (std::size_t i = 0; i < m_targets.size(); ++i) {
+    for (std::size_t i = 0; i < m_targets.size(); ++i)
+    {
         Target& t = m_targets[i];
         if (t.alive)
+        {
             continue;
+        }
         t.respawnTimer -= dt;
-        if (t.respawnTimer <= 0.0f) {
+        if (t.respawnTimer <= 0.0f)
+        {
             t.alive = true;
             t.hitPoints = t.maxHitPoints;
-            m_events.push_back({SimEvent::Type::TargetRespawned, 0, 0, i, 0.0f, t.box.center()});
+            m_events.push_back({SimEvent::Type::TARGET_RESPAWNED, 0, 0, i, 0.0f, t.box.Center()});
         }
     }
 }
 
-void World::setTargetState(std::size_t index, bool alive, float hitPoints)
+void World::SetTargetState(std::size_t index, bool alive, float hitPoints)
 {
-    if (index < m_targets.size()) {
+    if (index < m_targets.size())
+    {
         m_targets[index].alive = alive;
         m_targets[index].hitPoints = hitPoints;
     }
@@ -1913,76 +2510,96 @@ void World::setTargetState(std::size_t index, bool alive, float hitPoints)
 // Match flow: scoring, flags, match end and restart
 // ---------------------------------------------------------------------------
 
-void World::setTankName(std::uint32_t id, std::string name)
+void World::SetTankName(std::uint32_t id, std::string name)
 {
-    if (Tank* t = findTankMutable(id))
+    if (Tank* t = FindTankMutable(id))
+    {
         t->name = std::move(name);
+    }
 }
 
-void World::setTankRankTier(std::uint32_t id, std::uint8_t tier)
+void World::SetTankRankTier(std::uint32_t id, std::uint8_t tier)
 {
-    if (Tank* t = findTankMutable(id))
+    if (Tank* t = FindTankMutable(id))
+    {
         t->rankTier = tier;
+    }
 }
 
-const Flag* World::carriedFlag(std::uint32_t tankId) const
+const Flag* World::CarriedFlag(std::uint32_t tankId) const
 {
     for (const Flag& f : m_flags)
-        if (f.state == Flag::State::Carried && f.carrier == tankId)
+    {
+        if (f.state == Flag::State::CARRIED && f.carrier == tankId)
+        {
             return &f;
+        }
+    }
     return nullptr;
 }
 
-void World::setTeamScore(int team, int score)
+void World::SetTeamScore(int team, int score)
 {
-    if (team >= 0 && team < kMaxTeams)
+    if (team >= 0 && team < MAX_TEAMS)
+    {
         m_match.teamScores[static_cast<std::size_t>(team)] = score;
+    }
 }
 
-void World::returnFlag(Flag& flag, std::uint32_t by)
+void World::ReturnFlag(Flag& flag, std::uint32_t by)
 {
-    flag.state = Flag::State::Home;
+    flag.state = Flag::State::HOME;
     flag.position = flag.home;
     flag.carrier = 0;
     flag.returnTimer = 0.0f;
-    m_events.push_back({SimEvent::Type::FlagReturned, by, 0, static_cast<std::size_t>(flag.team), 0.0f, flag.home});
+    m_events.push_back({SimEvent::Type::FLAG_RETURNED, by, 0, static_cast<std::size_t>(flag.team), 0.0f, flag.home});
 }
 
-void World::dropFlag(const Tank& tank)
+void World::DropFlag(const Tank& tank)
 {
-    for (Flag& f : m_flags) {
-        if (f.state != Flag::State::Carried || f.carrier != tank.id)
+    for (Flag& f : m_flags)
+    {
+        if (f.state != Flag::State::CARRIED || f.carrier != tank.id)
+        {
             continue;
-        f.state = Flag::State::Dropped;
+        }
+        f.state = Flag::State::DROPPED;
         f.carrier = 0;
         f.position = tank.position;
         f.returnTimer = 0.0f; // no countdown: when it goes home is up to the scripts
         m_flagDroppedFor[static_cast<std::size_t>(&f - m_flags.data())] = 0.0f;
-        m_events.push_back({SimEvent::Type::FlagDropped, tank.id, 0, static_cast<std::size_t>(f.team), 0.0f, f.position});
+        m_events.push_back(
+            {SimEvent::Type::FLAG_DROPPED, tank.id, 0, static_cast<std::size_t>(f.team), 0.0f, f.position});
     }
 }
 
-void World::dropOrphanedFlags()
+void World::DropOrphanedFlags()
 {
-    for (std::size_t i = 0; i < m_flags.size(); ++i) {
+    for (std::size_t i = 0; i < m_flags.size(); ++i)
+    {
         Flag& f = m_flags[i];
-        if (f.state != Flag::State::Carried)
+        if (f.state != Flag::State::CARRIED)
+        {
             continue;
-        const Tank* carrier = findTank(f.carrier);
+        }
+        const Tank* carrier = FindTank(f.carrier);
         if (carrier && carrier->alive)
+        {
             continue;
-        f.state = Flag::State::Dropped;
+        }
+        f.state = Flag::State::DROPPED;
         f.carrier = 0;
         f.returnTimer = 0.0f;
         m_flagDroppedFor[i] = 0.0f;
-        m_events.push_back({SimEvent::Type::FlagDropped, 0, 0, static_cast<std::size_t>(f.team), 0.0f, f.position});
+        m_events.push_back({SimEvent::Type::FLAG_DROPPED, 0, 0, static_cast<std::size_t>(f.team), 0.0f, f.position});
     }
 }
 
-void World::stepFlags(float dt)
+void World::StepFlags(float dt)
 {
     const MatchRules& rules = m_defs.match;
-    auto touching = [&](const Tank& t, const glm::vec3& p) {
+    auto touching = [&](const Tank& t, const glm::vec3& p)
+    {
         const glm::vec2 d{t.position.x - p.x, t.position.z - p.z};
         const float dy = t.position.y - p.y;
         return glm::dot(d, d) <= rules.flagRadius * rules.flagRadius && dy > -2.0f && dy < 4.0f;
@@ -1990,103 +2607,131 @@ void World::stepFlags(float dt)
     // The mechanics: carried flags go with their carriers, dropped ones count
     // the time. Taking, returning and capturing are the scripts' (flag_touched,
     // flag_base_touched).
-    for (std::size_t i = 0; i < m_flags.size(); ++i) {
+    for (std::size_t i = 0; i < m_flags.size(); ++i)
+    {
         Flag& f = m_flags[i];
-        if (f.state == Flag::State::Carried) {
-            if (const Tank* carrier = findTank(f.carrier); carrier && carrier->alive)
+        if (f.state == Flag::State::CARRIED)
+        {
+            if (const Tank* carrier = FindTank(f.carrier); carrier && carrier->alive)
+            {
                 f.position = carrier->position;
-        } else if (f.state == Flag::State::Dropped) {
+            }
+        }
+        else if (f.state == Flag::State::DROPPED)
+        {
             f.returnTimer = std::max(0.0f, f.returnTimer - dt);
             m_flagDroppedFor[i] += dt;
         }
     }
-    const bool wantsFlag = m_scripts && m_scripts->wants(ScriptEvent::FlagTouched);
-    const bool wantsBase = m_scripts && m_scripts->wants(ScriptEvent::FlagBaseTouched);
+    const bool wantsFlag = m_scripts && m_scripts->Wants(ScriptEvent::FLAG_TOUCHED);
+    const bool wantsBase = m_scripts && m_scripts->Wants(ScriptEvent::FLAG_BASE_TOUCHED);
     if (!wantsFlag && !wantsBase)
+    {
         return;
+    }
     // Each touch is checked against the flags as the touches before it left
     // them, and handled at once: queued, a touch would outlive a capture or a
     // return in the same tick and act on a flag that has since gone home
     // (a teammate beside a capturing carrier took the flag from its base).
-    m_scripts->flush(); // this tick's earlier events first, in order
+    m_scripts->Flush(); // this tick's earlier events first, in order
     for (std::size_t i = 0; i < m_flags.size(); ++i)
-        for (std::size_t j = 0; j < m_tanks.size() && playing(); ++j) {
+    {
+        for (std::size_t j = 0; j < m_tanks.size() && Playing(); ++j)
+        {
             const Tank& t = m_tanks[j];
             if (!t.alive)
+            {
                 continue;
+            }
             const std::uint32_t id = t.id;
             const Flag& f = m_flags[i];
-            if (wantsFlag && !(f.state == Flag::State::Carried && f.carrier == id) && touching(t, f.position)) {
-                m_scripts->raiseNow(ScriptEvent::FlagTouched,
-                                    {script::Value::tank(id), script::Value::flag(static_cast<int>(i))});
-                m_scripts->flush();
+            if (wantsFlag && !(f.state == Flag::State::CARRIED && f.carrier == id) && touching(t, f.position))
+            {
+                m_scripts->RaiseNow(ScriptEvent::FLAG_TOUCHED,
+                                    {script::Value::Tank(id), script::Value::Flag(static_cast<int>(i))});
+                m_scripts->Flush();
             }
-            if (j >= m_tanks.size() || m_tanks[j].id != id || !m_tanks[j].alive || !playing())
+            if (j >= m_tanks.size() || m_tanks[j].id != id || !m_tanks[j].alive || !Playing())
+            {
                 continue;
-            if (wantsBase && touching(m_tanks[j], m_flags[i].home)) {
-                m_scripts->raiseNow(ScriptEvent::FlagBaseTouched,
-                                    {script::Value::tank(id), script::Value::team(m_flags[i].team)});
-                m_scripts->flush();
+            }
+            if (wantsBase && touching(m_tanks[j], m_flags[i].home))
+            {
+                m_scripts->RaiseNow(ScriptEvent::FLAG_BASE_TOUCHED,
+                                    {script::Value::Tank(id), script::Value::Team(m_flags[i].team)});
+                m_scripts->Flush();
             }
         }
+    }
 }
 
-void World::stepMatch(float dt)
+void World::StepMatch(float dt)
 {
-    if (m_match.phase == MatchPhase::Intermission) {
+    if (m_match.phase == MatchPhase::INTERMISSION)
+    {
         m_match.intermissionLeft -= dt;
         if (m_match.intermissionLeft <= 0.0f)
-            startMatch();
+        {
+            StartMatch();
+        }
         return;
     }
     m_match.elapsed += dt;
     // Every tick from the limit on, while the match goes on (overtime, if a
     // script refuses to end it): the mode's script ends it (or doesn't).
     if (m_scripts && m_rules.timeLimit > 0.0f && m_match.elapsed >= m_rules.timeLimit &&
-        m_scripts->wants(ScriptEvent::TimeLimit)) {
-        m_scripts->queue(ScriptEvent::TimeLimit, {});
-        m_scripts->flush();
+        m_scripts->Wants(ScriptEvent::TIME_LIMIT))
+    {
+        m_scripts->Queue(ScriptEvent::TIME_LIMIT, {});
+        m_scripts->Flush();
     }
 }
 
-void World::endMatchNow()
+void World::EndMatchNow()
 {
-    if (!playing())
+    if (!Playing())
+    {
         return;
-    if (m_scripts && m_scripts->wants(ScriptEvent::TimeLimit)) {
-        m_scripts->queue(ScriptEvent::TimeLimit, {});
-        m_scripts->flush();
     }
-    if (playing()) { // no script ended it
+    if (m_scripts && m_scripts->Wants(ScriptEvent::TIME_LIMIT))
+    {
+        m_scripts->Queue(ScriptEvent::TIME_LIMIT, {});
+        m_scripts->Flush();
+    }
+    if (Playing())
+    { // no script ended it
         m_match.winnerTeam = -1;
         m_match.winnerTank = 0;
-        endMatch();
-        flushScripts();
+        EndMatch();
+        FlushScripts();
     }
 }
 
-void World::endMatch()
+void World::EndMatch()
 {
-    m_match.phase = MatchPhase::Intermission;
+    m_match.phase = MatchPhase::INTERMISSION;
     m_match.intermissionLeft = m_defs.match.intermission;
     m_projectiles.clear();
     m_drones.clear();
-    for (Tank& t : m_tanks) {
+    for (Tank& t : m_tanks)
+    {
         t.velocity = glm::vec3(0.0f);
         t.activeOn = false;
         t.shieldUp = false;
     }
-    m_events.push_back({SimEvent::Type::MatchEnded, m_match.winnerTank, 0,
+    m_events.push_back({SimEvent::Type::MATCH_ENDED, m_match.winnerTank, 0,
                         static_cast<std::size_t>(m_match.winnerTeam + 1), 0.0f, glm::vec3(0.0f)});
-    if (m_scripts && m_scripts->wants(ScriptEvent::MatchEnded))
-        m_scripts->queue(ScriptEvent::MatchEnded,
-                         {script::Value::team(m_match.winnerTeam), script::Value::tank(m_match.winnerTank)});
+    if (m_scripts && m_scripts->Wants(ScriptEvent::MATCH_ENDED))
+    {
+        m_scripts->Queue(ScriptEvent::MATCH_ENDED,
+                         {script::Value::Team(m_match.winnerTeam), script::Value::Tank(m_match.winnerTank)});
+    }
 }
 
-void World::startMatch()
+void World::StartMatch()
 {
     ++m_match.number;
-    m_match.phase = MatchPhase::Playing;
+    m_match.phase = MatchPhase::PLAYING;
     m_match.elapsed = 0.0f;
     m_match.intermissionLeft = 0.0f;
     m_match.teamScores = {};
@@ -2094,56 +2739,71 @@ void World::startMatch()
     m_match.winnerTank = 0;
     m_projectiles.clear();
     m_drones.clear();
-    for (Flag& f : m_flags) {
-        f.state = Flag::State::Home;
+    for (Flag& f : m_flags)
+    {
+        f.state = Flag::State::HOME;
         f.position = f.home;
         f.carrier = 0;
         f.returnTimer = 0.0f;
     }
     // Fresh pickups: spawners full, combat drops gone.
     m_pickups.clear();
-    for (std::size_t i = 0; i < m_spawners.size(); ++i) {
+    for (std::size_t i = 0; i < m_spawners.size(); ++i)
+    {
         m_spawners[i].present = true;
         m_spawners[i].timer = 0.0f;
-        addPickup(m_spawners[i].type, m_spawners[i].position, -1.0f, static_cast<int>(i));
+        AddPickup(m_spawners[i].type, m_spawners[i].position, -1.0f, static_cast<int>(i));
     }
-    m_events.push_back({SimEvent::Type::MatchStarted, 0, 0, m_match.number, 0.0f, glm::vec3(0.0f)});
-    if (m_scripts) {
-        m_scripts->resetMatch();
-        if (m_scripts->wants(ScriptEvent::MatchStarted))
-            m_scripts->queue(ScriptEvent::MatchStarted, {});
+    m_events.push_back({SimEvent::Type::MATCH_STARTED, 0, 0, m_match.number, 0.0f, glm::vec3(0.0f)});
+    if (m_scripts)
+    {
+        m_scripts->ResetMatch();
+        if (m_scripts->Wants(ScriptEvent::MATCH_STARTED))
+        {
+            m_scripts->Queue(ScriptEvent::MATCH_STARTED, {});
+        }
     }
-    for (Tank& t : m_tanks) {
+    for (Tank& t : m_tanks)
+    {
         t.score = t.kills = t.deaths = t.captures = 0;
-        spawnTank(t);
+        SpawnTank(t);
     }
 }
 
-float World::raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDistance, std::uint32_t ignoreTank) const
+float World::Raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDistance, std::uint32_t ignoreTank) const
 {
-    return castRay(origin, dir, maxDistance, ignoreTank, 0).distance;
+    return CastRay(origin, dir, maxDistance, ignoreTank, 0).distance;
 }
 
-World::LobPrediction World::predictLob(const Tank& tank, const WeaponDef& weapon) const
+World::LobPrediction World::PredictLob(const Tank& tank, const WeaponDef& weapon) const
 {
     LobPrediction out;
-    const float dt = static_cast<float>(1.0 / kTickRate);
-    glm::vec3 position = tank.muzzle();
-    glm::vec3 velocity = tank.aimDirection() * weapon.speed;
+    const float dt = static_cast<float>(1.0 / TICK_RATE);
+    glm::vec3 position = tank.Muzzle();
+    glm::vec3 velocity = tank.AimDirection() * weapon.speed;
     const float gravity = m_defs.movement.gravity * std::max(weapon.gravity, 0.0f);
     out.path.push_back(position);
-    // The same steps as stepProjectiles: gravity, move, hit, then the fuse.
-    for (float timeLeft = weapon.lifetime; timeLeft > 0.0f; timeLeft -= dt) {
+    // The same steps as StepProjectiles: gravity, move, hit, then the fuse.
+    for (float timeLeft = weapon.lifetime; timeLeft > 0.0f; timeLeft -= dt)
+    {
         velocity.y -= gravity * dt;
         const glm::vec3 to = position + velocity * dt;
         float bestT = 2.0f;
         if (to.y < 0.0f && position.y >= 0.0f)
+        {
             bestT = position.y / (position.y - to.y);
-        forEachBlockerAlong(position, to, weapon.radius, [&](const CollisionShape& shape) {
-            if (const auto h = sweepSphereShape(position, to, weapon.radius, shape); h && h->t < bestT)
-                bestT = h->t;
-        });
-        if (bestT <= 1.0f) {
+        }
+        ForEachBlockerAlong(position, to, weapon.radius,
+                            [&](const CollisionShape& shape)
+                            {
+                                if (const auto h = SweepSphereShape(position, to, weapon.radius, shape);
+                                    h && h->t < bestT)
+                                {
+                                    bestT = h->t;
+                                }
+                            });
+        if (bestT <= 1.0f)
+        {
             out.end = position + (to - position) * bestT;
             out.path.push_back(out.end);
             return out;
@@ -2156,28 +2816,35 @@ World::LobPrediction World::predictLob(const Tank& tank, const WeaponDef& weapon
     return out;
 }
 
-float World::raycastStatic(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const
+float World::RaycastStatic(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const
 {
-    return raycastStaticImpl(origin, dir, maxDistance, false);
+    return RaycastStaticImpl(origin, dir, maxDistance, false);
 }
 
-float World::raycastDrive(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const
+float World::RaycastDrive(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const
 {
-    return raycastStaticImpl(origin, dir, maxDistance, true);
+    return RaycastStaticImpl(origin, dir, maxDistance, true);
 }
 
-float World::raycastStaticImpl(const glm::vec3& origin, const glm::vec3& dir, float maxDistance,
-                               bool climbRamps) const
+float World::RaycastStaticImpl(const glm::vec3& origin, const glm::vec3& dir, float maxDistance, bool climbRamps) const
 {
     const glm::vec3 end = origin + dir * maxDistance;
     float best = 1.0f;
     if (end.y < 0.0f && origin.y >= 0.0f)
+    {
         best = origin.y / (origin.y - end.y);
-    forEachBlockerAlong(origin, end, 0.0f, [&](const CollisionShape& shape) {
-        if (const auto h = sweepSphereShape(origin, end, 0.0f, shape); h && h->t < best)
-            if (!(climbRamps && h->slope && walkable(shape)))
-                best = h->t;
-    });
+    }
+    ForEachBlockerAlong(origin, end, 0.0f,
+                        [&](const CollisionShape& shape)
+                        {
+                            if (const auto h = SweepSphereShape(origin, end, 0.0f, shape); h && h->t < best)
+                            {
+                                if (!(climbRamps && h->slope && Walkable(shape)))
+                                {
+                                    best = h->t;
+                                }
+                            }
+                        });
     return best * maxDistance;
 }
 

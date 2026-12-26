@@ -232,4 +232,4 @@ Then run it: `server --map gatehouse --mode tdm --bots 5 --script
 examples/sudden_death --time-limit 1`. Messages show in the players' message
 feed; errors go to the server log. `tests/test_world_scripts.cpp` runs each
 shipped script against a `World`; a test of your own can load scripts the
-same way (`loadRoomScripts`, then `World::setScripts`).
+same way (`LoadRoomScripts`, then `World::SetScripts`).

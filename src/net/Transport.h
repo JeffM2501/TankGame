@@ -19,44 +19,66 @@
 struct _ENetHost;
 struct _ENetPeer;
 
-namespace tg::net {
+namespace tg::net
+{
 
-struct LinkSimulation {
+struct LinkSimulation
+{
     int latencyMs = 0;        // added one-way delay, in each direction
     int jitterMs = 0;         // extra random delay 0..jitter (can reorder unreliable packets)
     float lossPercent = 0.0f; // unreliable packets dropped (reliable ones are never dropped)
 
-    [[nodiscard]] bool enabled() const { return latencyMs > 0 || jitterMs > 0 || lossPercent > 0.0f; }
+    [[nodiscard]] bool Enabled() const
+    {
+        return latencyMs > 0 || jitterMs > 0 || lossPercent > 0.0f;
+    }
 };
 
-struct TransportEvent {
-    enum class Type { Connected, Disconnected, Packet };
-    Type type = Type::Packet;
+struct TransportEvent
+{
+    enum class Type
+    {
+        CONNECTED,
+        DISCONNECTED,
+        PACKET
+    };
+    Type type = Type::PACKET;
     std::uint32_t peerId = 0;
     std::vector<std::uint8_t> bytes; // Packet: the message; Connected (server): the client's exchange key
     std::string reason;              // Disconnected: why, when the transport knows
 };
 
 // Delays (and maybe drops) packets according to a LinkSimulation.
-class LinkSimulator {
+class LinkSimulator
+{
 public:
-    struct Item {
+    struct Item
+    {
         double releaseAt = 0.0;
         std::uint32_t peerId = 0;
         std::vector<std::uint8_t> bytes;
         bool reliable = false;
         bool connectionEvent = false; // carries a Connected/Disconnected event (never dropped)
-        TransportEvent::Type eventType = TransportEvent::Type::Packet;
+        TransportEvent::Type eventType = TransportEvent::Type::PACKET;
         std::string reason;
     };
 
-    void configure(const LinkSimulation& sim) { m_sim = sim; }
-    [[nodiscard]] bool enabled() const { return m_sim.enabled(); }
-    [[nodiscard]] const LinkSimulation& simulation() const { return m_sim; }
+    void Configure(const LinkSimulation& sim)
+    {
+        m_sim = sim;
+    }
+    [[nodiscard]] bool Enabled() const
+    {
+        return m_sim.Enabled();
+    }
+    [[nodiscard]] const LinkSimulation& Simulation() const
+    {
+        return m_sim;
+    }
     // Returns false if the packet was dropped.
-    bool push(Item item, double now);
+    bool Push(Item item, double now);
     // Moves items whose time has come into `ready`, in release order.
-    void popReady(double now, std::vector<Item>& ready);
+    void PopReady(double now, std::vector<Item>& ready);
 
 private:
     LinkSimulation m_sim;
@@ -66,7 +88,8 @@ private:
 };
 
 // How one connection is doing.
-struct PeerStats {
+struct PeerStats
+{
     std::uint32_t peerId = 0;
     std::uint32_t pingMs = 0;    // round trip, the link simulation's delay included
     std::uint32_t jitterMs = 0;  // how much it varies
@@ -76,70 +99,82 @@ struct PeerStats {
 // Both transports encrypt everything they carry (see net/Secure.h): the
 // address check and key exchange run before the game sees Connected, and a
 // packet that fails its check ends the connection.
-class EnetServerTransport {
+class EnetServerTransport
+{
 public:
     EnetServerTransport() = default;
     ~EnetServerTransport();
     EnetServerTransport(const EnetServerTransport&) = delete;
     EnetServerTransport& operator=(const EnetServerTransport&) = delete;
 
-    // The key the server proves itself with (call before listen(); without
+    // The key the server proves itself with (call before Listen(); without
     // it, a fresh one is made, as tests want).
-    void setIdentity(const ServerIdentity& identity)
+    void SetIdentity(const ServerIdentity& identity)
     {
         m_identity = identity;
         m_hasIdentity = true;
     }
-    [[nodiscard]] const PublicKey& identityKey() const { return m_identity.publicKey; }
+    [[nodiscard]] const PublicKey& IdentityKey() const
+    {
+        return m_identity.publicKey;
+    }
     // Connections that haven't finished their key exchange by then are dropped.
-    void setHandshakeTimeout(double seconds) { m_handshakeSeconds = seconds; }
-    // A connection told to close (disconnectLater) is cut by then, sent or not.
-    void setCloseTimeout(double seconds) { m_closeSeconds = seconds; }
+    void SetHandshakeTimeout(double seconds)
+    {
+        m_handshakeSeconds = seconds;
+    }
+    // A connection told to close (DisconnectLater) is cut by then, sent or not.
+    void SetCloseTimeout(double seconds)
+    {
+        m_closeSeconds = seconds;
+    }
     // At most maxPerAddress connections from one IP address; further ones get
-    // no answer. Client packets over kMaxClientPacketBytes are dropped unread.
-    bool listen(std::uint16_t port, std::size_t maxPeers, std::size_t maxPerAddress = kDefaultMaxPerAddress);
-    void setLinkSimulation(const LinkSimulation& sim);
+    // no answer. Client packets over MAX_CLIENT_PACKET_BYTES are dropped unread.
+    bool Listen(std::uint16_t port, std::size_t maxPeers, std::size_t maxPerAddress = DEFAULT_MAX_PER_ADDRESS);
+    void SetLinkSimulation(const LinkSimulation& sim);
     // Waits up to waitMs for network activity, then appends events. Handles a
     // bounded amount at a time, so a flood can't keep the caller from its
     // other work; the rest waits for the next call.
-    void poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0);
-    // A peer with more than kMaxClientQueuedBytes waiting is dropped.
-    void send(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable);
-    [[nodiscard]] std::vector<PeerStats> stats() const;
+    void Poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0);
+    // A peer with more than MAX_CLIENT_QUEUED_BYTES waiting is dropped.
+    void Send(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable);
+    [[nodiscard]] std::vector<PeerStats> Stats() const;
     // The peer's IP address as a number (0: no such peer).
-    [[nodiscard]] std::uint32_t addressOf(std::uint32_t peerId) const;
+    [[nodiscard]] std::uint32_t AddressOf(std::uint32_t peerId) const;
     // Disconnects once queued packets have been sent.
-    void disconnectLater(std::uint32_t peerId);
-    void flush();
-    void shutdown();
+    void DisconnectLater(std::uint32_t peerId);
+    void Flush();
+    void Shutdown();
 
     // For the raw-datagram hook (see Transport.cpp); not for callers.
-    int intercept();
+    int Intercept();
 
 private:
-    struct Peer {
+    struct Peer
+    {
         _ENetPeer* peer = nullptr;
-        bool ready = false;   // key exchange done; the game knows it
+        bool ready = false; // key exchange done; the game knows it
         double connectedAt = 0.0;
-        double closeAt = 0.0; // > 0: told to close, and cut then
+        double closeAt = 0.0;                                                   // > 0: told to close, and cut then
         std::shared_ptr<std::size_t> queued = std::make_shared<std::size_t>(0); // reliable bytes ENet holds for it
         SecureChannel channel;
     };
     // One IP address: the ports of it that passed the address check (oldest
     // first), and how many key exchanges it may still start.
-    struct Host {
+    struct Host
+    {
         std::deque<std::uint16_t> ports;
         double handshakes = 0.0;
         double handshakesAt = 0.0;
     };
-    void sendNow(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable);
-    void drop(std::uint32_t peerId, const char* why); // ends a connection that broke the rules
-    [[nodiscard]] bool verified(std::uint64_t address, double now);
-    void verify(std::uint32_t host, std::uint16_t port, double now);
-    void forgetExpired(double now); // checked addresses, and hosts with nothing left to remember
+    void SendNow(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable);
+    void Drop(std::uint32_t peerId, const char* why); // ends a connection that broke the rules
+    [[nodiscard]] bool Verified(std::uint64_t address, double now);
+    void Verify(std::uint32_t host, std::uint16_t port, double now);
+    void ForgetExpired(double now); // checked addresses, and hosts with nothing left to remember
     // Whether this address may start another key exchange (each costs a signature and more).
-    [[nodiscard]] bool mayHandshake(std::uint32_t host, double now);
-    static constexpr int kMaxProofAnswersPerSecond = 20;
+    [[nodiscard]] bool MayHandshake(std::uint32_t host, double now);
+    static constexpr int MAX_PROOF_ANSWERS_PER_SECOND = 20;
     double m_proofWindowStart = 0.0;
     int m_proofAnswers = 0;
 
@@ -148,22 +183,23 @@ private:
     bool m_hasIdentity = false;
     double m_handshakeSeconds = 5.0;
     double m_closeSeconds = 5.0;
-    std::size_t m_maxPerAddress = kDefaultMaxPerAddress;
+    std::size_t m_maxPerAddress = DEFAULT_MAX_PER_ADDRESS;
     CookieMaker m_cookies;
-    std::unordered_map<std::uint64_t, double> m_verified; // address -> until when it may connect
+    std::unordered_map<std::uint64_t, double> m_verified;    // address -> until when it may connect
     std::deque<std::pair<double, std::uint64_t>> m_expiries; // when to look at each again, in order
     std::unordered_map<std::uint32_t, Host> m_hosts;
     double m_nextHostSweep = 0.0;
     double m_handshakes = 0.0, m_handshakesAt = 0.0; // the same allowance for everyone together
-    std::vector<TransportEvent> m_late; // from outside poll(): given at the next one
+    std::vector<TransportEvent> m_late;              // from outside Poll(): given at the next one
     std::map<std::uint32_t, Peer> m_peers;
     std::uint32_t m_nextPeerId = 1;
-    std::vector<TransportEvent>* m_events = nullptr; // during poll()
+    std::vector<TransportEvent>* m_events = nullptr; // during Poll()
     LinkSimulator m_outgoing;
     LinkSimulator m_incoming;
 };
 
-class EnetClientTransport {
+class EnetClientTransport
+{
 public:
     EnetClientTransport() = default;
     ~EnetClientTransport();
@@ -172,40 +208,54 @@ public:
 
     // Starts connecting. With `expected`, the server must prove it holds that
     // identity key; without it any key is taken (a server named by address).
-    bool connect(const std::string& host, std::uint16_t port, const std::optional<PublicKey>& expected = std::nullopt);
-    // Makes the exchange key the next connect() uses, so a join ticket can
+    bool Connect(const std::string& host, std::uint16_t port, const std::optional<PublicKey>& expected = std::nullopt);
+    // Makes the exchange key the next Connect() uses, so a join ticket can
     // name it first.
-    const PublicKey& prepareKey()
+    const PublicKey& PrepareKey()
     {
         if (!m_handshake)
+        {
             m_handshake = std::make_unique<ClientHandshake>();
-        return m_handshake->publicKey();
+        }
+        return m_handshake->GetPublicKey();
     }
-    void setLinkSimulation(const LinkSimulation& sim);
-    void poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0);
-    void send(std::span<const std::uint8_t> bytes, bool reliable);
-    void disconnect();
-    [[nodiscard]] bool connected() const { return m_state == State::Ready; }
+    void SetLinkSimulation(const LinkSimulation& sim);
+    void Poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0);
+    void Send(std::span<const std::uint8_t> bytes, bool reliable);
+    void Disconnect();
+    [[nodiscard]] bool Connected() const
+    {
+        return m_state == State::READY;
+    }
     // The server's identity key, once it has proved it holds it.
-    [[nodiscard]] const std::optional<PublicKey>& serverIdentity() const { return m_serverIdentity; }
+    [[nodiscard]] const std::optional<PublicKey>& GetServerIdentity() const
+    {
+        return m_serverIdentity;
+    }
     // Round-trip time as measured by ENet (ms).
-    [[nodiscard]] std::uint32_t roundTripMs() const;
+    [[nodiscard]] std::uint32_t RoundTripMs() const;
 
     // For the raw-datagram hook (see Transport.cpp); not for callers.
-    int intercept();
+    int Intercept();
 
 private:
-    enum class State { Idle, AddressCheck, KeyExchange, Ready };
-    void sendNow(std::span<const std::uint8_t> bytes, bool reliable);
-    void fail(std::vector<TransportEvent>& out, const std::string& why);
+    enum class State
+    {
+        IDLE,
+        ADDRESS_CHECK,
+        KEY_EXCHANGE,
+        READY
+    };
+    void SendNow(std::span<const std::uint8_t> bytes, bool reliable);
+    void Fail(std::vector<TransportEvent>& out, const std::string& why);
 
     _ENetHost* m_host = nullptr;
     _ENetPeer* m_peer = nullptr;
-    State m_state = State::Idle;
+    State m_state = State::IDLE;
     std::uint32_t m_serverHost = 0; // ENet's address, network byte order
     std::uint16_t m_serverPort = 0;
     double m_startedAt = 0.0, m_lastSent = 0.0;
-    std::optional<std::array<std::uint8_t, kCookieBytes>> m_cookie;
+    std::optional<std::array<std::uint8_t, COOKIE_BYTES>> m_cookie;
     std::unique_ptr<ClientHandshake> m_handshake;
     std::optional<PublicKey> m_expected;
     std::optional<PublicKey> m_serverIdentity;

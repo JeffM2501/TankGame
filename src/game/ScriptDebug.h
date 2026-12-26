@@ -47,18 +47,21 @@
 #include <utility>
 #include <vector>
 
-namespace tg::script {
+namespace tg::script
+{
 class Runtime;
 }
 
-namespace tg::game {
+namespace tg::game
+{
 
 class RoomManager;
 
-using script::kScriptDebugVersion;
+using script::SCRIPT_DEBUG_VERSION;
 
 // The protocol, without the network (tests drive it directly).
-class ScriptDebugService {
+class ScriptDebugService
+{
 public:
     ScriptDebugService(RoomManager& rooms, std::filesystem::path dataDir);
     ~ScriptDebugService();
@@ -67,21 +70,25 @@ public:
 
     using Outgoing = std::vector<std::pair<std::uint32_t, nlohmann::json>>;
 
-    void connect(std::uint32_t client);
-    void disconnect(std::uint32_t client); // detaches it
-    void handle(std::uint32_t client, const nlohmann::json& message);
+    void Connect(std::uint32_t client);
+    void Disconnect(std::uint32_t client); // detaches it
+    void Handle(std::uint32_t client, const nlohmann::json& message);
     // Between ticks: follows attached rooms (closed, rebuilt), sends what
     // changed and, every traceInterval seconds, the trace.
-    void update(double now);
-    [[nodiscard]] Outgoing takeOutgoing() { return std::exchange(m_outgoing, {}); }
+    void Update(double now);
+    [[nodiscard]] Outgoing TakeOutgoing()
+    {
+        return std::exchange(m_outgoing, {});
+    }
 
     // A program's key (see above).
-    [[nodiscard]] std::string keyOf(const script::Program& program) const;
+    [[nodiscard]] std::string KeyOf(const script::Program& program) const;
 
     double traceInterval = 0.1;
 
 private:
-    struct Client {
+    struct Client
+    {
         std::string room; // attached to, or empty
         std::shared_ptr<script::DebugSession> session;
         script::Runtime* runtime = nullptr; // the room's runtime the session is set on
@@ -90,12 +97,12 @@ private:
         double lastTrace = 0.0;
     };
 
-    void send(std::uint32_t client, nlohmann::json message);
-    void attach(std::uint32_t id, Client& client, const std::string& room);
-    void detach(std::uint32_t id, Client& client, const std::string& reason, bool tell);
-    void follow(std::uint32_t id, Client& client, double now);
-    [[nodiscard]] nlohmann::json roomList() const;
-    [[nodiscard]] nlohmann::json scriptsOf(const script::Runtime& runtime) const;
+    void Send(std::uint32_t client, nlohmann::json message);
+    void Attach(std::uint32_t id, Client& client, const std::string& room);
+    void Detach(std::uint32_t id, Client& client, const std::string& reason, bool tell);
+    void Follow(std::uint32_t id, Client& client, double now);
+    [[nodiscard]] nlohmann::json GetRoomList() const;
+    [[nodiscard]] nlohmann::json ScriptsOf(const script::Runtime& runtime) const;
 
     RoomManager& m_rooms;
     std::filesystem::path m_scriptsDir;
@@ -104,12 +111,13 @@ private:
 };
 
 // The service on its own port.
-class ScriptDebugServer {
+class ScriptDebugServer
+{
 public:
     ScriptDebugServer(RoomManager& rooms, std::filesystem::path dataDir);
-    bool listen(std::uint16_t port, const net::ServerIdentity& identity);
+    bool Listen(std::uint16_t port, const net::ServerIdentity& identity);
     // Call after each round of ticks.
-    void poll(double now);
+    void Poll(double now);
 
 private:
     ScriptDebugService m_service;

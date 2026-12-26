@@ -7,22 +7,27 @@
 
 #include <filesystem>
 
-namespace tg::online {
+namespace tg::online
+{
 
-namespace {
-constexpr int kRequestTimeoutSeconds = 20;
+namespace
+{
+constexpr int REQUEST_TIMEOUT_SECONDS = 20;
 }
 
-std::string systemCaFile()
+std::string SystemCaFile()
 {
 #ifdef _WIN32
     return "SYSTEM";
 #else
     for (const char* path : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-                             "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"}) {
+                             "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"})
+    {
         std::error_code ec;
         if (std::filesystem::exists(path, ec))
+        {
             return path;
+        }
     }
     return "SYSTEM";
 #endif
@@ -30,58 +35,62 @@ std::string systemCaFile()
 
 ServiceHttp::ServiceHttp(const std::string& caFile)
 {
-    initTls();
+    InitTls();
     ix::initNetSystem();
     ix::SocketTLSOptions tls;
-    tls.caFile = caFile.empty() ? systemCaFile() : caFile;
+    tls.caFile = caFile.empty() ? SystemCaFile() : caFile;
     m_client.setTLSOptions(tls);
 }
 
-ix::HttpRequestArgsPtr ServiceHttp::args(const std::string& bearer)
+ix::HttpRequestArgsPtr ServiceHttp::Args(const std::string& bearer)
 {
     auto a = m_client.createRequest();
-    a->connectTimeout = kRequestTimeoutSeconds;
-    a->transferTimeout = kRequestTimeoutSeconds;
+    a->connectTimeout = REQUEST_TIMEOUT_SECONDS;
+    a->transferTimeout = REQUEST_TIMEOUT_SECONDS;
     a->followRedirects = false; // the service never redirects its API
     a->compress = false;
     if (!bearer.empty())
+    {
         a->extraHeaders["Authorization"] = "Bearer " + bearer;
+    }
     return a;
 }
 
-ix::HttpResponsePtr ServiceHttp::get(const std::string& url, const std::string& bearer)
+ix::HttpResponsePtr ServiceHttp::Get(const std::string& url, const std::string& bearer)
 {
-    return m_client.get(url, args(bearer));
+    return m_client.get(url, Args(bearer));
 }
 
-ix::HttpResponsePtr ServiceHttp::postForm(const std::string& url, const std::map<std::string, std::string>& fields)
+ix::HttpResponsePtr ServiceHttp::PostForm(const std::string& url, const std::map<std::string, std::string>& fields)
 {
-    auto a = args();
+    auto a = Args();
     a->extraHeaders["Content-Type"] = "application/x-www-form-urlencoded";
-    return m_client.post(url, formBody(fields), a);
+    return m_client.post(url, FormBody(fields), a);
 }
 
-ix::HttpResponsePtr ServiceHttp::postJson(const std::string& url, const std::string& body, const std::string& bearer)
+ix::HttpResponsePtr ServiceHttp::PostJson(const std::string& url, const std::string& body, const std::string& bearer)
 {
-    auto a = args(bearer);
+    auto a = Args(bearer);
     a->extraHeaders["Content-Type"] = "application/json";
     return m_client.post(url, body, a);
 }
 
-ix::HttpResponsePtr ServiceHttp::send(const std::string& verb, const std::string& url, const std::string& body,
+ix::HttpResponsePtr ServiceHttp::Send(const std::string& verb, const std::string& url, const std::string& body,
                                       const std::string& bearer)
 {
-    auto a = args(bearer);
+    auto a = Args(bearer);
     if (!body.empty())
+    {
         a->extraHeaders["Content-Type"] = "application/json";
+    }
     return m_client.request(url, verb, body, a);
 }
 
-ix::HttpResponsePtr ServiceHttp::postSigned(const std::string& serviceUrl, const std::string& path,
+ix::HttpResponsePtr ServiceHttp::PostSigned(const std::string& serviceUrl, const std::string& path,
                                             const std::string& body, const std::string& keyHex,
                                             const std::string& signatureHex, long long timeMs)
 {
-    auto a = args();
+    auto a = Args();
     a->extraHeaders["Content-Type"] = "application/json";
     a->extraHeaders["X-TankGame-Key"] = keyHex;
     a->extraHeaders["X-TankGame-Time"] = std::to_string(timeMs);

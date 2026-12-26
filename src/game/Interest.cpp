@@ -6,13 +6,17 @@
 #include <algorithm>
 #include <cmath>
 
-namespace tg::game {
+namespace tg::game
+{
 
-sim::Tank filterTank(const sim::Tank& tank, std::uint32_t viewerTank, bool visible)
+sim::Tank FilterTank(const sim::Tank& tank, std::uint32_t viewerTank, bool visible)
 {
     if (tank.id == viewerTank)
+    {
         return tank;
-    if (visible) {
+    }
+    if (visible)
+    {
         sim::Tank t = tank;
         t.charge = 0.0f;
         t.cooldown = {0.0f, 0.0f};
@@ -41,30 +45,34 @@ sim::Tank filterTank(const sim::Tank& tank, std::uint32_t viewerTank, bool visib
     return t;
 }
 
-namespace {
-
-std::int16_t quantizeRadar(float metres)
+namespace
 {
-    const float units = std::round(metres / net::kRadarUnit);
+
+std::int16_t QuantizeRadar(float metres)
+{
+    const float units = std::round(metres / net::RADAR_UNIT);
     return static_cast<std::int16_t>(std::clamp(units, -32767.0f, 32767.0f));
 }
 
 } // namespace
 
-net::RadarUpdate buildRadar(const sim::World& world, const sim::Visibility& visibility, std::uint32_t viewerTank)
+net::RadarUpdate BuildRadar(const sim::World& world, const sim::Visibility& visibility, std::uint32_t viewerTank)
 {
     net::RadarUpdate radar;
-    radar.tick = static_cast<std::uint32_t>(world.tickCount());
-    const sim::Tank* viewer = world.findTank(viewerTank);
+    radar.tick = static_cast<std::uint32_t>(world.TickCount());
+    const sim::Tank* viewer = world.FindTank(viewerTank);
     radar.jammed = viewer && viewer->alive && viewer->jammed;
-    for (const sim::RadarContact& c : visibility.radar(viewerTank)) {
-        const sim::Tank* t = world.findTank(c.id);
+    for (const sim::RadarContact& c : visibility.Radar(viewerTank))
+    {
+        const sim::Tank* t = world.FindTank(c.id);
         if (!t)
+        {
             continue;
+        }
         net::RadarContact out;
         out.id = c.id;
-        out.x = quantizeRadar(t->position.x);
-        out.z = quantizeRadar(t->position.z);
+        out.x = QuantizeRadar(t->position.x);
+        out.z = QuantizeRadar(t->position.z);
         const float turns = t->hullYaw / glm::two_pi<float>();
         out.heading = static_cast<std::uint8_t>(static_cast<int>(std::round(turns * 256.0f)) & 0xFF);
         out.flags = c.flags;
@@ -73,124 +81,163 @@ net::RadarUpdate buildRadar(const sim::World& world, const sim::Visibility& visi
     return radar;
 }
 
-glm::vec3 radarPosition(const net::RadarContact& contact)
+glm::vec3 RadarPosition(const net::RadarContact& contact)
 {
-    return {static_cast<float>(contact.x) * net::kRadarUnit, 0.0f, static_cast<float>(contact.z) * net::kRadarUnit};
+    return {static_cast<float>(contact.x) * net::RADAR_UNIT, 0.0f, static_cast<float>(contact.z) * net::RADAR_UNIT};
 }
 
-float radarHeading(const net::RadarContact& contact)
+float RadarHeading(const net::RadarContact& contact)
 {
     return static_cast<float>(contact.heading) / 256.0f * glm::two_pi<float>();
 }
 
-WorldSnapshot filterSnapshot(const WorldSnapshot& full, const sim::World& world, const sim::Visibility& visibility,
+WorldSnapshot FilterSnapshot(const WorldSnapshot& full, const sim::World& world, const sim::Visibility& visibility,
                              std::uint32_t viewerTank)
 {
     using Type = sim::SimEvent::Type;
-    const sim::Tank* viewer = world.findTank(viewerTank);
+    const sim::Tank* viewer = world.FindTank(viewerTank);
 
     // The viewer itself, or a teammate (never in free-for-all).
-    auto friendly = [&](std::uint32_t tankId) {
+    auto friendly = [&](std::uint32_t tankId)
+    {
         if (tankId == 0)
+        {
             return false;
+        }
         if (tankId == viewerTank)
+        {
             return true;
-        const sim::Tank* t = world.findTank(tankId);
-        return viewer && t && !world.isEnemy(viewer->team, viewer->id, t->team, t->id);
+        }
+        const sim::Tank* t = world.FindTank(tankId);
+        return viewer && t && !world.IsEnemy(viewer->team, viewer->id, t->team, t->id);
     };
-    auto friendlyTeam = [&](std::uint32_t owner, int team) {
+    auto friendlyTeam = [&](std::uint32_t owner, int team)
+    {
         if (owner == viewerTank)
+        {
             return true;
-        return viewer && world.rules().teams > 1 && team == viewer->team;
+        }
+        return viewer && world.Rules().teams > 1 && team == viewer->team;
     };
-    auto sees = [&](const glm::vec3& p) { return visibility.seesPoint(world, viewerTank, p); };
-    auto hears = [&](const glm::vec3& p) { return viewer && sim::hearsShot(viewer->position, p); };
-    auto knows = [&](std::uint32_t tankId) { return tankId != 0 && visibility.visible(viewerTank, tankId); };
+    auto sees = [&](const glm::vec3& p)
+    {
+        return visibility.SeesPoint(world, viewerTank, p);
+    };
+    auto hears = [&](const glm::vec3& p)
+    {
+        return viewer && sim::HearsShot(viewer->position, p);
+    };
+    auto knows = [&](std::uint32_t tankId)
+    {
+        return tankId != 0 && visibility.Visible(viewerTank, tankId);
+    };
 
     WorldSnapshot s;
     s.tick = full.tick;
     s.tanks.reserve(full.tanks.size());
-    for (const sim::Tank& t : full.tanks) {
+    for (const sim::Tank& t : full.tanks)
+    {
         // Marked and sensed enemies behind walls come through the radar only.
-        s.tanks.push_back(filterTank(t, viewerTank, visibility.visible(viewerTank, t.id)));
+        s.tanks.push_back(FilterTank(t, viewerTank, visibility.Visible(viewerTank, t.id)));
     }
     for (const sim::Projectile& p : full.projectiles)
+    {
         if (friendlyTeam(p.owner, p.team) || sees(p.position))
+        {
             s.projectiles.push_back(p);
+        }
+    }
     for (const sim::Drone& d : full.drones)
-        if (friendlyTeam(d.owner, d.team) || sees(d.hitbox().center()) ||
+    {
+        if (friendlyTeam(d.owner, d.team) || sees(d.Hitbox().Center()) ||
             sees(d.position + glm::vec3(0.0f, 1.2f, 0.0f)))
+        {
             s.drones.push_back(d);
+        }
+    }
     s.pickups = full.pickups;
     s.targets = full.targets;
     s.movers = full.movers;
     s.match = full.match;
     s.flags = full.flags;
 
-    for (const sim::SimEvent& e : full.events) {
+    for (const sim::SimEvent& e : full.events)
+    {
         bool deliver = false;
-        switch (e.type) {
-        case Type::TargetDamaged:
-        case Type::TargetDestroyed:
-        case Type::TargetRespawned:
-        case Type::LoadoutChanged:
-        case Type::FlagTaken:
-        case Type::FlagDropped:
-        case Type::FlagReturned:
-        case Type::FlagCaptured:
-        case Type::MatchEnded:
-        case Type::MatchStarted:
+        switch (e.type)
+        {
+        case Type::TARGET_DAMAGED:
+        case Type::TARGET_DESTROYED:
+        case Type::TARGET_RESPAWNED:
+        case Type::LOADOUT_CHANGED:
+        case Type::FLAG_TAKEN:
+        case Type::FLAG_DROPPED:
+        case Type::FLAG_RETURNED:
+        case Type::FLAG_CAPTURED:
+        case Type::MATCH_ENDED:
+        case Type::MATCH_STARTED:
             deliver = true;
             break;
-        case Type::TankDestroyed: {
+        case Type::TANK_DESTROYED:
+        {
             // Everyone gets the kill list; only those who see it get where.
             sim::SimEvent kill = e;
-            if (!friendly(e.a) && !friendly(e.b) && !knows(e.a) && !sees(e.position)) {
+            if (!friendly(e.a) && !friendly(e.b) && !knows(e.a) && !sees(e.position))
+            {
                 kill.position = glm::vec3(0.0f);
-                kill.index = sim::SimEvent::kUnseen;
+                kill.index = sim::SimEvent::UNSEEN;
             }
             s.events.push_back(kill);
             continue;
         }
-        case Type::ShotFired:
-            if (e.a == 0) { // a drone's shot: b = drone
+        case Type::SHOT_FIRED:
+            if (e.a == 0)
+            { // a drone's shot: b = drone
                 const sim::Drone* d = nullptr;
                 for (const sim::Drone& x : full.drones)
+                {
                     if (x.id == e.b)
+                    {
                         d = &x;
+                    }
+                }
                 deliver = (d && friendlyTeam(d->owner, d->team)) || sees(e.position) || hears(e.position);
-            } else {
+            }
+            else
+            {
                 deliver = friendly(e.a) || knows(e.a) || sees(e.position) || hears(e.position);
             }
             break;
-        case Type::Explosion:
+        case Type::EXPLOSION:
             deliver = friendly(e.a) || sees(e.position) || hears(e.position);
             break;
-        case Type::Beam:
+        case Type::BEAM:
             deliver = friendly(e.a) || knows(e.a) || sees(e.position) || sees(e.end);
             break;
-        case Type::TankDamaged:
-        case Type::Healed:
-        case Type::TankMarked:
+        case Type::TANK_DAMAGED:
+        case Type::HEALED:
+        case Type::TANK_MARKED:
             deliver = friendly(e.a) || friendly(e.b) || knows(e.a);
             break;
-        case Type::TankSpawned:
+        case Type::TANK_SPAWNED:
             deliver = friendly(e.a) || knows(e.a);
             break;
-        case Type::ProjectileHit:
-        case Type::ShieldBlocked:
-        case Type::PickupCollected:
-        case Type::DroneDeployed:
-        case Type::DroneDestroyed:
-        case Type::AreaEffect:
+        case Type::PROJECTILE_HIT:
+        case Type::SHIELD_BLOCKED:
+        case Type::PICKUP_COLLECTED:
+        case Type::DRONE_DEPLOYED:
+        case Type::DRONE_DESTROYED:
+        case Type::AREA_EFFECT:
             deliver = friendly(e.a) || sees(e.position);
             break;
-        case Type::TriggerEntered:
-        case Type::TriggerLeft:
+        case Type::TRIGGER_ENTERED:
+        case Type::TRIGGER_LEFT:
             break; // the server's (scripts, Phase 7): they would say where tanks are
         }
         if (deliver)
+        {
             s.events.push_back(e);
+        }
     }
     return s;
 }

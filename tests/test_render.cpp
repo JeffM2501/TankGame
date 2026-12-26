@@ -30,36 +30,40 @@
 using namespace tg;
 using namespace tg::render;
 
-namespace {
-
-const std::filesystem::path& dataDir()
+namespace
 {
-    static const std::filesystem::path dir = [] {
-        const auto found = findDataDir();
+
+const std::filesystem::path& DataDir()
+{
+    static const std::filesystem::path dir = []
+    {
+        const auto found = FindDataDir();
         REQUIRE_MESSAGE(found, "data/ directory not found");
         return *found;
     }();
     return dir;
 }
 
-std::vector<std::uint8_t> readBytes(const std::filesystem::path& file)
+std::vector<std::uint8_t> ReadBytes(const std::filesystem::path& file)
 {
     std::ifstream in(file, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
 // A 2x2 PNG: red, green / blue, white with half alpha.
-std::vector<std::uint8_t> makePng()
+std::vector<std::uint8_t> MakePng()
 {
     SDL_Surface* s = SDL_CreateSurface(2, 2, SDL_PIXELFORMAT_RGBA32);
     REQUIRE(s);
     const std::uint8_t pixels[2][8] = {{255, 0, 0, 255, 0, 255, 0, 255}, {0, 0, 255, 255, 255, 255, 255, 128}};
     for (int y = 0; y < 2; ++y)
+    {
         std::memcpy(static_cast<std::uint8_t*>(s->pixels) + y * s->pitch, pixels[y], 8);
+    }
     const auto file = std::filesystem::temp_directory_path() / "tg_test_render.png";
     REQUIRE(SDL_SavePNG(s, file.string().c_str()));
     SDL_DestroySurface(s);
-    auto bytes = readBytes(file);
+    auto bytes = ReadBytes(file);
     std::filesystem::remove(file);
     return bytes;
 }
@@ -67,14 +71,17 @@ std::vector<std::uint8_t> makePng()
 // A .glb with one textured triangle: no tangents (they're generated), a
 // material with every factor set, base colour and normal maps from `image`.
 // `imageJson` overrides how the image is stored (e.g. as an outside file).
-std::vector<std::uint8_t> makeGlb(const std::vector<std::uint8_t>& image, const nlohmann::json* imageJson = nullptr)
+std::vector<std::uint8_t> MakeGlb(const std::vector<std::uint8_t>& image, const nlohmann::json* imageJson = nullptr)
 {
     std::vector<std::uint8_t> bin;
-    const auto append = [&](const void* data, std::size_t size) {
+    const auto append = [&](const void* data, std::size_t size)
+    {
         const std::size_t offset = bin.size();
         bin.insert(bin.end(), static_cast<const std::uint8_t*>(data), static_cast<const std::uint8_t*>(data) + size);
         while (bin.size() % 4 != 0)
+        {
             bin.push_back(0);
+        }
         return offset;
     };
     const float positions[] = {0, 0, 0, 1, 0, 0, 0, 0, -1};
@@ -106,9 +113,12 @@ std::vector<std::uint8_t> makeGlb(const std::vector<std::uint8_t>& image, const 
             {"bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR"}]
     })");
     if (imageJson)
+    {
         j["images"][0] = *imageJson;
+    }
     j["buffers"] = nlohmann::json::array({{{"byteLength", bin.size()}}});
-    const auto view = [](std::size_t offset, std::size_t length) {
+    const auto view = [](std::size_t offset, std::size_t length)
+    {
         return nlohmann::json{{"buffer", 0}, {"byteOffset", offset}, {"byteLength", length}};
     };
     j["bufferViews"] = nlohmann::json::array({view(pos, sizeof(positions)), view(nrm, sizeof(normals)),
@@ -116,11 +126,16 @@ std::vector<std::uint8_t> makeGlb(const std::vector<std::uint8_t>& image, const 
 
     std::string json = j.dump();
     while (json.size() % 4 != 0)
+    {
         json.push_back(' ');
+    }
     std::vector<std::uint8_t> glb;
-    const auto u32 = [&](std::uint32_t v) {
+    const auto u32 = [&](std::uint32_t v)
+    {
         for (int i = 0; i < 4; ++i)
+        {
             glb.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        }
     };
     u32(0x46546C67); // "glTF"
     u32(2);
@@ -139,7 +154,7 @@ std::vector<std::uint8_t> makeGlb(const std::vector<std::uint8_t>& image, const 
 TEST_CASE("glTF materials and their embedded images are read")
 {
     std::string error;
-    const auto model = readModel(makeGlb(makePng()), "test.glb", &error);
+    const auto model = ReadModel(MakeGlb(MakePng()), "test.glb", &error);
     REQUIRE_MESSAGE(model, error);
     CHECK(model->warnings.empty());
 
@@ -183,7 +198,8 @@ TEST_CASE("glTF materials and their embedded images are read")
     CHECK(prim.mesh.vertices[1].uv.x == doctest::Approx(1.0f));
     CHECK(prim.mesh.vertices[2].uv.y == doctest::Approx(1.0f));
     // u runs along +X, v along -Z: the tangent is +X.
-    for (const Vertex& v : prim.mesh.vertices) {
+    for (const Vertex& v : prim.mesh.vertices)
+    {
         CHECK(v.tangent.x == doctest::Approx(1.0f));
         CHECK(std::abs(v.tangent.w) == doctest::Approx(1.0f));
     }
@@ -194,41 +210,47 @@ TEST_CASE("Models without textures keep their factors")
     std::string error;
     SUBCASE("A shipped kit part, from its file")
     {
-        const auto model = readModel(dataDir() / "models" / "weapons" / "wpn_cannon_ribbed.glb", &error);
+        const auto model = ReadModel(DataDir() / "models" / "weapons" / "wpn_cannon_ribbed.glb", &error);
         REQUIRE_MESSAGE(model, error);
         CHECK(model->images.empty());
         REQUIRE_FALSE(model->materials.empty());
-        for (const MaterialData& m : model->materials) {
+        for (const MaterialData& m : model->materials)
+        {
             CHECK(m.baseColorImage == -1);
             CHECK(m.normalImage == -1);
             CHECK(m.baseColor.a > 0.0f);
         }
         bool drawn = false;
         for (const NodeData& node : model->nodes)
-            for (const PrimitiveData& prim : node.primitives) {
+        {
+            for (const PrimitiveData& prim : node.primitives)
+            {
                 drawn = true;
                 CHECK(prim.material >= 0);
                 CHECK_FALSE(prim.mesh.indices.empty());
             }
+        }
         CHECK(drawn);
     }
     SUBCASE("A shipped prop, from its file: its textures embedded")
     {
-        const auto model = readModel(dataDir() / "models" / "props" / "crate.glb", &error);
+        const auto model = ReadModel(DataDir() / "models" / "props" / "crate.glb", &error);
         REQUIRE_MESSAGE(model, error);
         CHECK(model->warnings.empty());
         REQUIRE_FALSE(model->images.empty());
-        for (const MaterialData& m : model->materials) {
+        for (const MaterialData& m : model->materials)
+        {
             CHECK(m.baseColorImage >= 0);
             CHECK(m.baseColorImage < static_cast<int>(model->images.size()));
         }
     }
     SUBCASE("The shipped hulls, from bytes: baked textures embedded")
     {
-        for (const char* name : {"tank_light_4x4", "tank_medium_camo", "tank_heavy_b50"}) {
+        for (const char* name : {"tank_light_4x4", "tank_medium_camo", "tank_heavy_b50"})
+        {
             CAPTURE(name);
-            const auto bytes = readBytes(dataDir() / "models" / "tanks" / (std::string(name) + ".glb"));
-            const auto model = readModel(bytes, name, &error);
+            const auto bytes = ReadBytes(DataDir() / "models" / "tanks" / (std::string(name) + ".glb"));
+            const auto model = ReadModel(bytes, name, &error);
             REQUIRE_MESSAGE(model, error);
             CHECK(model->warnings.empty());
             // The baked body (base colour, normal, metallic-roughness), and on
@@ -236,33 +258,44 @@ TEST_CASE("Models without textures keep their factors")
             CHECK(model->images.size() >= 3);
             REQUIRE_FALSE(model->materials.empty());
             bool baked = false;
-            for (const MaterialData& m : model->materials) {
+            for (const MaterialData& m : model->materials)
+            {
                 CHECK(m.baseColorImage >= 0);
-                if (m.name.starts_with("Mat_Baked")) {
+                if (m.name.starts_with("Mat_Baked"))
+                {
                     baked = true;
                     CHECK(m.normalImage >= 0);
                 }
             }
             CHECK(baked);
             // Every tread and wheel its sidecar names is a node in it.
-            const auto setup = sim::loadModelSetup(dataDir() / "models" / "tanks" / (std::string(name) + ".glb"), &error);
+            const auto setup =
+                sim::LoadModelSetup(DataDir() / "models" / "tanks" / (std::string(name) + ".glb"), &error);
             REQUIRE_MESSAGE(setup, error);
-            for (const auto& tread : setup->treads) {
+            for (const auto& tread : setup->treads)
+            {
                 CAPTURE(tread.node);
                 CHECK(std::any_of(model->nodes.begin(), model->nodes.end(),
-                                  [&](const NodeData& n) { return n.name == tread.node && !n.primitives.empty(); }));
+                                  [&](const NodeData& n)
+                                  {
+                                      return n.name == tread.node && !n.primitives.empty();
+                                  }));
             }
-            for (const auto& wheel : setup->wheels) {
+            for (const auto& wheel : setup->wheels)
+            {
                 CAPTURE(wheel.node);
                 CHECK(std::any_of(model->nodes.begin(), model->nodes.end(),
-                                  [&](const NodeData& n) { return n.name == wheel.node; }));
+                                  [&](const NodeData& n)
+                                  {
+                                      return n.name == wheel.node;
+                                  }));
             }
         }
     }
     SUBCASE("An image that isn't a PNG falls back to the factors")
     {
         const std::vector<std::uint8_t> jpeg = {0xFF, 0xD8, 0xFF, 0xE0, 'J', 'F', 'I', 'F', 0};
-        const auto model = readModel(makeGlb(jpeg), "jpeg.glb", &error);
+        const auto model = ReadModel(MakeGlb(jpeg), "jpeg.glb", &error);
         REQUIRE_MESSAGE(model, error);
         REQUIRE(model->warnings.size() == 1);
         CHECK(model->warnings[0].find("not a PNG") != std::string::npos);
@@ -272,7 +305,7 @@ TEST_CASE("Models without textures keep their factors")
     SUBCASE("Downloaded content never reads an outside image")
     {
         const nlohmann::json outside = {{"uri", "paint.png"}};
-        const auto model = readModel(makeGlb({}, &outside), "download.glb", &error);
+        const auto model = ReadModel(MakeGlb({}, &outside), "download.glb", &error);
         REQUIRE_MESSAGE(model, error);
         REQUIRE(model->warnings.size() == 1);
         CHECK(model->warnings[0].find("outside file") != std::string::npos);
@@ -282,31 +315,36 @@ TEST_CASE("Models without textures keep their factors")
 
 TEST_CASE("Generated meshes carry UVs and tangents")
 {
-    for (const MeshData& mesh : {makeCube(), makeWedge(), makeCylinder(), makeSphere(), makeGroundPlane(10.0f),
-                                makeShieldArc(120.0f), makeBeamTube()}) {
+    for (const MeshData& mesh : {MakeCube(), MakeWedge(), MakeCylinder(), MakeSphere(), MakeGroundPlane(10.0f),
+                                 MakeShieldArc(120.0f), MakeBeamTube()})
+    {
         REQUIRE_FALSE(mesh.vertices.empty());
-        for (const Vertex& v : mesh.vertices) {
+        for (const Vertex& v : mesh.vertices)
+        {
             const glm::vec3 t(v.tangent);
             CHECK(glm::length(t) == doctest::Approx(1.0f).epsilon(0.001));
             CHECK(std::abs(glm::dot(t, glm::normalize(v.normal))) < 0.001f);
             CHECK(std::abs(v.tangent.w) == doctest::Approx(1.0f));
         }
     }
-    const MeshData cube = makeCube();
+    const MeshData cube = MakeCube();
     bool spread = false;
     for (const Vertex& v : cube.vertices)
+    {
         spread = spread || (v.uv.x == 1.0f && v.uv.y == 1.0f);
+    }
     CHECK(spread);
 }
 
 TEST_CASE("A directional shield's panel spans its arc, facing forward")
 {
-    const MeshData arc = makeShieldArc(90.0f, -20.0f, 40.0f);
+    const MeshData arc = MakeShieldArc(90.0f, -20.0f, 40.0f);
     REQUIRE_FALSE(arc.indices.empty());
     float minYaw = 1e9f, maxYaw = -1e9f, minPitch = 1e9f, maxPitch = -1e9f;
-    for (const Vertex& v : arc.vertices) {
+    for (const Vertex& v : arc.vertices)
+    {
         CHECK(glm::length(v.position) == doctest::Approx(1.0f).epsilon(0.001)); // on the unit sphere
-        CHECK(v.position.z > 0.0f);                                              // in front (+Z)
+        CHECK(v.position.z > 0.0f);                                             // in front (+Z)
         minYaw = std::min(minYaw, glm::degrees(std::atan2(v.position.x, v.position.z)));
         maxYaw = std::max(maxYaw, glm::degrees(std::atan2(v.position.x, v.position.z)));
         minPitch = std::min(minPitch, glm::degrees(std::asin(v.position.y)));
@@ -320,7 +358,7 @@ TEST_CASE("A directional shield's panel spans its arc, facing forward")
 
 TEST_CASE("Every shader compiles for Direct3D 12 and Vulkan")
 {
-    const std::filesystem::path root = dataDir().parent_path();
+    const std::filesystem::path root = DataDir().parent_path();
     const auto out = std::filesystem::temp_directory_path() / "tg_test_shaders";
     std::filesystem::remove_all(out);
 #ifdef _WIN32
@@ -328,23 +366,27 @@ TEST_CASE("Every shader compiles for Direct3D 12 and Vulkan")
 #else
     const std::string python = "python3";
 #endif
-    const std::string command = python + " \"" + (root / "tools" / "compile_shaders.py").string() + "\" --all \"" +
-                                out.string() + "\"";
+    const std::string command =
+        python + " \"" + (root / "tools" / "compile_shaders.py").string() + "\" --all \"" + out.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
 
     int shaders = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(root / "src" / "render" / "shaders")) {
+    for (const auto& entry : std::filesystem::directory_iterator(root / "src" / "render" / "shaders"))
+    {
         if (entry.path().extension() != ".hlsl")
+        {
             continue;
+        }
         ++shaders;
         const std::string stem = entry.path().stem().string();
-        for (const char* stage : {"vert", "frag"}) {
+        for (const char* stage : {"vert", "frag"})
+        {
             CAPTURE(stem);
             CAPTURE(stage);
-            const auto spirv = readBytes(out / (stem + "." + stage + ".spv"));
+            const auto spirv = ReadBytes(out / (stem + "." + stage + ".spv"));
             REQUIRE(spirv.size() > 20);
             CHECK((spirv[0] == 0x03 && spirv[1] == 0x02 && spirv[2] == 0x23 && spirv[3] == 0x07)); // SPIR-V magic
-            const auto dxil = readBytes(out / (stem + "." + stage + ".dxil"));
+            const auto dxil = ReadBytes(out / (stem + "." + stage + ".dxil"));
             REQUIRE(dxil.size() > 20);
             CHECK(std::string(dxil.begin(), dxil.begin() + 4) == "DXBC"); // the DXIL container
         }
@@ -360,57 +402,68 @@ TEST_CASE("The sky's ambient light and reflections")
         SkyParams sky;
         sky.zenith = sky.horizon = sky.ground = glm::vec3(0.5f, 0.25f, 1.0f);
         sky.sunColor = glm::vec3(0.0f);
-        const IrradianceSH sh = skyIrradiance(sky);
-        for (const glm::vec3 n : {glm::vec3(0, 1, 0), glm::vec3(0, -1, 0), glm::vec3(1, 0, 0), glm::normalize(glm::vec3(1, 1, -1))}) {
-            const glm::vec3 e = evalIrradiance(sh, n);
+        const IrradianceSH sh = SkyIrradiance(sky);
+        for (const glm::vec3 n :
+             {glm::vec3(0, 1, 0), glm::vec3(0, -1, 0), glm::vec3(1, 0, 0), glm::normalize(glm::vec3(1, 1, -1))})
+        {
+            const glm::vec3 e = EvalIrradiance(sh, n);
             // Uniform radiance L gives irradiance pi L.
             CHECK(e.r == doctest::Approx(0.5f * 3.14159265f).epsilon(0.01));
             CHECK(e.b == doctest::Approx(1.0f * 3.14159265f).epsilon(0.01));
         }
-        const SkyCube cube = prefilterSky(sky, 8, 4, 32);
+        const SkyCube cube = PrefilterSky(sky, 8, 4, 32);
         REQUIRE(cube.texels.size() == 4);
         for (const auto& level : cube.texels)
+        {
             for (const auto& face : level)
+            {
                 for (const glm::vec4& t : face)
+                {
                     CHECK(t.g == doctest::Approx(0.25f).epsilon(0.001));
+                }
+            }
+        }
     }
     SUBCASE("The default sky: brighter above than below, brightest towards the sun")
     {
-        const SkyParams sky = makeSky({0.55f, 0.68f, 0.82f}, {-0.4f, -0.8f, -0.45f});
+        const SkyParams sky = MakeSky({0.55f, 0.68f, 0.82f}, {-0.4f, -0.8f, -0.45f});
         CHECK(glm::length(sky.toSun) == doctest::Approx(1.0f));
         CHECK(sky.toSun.y > 0.0f);
-        const IrradianceSH sh = skyIrradiance(sky);
-        const glm::vec3 up = evalIrradiance(sh, {0, 1, 0}), down = evalIrradiance(sh, {0, -1, 0});
+        const IrradianceSH sh = SkyIrradiance(sky);
+        const glm::vec3 up = EvalIrradiance(sh, {0, 1, 0}), down = EvalIrradiance(sh, {0, -1, 0});
         CHECK(up.b > down.b * 2.0f);
-        CHECK(glm::length(skyRadiance(sky, sky.toSun)) > glm::length(skyRadiance(sky, -sky.toSun)));
+        CHECK(glm::length(SkyRadiance(sky, sky.toSun)) > glm::length(SkyRadiance(sky, -sky.toSun)));
         // The irradiance agrees with the radiance it came from, roughly: up
         // sees the upper hemisphere.
-        CHECK(up.b == doctest::Approx(3.14159265f * skyRadiance(sky, glm::normalize(glm::vec3(0.3f, 0.6f, 0.2f))).b).epsilon(0.5));
+        CHECK(up.b == doctest::Approx(3.14159265f * SkyRadiance(sky, glm::normalize(glm::vec3(0.3f, 0.6f, 0.2f))).b)
+                          .epsilon(0.5));
     }
     SUBCASE("The cube's faces point the usual way, level 0 is the sky itself")
     {
-        const SkyParams sky = makeSky({0.55f, 0.68f, 0.82f}, {-0.4f, -0.8f, -0.45f});
+        const SkyParams sky = MakeSky({0.55f, 0.68f, 0.82f}, {-0.4f, -0.8f, -0.45f});
         const glm::vec3 axes[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-        for (int face = 0; face < 6; ++face) {
+        for (int face = 0; face < 6; ++face)
+        {
             // The centre of an even-sized face is between texels: look at the four around it.
-            const glm::vec3 d = cubeTexelDirection(face, 3, 3, 8) + cubeTexelDirection(face, 4, 4, 8);
+            const glm::vec3 d = CubeTexelDirection(face, 3, 3, 8) + CubeTexelDirection(face, 4, 4, 8);
             CHECK(glm::dot(glm::normalize(d), axes[face]) > 0.99f);
         }
         // +X face: right of the image is -Z, the top is +Y.
-        CHECK(cubeTexelDirection(0, 7, 3, 8).z < 0.0f);
-        CHECK(cubeTexelDirection(0, 3, 0, 8).y > 0.0f);
-        const SkyCube cube = prefilterSky(sky, 8, 4, 32);
+        CHECK(CubeTexelDirection(0, 7, 3, 8).z < 0.0f);
+        CHECK(CubeTexelDirection(0, 3, 0, 8).y > 0.0f);
+        const SkyCube cube = PrefilterSky(sky, 8, 4, 32);
         const glm::vec4 t = cube.texels[0][2][3 * 8 + 5];
-        const glm::vec3 r = skyRadiance(sky, cubeTexelDirection(2, 5, 3, 8));
+        const glm::vec3 r = SkyRadiance(sky, CubeTexelDirection(2, 5, 3, 8));
         CHECK(t.r == doctest::Approx(r.r));
         CHECK(t.b == doctest::Approx(r.b));
         CHECK(cube.texels[3][0].size() == 1); // 8 >> 3
     }
 }
 
-namespace {
+namespace
+{
 
-glm::mat4 cameraViewProj(const glm::vec3& eye, const glm::vec3& target)
+glm::mat4 CameraViewProj(const glm::vec3& eye, const glm::vec3& target)
 {
     return glm::perspectiveRH_ZO(glm::radians(70.0f), 16.0f / 9.0f, 0.1f, 800.0f) *
            glm::lookAtRH(eye, target, glm::vec3(0, 1, 0));
@@ -422,67 +475,82 @@ TEST_CASE("Shadow cascades split the view and fit it")
 {
     SUBCASE("Splits")
     {
-        const auto even = cascadeSplits(1.0f, 101.0f, 4, 0.0f);
+        const auto even = CascadeSplits(1.0f, 101.0f, 4, 0.0f);
         CHECK(even == std::vector<float>{1.0f, 26.0f, 51.0f, 76.0f, 101.0f});
-        const auto log = cascadeSplits(1.0f, 100.0f, 2, 1.0f);
+        const auto log = CascadeSplits(1.0f, 100.0f, 2, 1.0f);
         CHECK(log[1] == doctest::Approx(10.0f));
-        for (const Quality q : {Quality::Low, Quality::Medium, Quality::High}) {
-            const ShadowSettings s = shadowSettings(q);
-            CHECK(parseQuality(qualityName(q)) == q);
-            const auto splits = cascadeSplits(0.1f, s.distance, s.cascades);
+        for (const Quality q : {Quality::LOW, Quality::MEDIUM, Quality::HIGH})
+        {
+            const ShadowSettings s = MakeShadowSettings(q);
+            CHECK(ParseQuality(QualityName(q)) == q);
+            const auto splits = CascadeSplits(0.1f, s.distance, s.cascades);
             REQUIRE(splits.size() == static_cast<std::size_t>(s.cascades) + 1);
             CHECK(splits.front() == doctest::Approx(0.1f));
             CHECK(splits.back() == doctest::Approx(s.distance));
             for (std::size_t i = 1; i < splits.size(); ++i)
+            {
                 CHECK(splits[i] > splits[i - 1]);
+            }
             // The near cascade is small: sharp shadows close by.
             CHECK(splits[1] < s.distance / static_cast<float>(s.cascades));
         }
-        CHECK_FALSE(parseQuality("ultra"));
-        CHECK(shadowSettings(Quality::Low).mapSize <= shadowSettings(Quality::High).mapSize);
-        CHECK(shadowSettings(Quality::Low).distance < shadowSettings(Quality::High).distance);
+        CHECK_FALSE(ParseQuality("ultra"));
+        CHECK(MakeShadowSettings(Quality::LOW).mapSize <= MakeShadowSettings(Quality::HIGH).mapSize);
+        CHECK(MakeShadowSettings(Quality::LOW).distance < MakeShadowSettings(Quality::HIGH).distance);
     }
 
     const glm::vec3 light{-0.4f, -0.8f, -0.45f};
     const glm::vec3 eye{10.0f, 3.0f, 20.0f};
-    const glm::mat4 viewProj = cameraViewProj(eye, eye + glm::vec3(0.3f, -0.2f, -1.0f));
-    const ViewFrustum frustum = viewFrustum(viewProj, eye);
+    const glm::mat4 viewProj = CameraViewProj(eye, eye + glm::vec3(0.3f, -0.2f, -1.0f));
+    const ViewFrustum frustum = MakeViewFrustum(viewProj, eye);
     CHECK(frustum.nearDist == doctest::Approx(0.1f).epsilon(0.01));
     CHECK(frustum.farDist == doctest::Approx(800.0f).epsilon(0.01));
-    const ShadowSettings settings = shadowSettings(Quality::High);
-    const auto splits = cascadeSplits(frustum.nearDist, settings.distance, settings.cascades);
+    const ShadowSettings settings = MakeShadowSettings(Quality::HIGH);
+    const auto splits = CascadeSplits(frustum.nearDist, settings.distance, settings.cascades);
 
     SUBCASE("Each cascade holds its slice of the view")
     {
-        for (int c = 0; c < settings.cascades; ++c) {
+        for (int c = 0; c < settings.cascades; ++c)
+        {
             CAPTURE(c);
-            const auto corners = frustumSlice(frustum, splits[static_cast<std::size_t>(c)], splits[static_cast<std::size_t>(c) + 1]);
+            const auto corners =
+                FrustumSlice(frustum, splits[static_cast<std::size_t>(c)], splits[static_cast<std::size_t>(c) + 1]);
             for (const glm::vec3& p : corners)
+            {
                 CHECK(glm::dot(p - eye, frustum.forward) ==
-                      doctest::Approx(&p < &corners[4] ? splits[static_cast<std::size_t>(c)] : splits[static_cast<std::size_t>(c) + 1]).epsilon(0.001));
-            const Cascade cascade = fitCascade(corners, light, settings.mapSize);
-            for (const glm::vec3& p : corners) {
+                      doctest::Approx(&p < &corners[4] ? splits[static_cast<std::size_t>(c)]
+                                                       : splits[static_cast<std::size_t>(c) + 1])
+                          .epsilon(0.001));
+            }
+            const Cascade cascade = FitCascade(corners, light, settings.mapSize);
+            for (const glm::vec3& p : corners)
+            {
                 const glm::vec4 clip = cascade.viewProj * glm::vec4(p, 1.0f);
                 CHECK(std::abs(clip.x) <= 1.0f);
                 CHECK(std::abs(clip.y) <= 1.0f);
                 CHECK(clip.z >= 0.0f);
                 CHECK(clip.z <= 1.0f);
-                CHECK(castsInto(cascade, p, 0.0f));
+                CHECK(CastsInto(cascade, p, 0.0f));
             }
             // Not much bigger than the slice.
             float diagonal = 0.0f;
             for (const glm::vec3& a : corners)
+            {
                 for (const glm::vec3& b : corners)
+                {
                     diagonal = std::max(diagonal, glm::length(a - b));
+                }
+            }
             CHECK(cascade.radius <= diagonal * 0.6f); // a sphere about the centre: a little over half
             CHECK(cascade.texel == doctest::Approx(2.0f * cascade.radius / static_cast<float>(settings.mapSize)));
         }
     }
     SUBCASE("Cascades are stable as the camera moves and turns")
     {
-        const auto slice = [&](const glm::vec3& at, const glm::vec3& towards) {
-            const glm::mat4 vp = cameraViewProj(at, at + towards);
-            return fitCascade(frustumSlice(viewFrustum(vp, at), splits[1], splits[2]), light, settings.mapSize);
+        const auto slice = [&](const glm::vec3& at, const glm::vec3& towards)
+        {
+            const glm::mat4 vp = CameraViewProj(at, at + towards);
+            return FitCascade(FrustumSlice(MakeViewFrustum(vp, at), splits[1], splits[2]), light, settings.mapSize);
         };
         const Cascade a = slice(eye, {0.3f, -0.2f, -1.0f});
         // Turning keeps the size: the cascade is a sphere around the slice.
@@ -490,7 +558,8 @@ TEST_CASE("Shadow cascades split the view and fit it")
         CHECK(turned.radius == doctest::Approx(a.radius));
         // Moving slides the map by whole texels: a fixed world point lands
         // on the same spot of a texel.
-        for (const float step : {0.013f, 0.29f, 1.7f}) {
+        for (const float step : {0.013f, 0.29f, 1.7f})
+        {
             const Cascade moved = slice(eye + glm::vec3(step, 0.0f, -step * 0.6f), {0.3f, -0.2f, -1.0f});
             const glm::vec4 p0 = a.viewProj * glm::vec4(3.0f, 0.0f, 5.0f, 1.0f);
             const glm::vec4 p1 = moved.viewProj * glm::vec4(3.0f, 0.0f, 5.0f, 1.0f);
@@ -504,25 +573,31 @@ TEST_CASE("Shadow cascades split the view and fit it")
     {
         std::vector<Cascade> cascades;
         for (int c = 0; c < settings.cascades; ++c)
-            cascades.push_back(fitCascade(frustumSlice(frustum, splits[static_cast<std::size_t>(c)], splits[static_cast<std::size_t>(c) + 1]),
-                                          light, settings.mapSize));
+        {
+            cascades.push_back(FitCascade(
+                FrustumSlice(frustum, splits[static_cast<std::size_t>(c)], splits[static_cast<std::size_t>(c) + 1]),
+                light, settings.mapSize));
+        }
         const glm::vec3 ahead = eye + frustum.forward * 4.0f;
         const glm::vec3 toSun = -glm::normalize(light);
         const std::vector<CasterSphere> casters = {
-            {ahead, 1.0f},                          // just in front of the camera
-            {ahead + toSun * 40.0f, 3.0f},          // a tall tower up the sun's ray
-            {eye + glm::vec3(0, 0, 900.0f), 2.0f},  // far behind, out of the shadow range
+            {ahead, 1.0f},                         // just in front of the camera
+            {ahead + toSun * 40.0f, 3.0f},         // a tall tower up the sun's ray
+            {eye + glm::vec3(0, 0, 900.0f), 2.0f}, // far behind, out of the shadow range
         };
-        const auto assigned = assignCasters(cascades, casters);
+        const auto assigned = AssignCasters(cascades, casters);
         REQUIRE(assigned.size() == cascades.size());
-        const auto has = [&](int c, std::uint32_t i) {
-            return std::find(assigned[static_cast<std::size_t>(c)].begin(), assigned[static_cast<std::size_t>(c)].end(), i) !=
-                   assigned[static_cast<std::size_t>(c)].end();
+        const auto has = [&](int c, std::uint32_t i)
+        {
+            return std::find(assigned[static_cast<std::size_t>(c)].begin(), assigned[static_cast<std::size_t>(c)].end(),
+                             i) != assigned[static_cast<std::size_t>(c)].end();
         };
         CHECK(has(0, 0));
         CHECK(has(0, 1));
         for (int c = 0; c < settings.cascades; ++c)
+        {
             CHECK_FALSE(has(c, 2));
+        }
     }
 }
 
@@ -536,32 +611,43 @@ TEST_CASE("Shadow casters stay within the frame budget")
     // per mesh per cascade, since casters are instanced.
     std::vector<CasterSphere> casters;
     for (int x = 0; x < 50; ++x)
+    {
         for (int z = 0; z < 50; ++z)
-            casters.push_back({{-100.0f + 4.0f * static_cast<float>(x), 1.0f, -100.0f + 4.0f * static_cast<float>(z)}, 1.5f});
+        {
+            casters.push_back(
+                {{-100.0f + 4.0f * static_cast<float>(x), 1.0f, -100.0f + 4.0f * static_cast<float>(z)}, 1.5f});
+        }
+    }
     const glm::vec3 light{-0.4f, -0.8f, -0.45f};
     const glm::vec3 eye{0.0f, 3.5f, 60.0f};
-    const glm::mat4 viewProj = cameraViewProj(eye, eye + glm::vec3(0.0f, -0.25f, -1.0f));
-    const ViewFrustum frustum = viewFrustum(viewProj, eye);
+    const glm::mat4 viewProj = CameraViewProj(eye, eye + glm::vec3(0.0f, -0.25f, -1.0f));
+    const ViewFrustum frustum = MakeViewFrustum(viewProj, eye);
     std::size_t previous = 0;
-    for (const Quality q : {Quality::Low, Quality::Medium, Quality::High}) {
-        CAPTURE(qualityName(q));
-        const ShadowSettings s = shadowSettings(q);
-        const auto splits = cascadeSplits(frustum.nearDist, s.distance, s.cascades);
+    for (const Quality q : {Quality::LOW, Quality::MEDIUM, Quality::HIGH})
+    {
+        CAPTURE(QualityName(q));
+        const ShadowSettings s = MakeShadowSettings(q);
+        const auto splits = CascadeSplits(frustum.nearDist, s.distance, s.cascades);
         std::vector<Cascade> cascades;
         for (int c = 0; c < s.cascades; ++c)
-            cascades.push_back(fitCascade(frustumSlice(frustum, splits[static_cast<std::size_t>(c)], splits[static_cast<std::size_t>(c) + 1]),
-                                          light, s.mapSize));
+        {
+            cascades.push_back(FitCascade(
+                FrustumSlice(frustum, splits[static_cast<std::size_t>(c)], splits[static_cast<std::size_t>(c) + 1]),
+                light, s.mapSize));
+        }
         std::size_t drawn = 0;
         std::vector<bool> inRange(casters.size(), false);
-        for (const auto& list : assignCasters(cascades, casters)) {
+        for (const auto& list : AssignCasters(cascades, casters))
+        {
             drawn += list.size();
             for (const std::uint32_t i : list)
+            {
                 inRange[i] = true;
+            }
         }
         const auto unique = static_cast<std::size_t>(std::count(inRange.begin(), inRange.end(), true));
-        const std::string report = std::string(qualityName(q)) + ": " + std::to_string(drawn) +
-                                   " caster draws for " + std::to_string(unique) + " casters in range of " +
-                                   std::to_string(casters.size());
+        const std::string report = std::string(QualityName(q)) + ": " + std::to_string(drawn) + " caster draws for " +
+                                   std::to_string(unique) + " casters in range of " + std::to_string(casters.size());
         MESSAGE(report);
         CHECK(drawn <= unique * 3 / 2);
         CHECK(drawn < casters.size() * static_cast<std::size_t>(s.cascades) / 2);

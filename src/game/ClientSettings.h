@@ -10,17 +10,19 @@
 #include <string>
 #include <vector>
 
-namespace tg::game {
+namespace tg::game
+{
 
-struct ClientSettings {
+struct ClientSettings
+{
     std::string playerName;                 // empty: ask (the menu suggests "player")
     std::vector<std::string> recentServers; // "host" or "host:port", most recent first
     bool reticleOnHit = true;
-    float reticleDistance = 50.0f;          // metres, for the fixed crosshair
+    float reticleDistance = 50.0f; // metres, for the fixed crosshair
     std::string offlineMap = "proving_ground";
-    std::string offlineMode;                // "", ffa, tdm or ctf ("" = practice)
-    std::vector<std::string> blockedNames;  // chat and DMs from these players are hidden
-    bool hideFiltered = false;              // hide chat lines the server's filter masked (else show the ***)
+    std::string offlineMode;               // "", ffa, tdm or ctf ("" = practice)
+    std::vector<std::string> blockedNames; // chat and DMs from these players are hidden
+    bool hideFiltered = false;             // hide chat lines the server's filter masked (else show the ***)
     // "host:port" -> the server's identity key (hex), learned on the first
     // visit; a different key later gets a warning.
     std::map<std::string, std::string> knownServers;
@@ -40,14 +42,14 @@ struct ClientSettings {
     bool operator==(const ClientSettings&) const = default;
 };
 
-inline constexpr std::size_t kMaxRecentServers = 8;
+inline constexpr std::size_t MAX_RECENT_SERVERS = 8;
 
 // Missing or unreadable files give the defaults (and *error says why, for
 // the log); a value of the wrong kind is skipped.
-[[nodiscard]] ClientSettings loadClientSettings(const std::filesystem::path& file, std::string* error = nullptr);
-bool saveClientSettings(const std::filesystem::path& file, const ClientSettings& settings);
+[[nodiscard]] ClientSettings LoadClientSettings(const std::filesystem::path& file, std::string* error = nullptr);
+bool SaveClientSettings(const std::filesystem::path& file, const ClientSettings& settings);
 
 // Puts a server at the top of the recent list (once; the list stays short).
-void rememberServer(ClientSettings& settings, const std::string& address);
+void RememberServer(ClientSettings& settings, const std::string& address);
 
 } // namespace tg::game

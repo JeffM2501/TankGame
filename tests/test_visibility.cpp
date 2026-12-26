@@ -20,84 +20,89 @@
 using namespace tg;
 using namespace tg::sim;
 
-namespace {
-
-constexpr float kDt = 1.0f / 60.0f;
-constexpr float kUpdate = 0.1f; // seconds per visibility update in these tests
-
-const Defs& defs()
+namespace
 {
-    static const Defs d = [] {
-        const auto dir = findDataDir();
+
+constexpr float DT = 1.0f / 60.0f;
+constexpr float UPDATE = 0.1f; // seconds per visibility update in these tests
+
+const Defs& GetDefs()
+{
+    static const Defs d = []
+    {
+        const auto dir = FindDataDir();
         REQUIRE_MESSAGE(dir, "data/ directory not found");
         std::string error;
-        auto loaded = loadDefs(*dir, &error);
+        auto loaded = LoadDefs(*dir, &error);
         REQUIRE_MESSAGE(loaded, error);
         return *loaded;
     }();
     return d;
 }
 
-Json wall(glm::vec3 pos, glm::vec3 size)
+Json Wall(glm::vec3 pos, glm::vec3 size)
 {
-    return {{"id", Guid::generate()},
+    return {{"id", Guid::Generate()},
             {"transform", {{"position", {pos.x, pos.y, pos.z}}, {"yaw", 0}}},
             {"box", {{"size", {size.x, size.y, size.z}}}}};
 }
 
 // 200x200 arena with spawns at z = -60 (team 0) and z = +60 (team 1), flags
 // at z = -80 and z = +80, and the given walls.
-Map arena(const Json& walls = Json::array())
+Map Arena(const Json& walls = Json::array())
 {
     Json entities = Json::array({
-        {{"id", Guid::generate()}, {"transform", {{"position", {0, 0, -60}}, {"yaw", 0}}}, {"spawn", {{"team", 0}}}},
-        {{"id", Guid::generate()}, {"transform", {{"position", {0, 0, 60}}, {"yaw", 180}}}, {"spawn", {{"team", 1}}}},
-        {{"id", Guid::generate()}, {"transform", {{"position", {0, 0, -80}}}}, {"flag", {{"team", 0}}}},
-        {{"id", Guid::generate()}, {"transform", {{"position", {0, 0, 80}}}}, {"flag", {{"team", 1}}}},
+        {{"id", Guid::Generate()}, {"transform", {{"position", {0, 0, -60}}, {"yaw", 0}}}, {"spawn", {{"team", 0}}}},
+        {{"id", Guid::Generate()}, {"transform", {{"position", {0, 0, 60}}, {"yaw", 180}}}, {"spawn", {{"team", 1}}}},
+        {{"id", Guid::Generate()}, {"transform", {{"position", {0, 0, -80}}}}, {"flag", {{"team", 0}}}},
+        {{"id", Guid::Generate()}, {"transform", {{"position", {0, 0, 80}}}}, {"flag", {{"team", 1}}}},
     });
     for (const auto& w : walls)
+    {
         entities.push_back(w);
+    }
     std::string error;
-    auto map = parseMap({{"format", 1}, {"name", "arena"}, {"size", {200, 200}}, {"entities", entities}}, &error);
+    auto map = ParseMap({{"format", 1}, {"name", "arena"}, {"size", {200, 200}}, {"entities", entities}}, &error);
     REQUIRE_MESSAGE(map, error);
     return *map;
 }
 
-Loadout build(std::string main = "blaster", std::string alt = "", std::string active = "")
+Loadout Build(std::string main = "blaster", std::string alt = "", std::string active = "")
 {
     return {"medium", std::move(main), std::move(alt), {}, std::move(active)};
 }
 
-std::uint32_t place(World& world, const Loadout& loadout, int team, glm::vec3 pos, float yawDeg = 0.0f)
+std::uint32_t Place(World& world, const Loadout& loadout, int team, glm::vec3 pos, float yawDeg = 0.0f)
 {
-    const std::uint32_t id = world.addTank(loadout, team);
+    const std::uint32_t id = world.AddTank(loadout, team);
     REQUIRE(id != 0);
-    world.setTankState(id, pos, glm::radians(yawDeg));
+    world.SetTankState(id, pos, glm::radians(yawDeg));
     TankInput idle;
     idle.aimYaw = glm::radians(yawDeg);
-    world.setInput(id, idle);
+    world.SetInput(id, idle);
     return id;
 }
 
-std::vector<SimEvent> run(World& world, int ticks)
+std::vector<SimEvent> Run(World& world, int ticks)
 {
     std::vector<SimEvent> all;
-    for (int i = 0; i < ticks; ++i) {
-        world.step(kDt);
-        all.insert(all.end(), world.events().begin(), world.events().end());
+    for (int i = 0; i < ticks; ++i)
+    {
+        world.Step(DT);
+        all.insert(all.end(), world.Events().begin(), world.Events().end());
     }
     return all;
 }
 
-void hold(World& world, std::uint32_t id, float yawDeg, bool active)
+void Hold(World& world, std::uint32_t id, float yawDeg, bool active)
 {
     TankInput in;
     in.aimYaw = glm::radians(yawDeg);
     in.active = active;
-    world.setInput(id, in);
+    world.SetInput(id, in);
 }
 
-WorldRules teams(GameMode mode = GameMode::TeamDeathmatch)
+WorldRules Teams(GameMode mode = GameMode::TEAM_DEATHMATCH)
 {
     WorldRules r;
     r.teams = 2;
@@ -106,211 +111,224 @@ WorldRules teams(GameMode mode = GameMode::TeamDeathmatch)
 }
 
 // A tall wall across the middle of the arena (x -20..20, z -1..1).
-const Json kTallWall = Json::array({wall({0, 0, 0}, {40, 8, 2})});
+const Json TALL_WALL = Json::array({Wall({0, 0, 0}, {40, 8, 2})});
 
 } // namespace
 
 TEST_CASE("Walls hide enemies; the grace period keeps them briefly")
 {
-    World world(defs(), arena(kTallWall), teams());
-    const std::uint32_t viewer = place(world, build(), 0, {0, 0, -20});
-    const std::uint32_t enemy = place(world, build(), 1, {0, 0, 20}, 180);
-    const std::uint32_t mate = place(world, build(), 0, {0, 0, -60});
-    run(world, 2);
+    World world(GetDefs(), Arena(TALL_WALL), Teams());
+    const std::uint32_t viewer = Place(world, Build(), 0, {0, 0, -20});
+    const std::uint32_t enemy = Place(world, Build(), 1, {0, 0, 20}, 180);
+    const std::uint32_t mate = Place(world, Build(), 0, {0, 0, -60});
+    Run(world, 2);
 
     Visibility vis;
-    vis.update(world, {}, kUpdate);
-    CHECK_FALSE(vis.visible(viewer, enemy));
-    CHECK(vis.contact(viewer, enemy) == 0);
-    CHECK(vis.visible(viewer, viewer));
-    CHECK(vis.visible(viewer, mate)); // teammates are always known
-    CHECK(vis.contact(viewer, mate) == kContactTeammate);
-    CHECK_FALSE(vis.visible(viewer, 999));
+    vis.Update(world, {}, UPDATE);
+    CHECK_FALSE(vis.Visible(viewer, enemy));
+    CHECK(vis.Contact(viewer, enemy) == 0);
+    CHECK(vis.Visible(viewer, viewer));
+    CHECK(vis.Visible(viewer, mate)); // teammates are always known
+    CHECK(vis.Contact(viewer, mate) == CONTACT_TEAMMATE);
+    CHECK_FALSE(vis.Visible(viewer, 999));
 
-    world.setTankState(enemy, {60, 0, 20}, glm::pi<float>()); // out from behind the wall
-    vis.update(world, {}, kUpdate);
-    CHECK(vis.visible(viewer, enemy));
-    CHECK(vis.visible(enemy, viewer));
-    CHECK((vis.contact(viewer, enemy) & kContactSeen) != 0);
+    world.SetTankState(enemy, {60, 0, 20}, glm::pi<float>()); // out from behind the wall
+    vis.Update(world, {}, UPDATE);
+    CHECK(vis.Visible(viewer, enemy));
+    CHECK(vis.Visible(enemy, viewer));
+    CHECK((vis.Contact(viewer, enemy) & CONTACT_SEEN) != 0);
 
-    world.setTankState(enemy, {0, 0, 20}, glm::pi<float>()); // back into cover
-    vis.update(world, {}, kUpdate);
-    CHECK(vis.visible(viewer, enemy)); // still within the grace period
+    world.SetTankState(enemy, {0, 0, 20}, glm::pi<float>()); // back into cover
+    vis.Update(world, {}, UPDATE);
+    CHECK(vis.Visible(viewer, enemy)); // still within the grace period
     for (int i = 0; i < 4; ++i)
-        vis.update(world, {}, kUpdate);
-    CHECK_FALSE(vis.visible(viewer, enemy));
-    CHECK(vis.radar(viewer).size() == 1); // just the teammate
+    {
+        vis.Update(world, {}, UPDATE);
+    }
+    CHECK_FALSE(vis.Visible(viewer, enemy));
+    CHECK(vis.Radar(viewer).size() == 1); // just the teammate
 }
 
 TEST_CASE("The third-person camera sees over a low wall that hides the turret")
 {
     // The wall sits just in front of the viewer, higher than its turret.
-    for (const float height : {2.5f, 8.0f}) {
-        World world(defs(), arena(Json::array({wall({0, 0, -15}, {40, height, 2})})), teams());
-        const std::uint32_t viewer = place(world, build(), 0, {0, 0, -19});
-        const std::uint32_t enemy = place(world, build(), 1, {0, 0, 20}, 180);
-        run(world, 2);
-        const Tank& v = *world.findTank(viewer);
-        REQUIRE(v.turretPivot().y < height);
+    for (const float height : {2.5f, 8.0f})
+    {
+        World world(GetDefs(), Arena(Json::array({Wall({0, 0, -15}, {40, height, 2})})), Teams());
+        const std::uint32_t viewer = Place(world, Build(), 0, {0, 0, -19});
+        const std::uint32_t enemy = Place(world, Build(), 1, {0, 0, 20}, 180);
+        Run(world, 2);
+        const Tank& v = *world.FindTank(viewer);
+        REQUIRE(v.TurretPivot().y < height);
         Visibility vis;
-        vis.update(world, {}, kUpdate);
+        vis.Update(world, {}, UPDATE);
         CAPTURE(height);
-        CHECK(vis.visible(viewer, enemy) == (height < 5.0f));
+        CHECK(vis.Visible(viewer, enemy) == (height < 5.0f));
     }
 }
 
 TEST_CASE("Teammates spot for each other; jamming hides the spotted")
 {
-    for (const bool jam : {false, true}) {
+    for (const bool jam : {false, true})
+    {
         CAPTURE(jam);
-        World world(defs(), arena(kTallWall), teams());
-        const std::uint32_t blind = place(world, build(), 0, {0, 0, -60});   // behind the wall
-        const std::uint32_t spotter = place(world, build(), 0, {60, 0, -20}); // around the side
-        const std::uint32_t enemy = place(world, build("blaster", "", jam ? "jamming" : ""), 1, {0, 0, 20}, 180);
-        hold(world, enemy, 180, jam);
-        run(world, 2);
-        CHECK(world.findTank(enemy)->effectOn(AccessoryEffect::Jamming) == jam);
+        World world(GetDefs(), Arena(TALL_WALL), Teams());
+        const std::uint32_t blind = Place(world, Build(), 0, {0, 0, -60});    // behind the wall
+        const std::uint32_t spotter = Place(world, Build(), 0, {60, 0, -20}); // around the side
+        const std::uint32_t enemy = Place(world, Build("blaster", "", jam ? "jamming" : ""), 1, {0, 0, 20}, 180);
+        Hold(world, enemy, 180, jam);
+        Run(world, 2);
+        CHECK(world.FindTank(enemy)->EffectOn(AccessoryEffect::JAMMING) == jam);
 
         Visibility vis;
-        vis.update(world, {}, kUpdate);
-        CHECK(vis.visible(spotter, enemy)); // seen directly, jammer or not
-        CHECK((vis.contact(spotter, enemy) & kContactSeen) != 0);
-        CHECK_FALSE(vis.visible(blind, enemy)); // on radar at most, never drawn
-        CHECK(vis.contact(blind, enemy) == (jam ? 0 : kContactSpotted));
+        vis.Update(world, {}, UPDATE);
+        CHECK(vis.Visible(spotter, enemy)); // seen directly, jammer or not
+        CHECK((vis.Contact(spotter, enemy) & CONTACT_SEEN) != 0);
+        CHECK_FALSE(vis.Visible(blind, enemy)); // on radar at most, never drawn
+        CHECK(vis.Contact(blind, enemy) == (jam ? 0 : CONTACT_SPOTTED));
     }
 }
 
 TEST_CASE("Enhanced Sensors see through walls unless the target jams")
 {
-    for (const bool jam : {false, true}) {
+    for (const bool jam : {false, true})
+    {
         CAPTURE(jam);
-        World world(defs(), arena(kTallWall), teams());
-        const std::uint32_t viewer = place(world, build("blaster", "", "sensors"), 0, {0, 0, -60});
-        const std::uint32_t enemy = place(world, build("blaster", "", jam ? "jamming" : ""), 1, {0, 0, 20}, 180);
-        const std::uint32_t far = place(world, build(), 1, {0, 0, 95}, 180); // beyond the sensor radius
-        hold(world, viewer, 0, true);
-        hold(world, enemy, 180, jam);
-        run(world, 2);
-        REQUIRE(world.findTank(viewer)->effectOn(AccessoryEffect::Sensors));
+        World world(GetDefs(), Arena(TALL_WALL), Teams());
+        const std::uint32_t viewer = Place(world, Build("blaster", "", "sensors"), 0, {0, 0, -60});
+        const std::uint32_t enemy = Place(world, Build("blaster", "", jam ? "jamming" : ""), 1, {0, 0, 20}, 180);
+        const std::uint32_t far = Place(world, Build(), 1, {0, 0, 95}, 180); // beyond the sensor radius
+        Hold(world, viewer, 0, true);
+        Hold(world, enemy, 180, jam);
+        Run(world, 2);
+        REQUIRE(world.FindTank(viewer)->EffectOn(AccessoryEffect::SENSORS));
 
         Visibility vis;
-        vis.update(world, {}, kUpdate);
-        CHECK_FALSE(vis.visible(viewer, enemy));
-        CHECK(vis.contact(viewer, enemy) == (jam ? 0 : kContactSensed));
-        CHECK(vis.contact(viewer, far) == 0);
+        vis.Update(world, {}, UPDATE);
+        CHECK_FALSE(vis.Visible(viewer, enemy));
+        CHECK(vis.Contact(viewer, enemy) == (jam ? 0 : CONTACT_SENSED));
+        CHECK(vis.Contact(viewer, far) == 0);
     }
 }
 
 TEST_CASE("Marks, flag carriers and shots put hidden enemies on radar")
 {
-    World world(defs(), arena(kTallWall), teams(GameMode::CaptureTheFlag));
-    const std::uint32_t viewer = place(world, build(), 0, {-5, 0, -40});
-    const std::uint32_t designator = place(world, build("blaster", "designator"), 0, {60, 0, -20});
-    const std::uint32_t enemy = place(world, build(), 1, {0, 0, 20}, 180);
-    const std::uint32_t raider = place(world, build(), 1, {0, 0, -80}, 180); // on team 0's flag
-    run(world, 2);
-    REQUIRE(world.carriedFlag(raider));
+    World world(GetDefs(), Arena(TALL_WALL), Teams(GameMode::CAPTURE_THE_FLAG));
+    const std::uint32_t viewer = Place(world, Build(), 0, {-5, 0, -40});
+    const std::uint32_t designator = Place(world, Build("blaster", "designator"), 0, {60, 0, -20});
+    const std::uint32_t enemy = Place(world, Build(), 1, {0, 0, 20}, 180);
+    const std::uint32_t raider = Place(world, Build(), 1, {0, 0, -80}, 180); // on team 0's flag
+    Run(world, 2);
+    REQUIRE(world.CarriedFlag(raider));
 
     Visibility vis;
-    vis.update(world, {}, kUpdate);
-    CHECK(vis.contact(viewer, enemy) == kContactSpotted);
-    CHECK((vis.contact(viewer, raider) & kContactCarrier) != 0);
-    CHECK((vis.contact(enemy, raider) & kContactCarrier) == 0); // a teammate, not a carrier contact
-    CHECK(vis.contact(enemy, raider) == kContactTeammate);
+    vis.Update(world, {}, UPDATE);
+    CHECK(vis.Contact(viewer, enemy) == CONTACT_SPOTTED);
+    CHECK((vis.Contact(viewer, raider) & CONTACT_CARRIER) != 0);
+    CHECK((vis.Contact(enemy, raider) & CONTACT_CARRIER) == 0); // a teammate, not a carrier contact
+    CHECK(vis.Contact(enemy, raider) == CONTACT_TEAMMATE);
 
     // Marked: the designator tags the enemy, then drives back behind the wall.
-    const Tank& d = *world.findTank(designator);
-    const glm::vec3 to = world.findTank(enemy)->hitbox().center() - d.turretPivot();
+    const Tank& d = *world.FindTank(designator);
+    const glm::vec3 to = world.FindTank(enemy)->Hitbox().Center() - d.TurretPivot();
     TankInput aim;
     aim.aimYaw = std::atan2(to.x, to.z);
     aim.aimPitch = std::atan2(to.y, std::sqrt(to.x * to.x + to.z * to.z));
     aim.fireAlt = true;
-    world.setInput(designator, aim);
-    run(world, 30);
-    REQUIRE(world.findTank(enemy)->markedTimer > 0.0f);
-    world.setTankState(designator, {0, 0, -60}, 0.0f);
-    world.setInput(designator, {});
-    run(world, 1);
+    world.SetInput(designator, aim);
+    Run(world, 30);
+    REQUIRE(world.FindTank(enemy)->markedTimer > 0.0f);
+    world.SetTankState(designator, {0, 0, -60}, 0.0f);
+    world.SetInput(designator, {});
+    Run(world, 1);
     for (int i = 0; i < 5; ++i)
-        vis.update(world, {}, kUpdate);
-    CHECK(vis.contact(viewer, enemy) == kContactMarked);
-    CHECK_FALSE(vis.visible(viewer, enemy));
+    {
+        vis.Update(world, {}, UPDATE);
+    }
+    CHECK(vis.Contact(viewer, enemy) == CONTACT_MARKED);
+    CHECK_FALSE(vis.Visible(viewer, enemy));
 
     // Fired: a shot reveals the shooter for a couple of seconds.
     TankInput fire;
     fire.aimYaw = glm::pi<float>();
     fire.fire = true;
-    world.setInput(raider, fire);
-    const auto events = run(world, 1);
-    world.setInput(raider, {});
-    vis.update(world, events, kUpdate);
-    CHECK(vis.revealed(raider));
-    CHECK((vis.contact(viewer, raider) & kContactFired) != 0);
+    world.SetInput(raider, fire);
+    const auto events = Run(world, 1);
+    world.SetInput(raider, {});
+    vis.Update(world, events, UPDATE);
+    CHECK(vis.Revealed(raider));
+    CHECK((vis.Contact(viewer, raider) & CONTACT_FIRED) != 0);
     for (int i = 0; i < 25; ++i)
-        vis.update(world, {}, kUpdate);
-    CHECK_FALSE(vis.revealed(raider));
-    CHECK((vis.contact(viewer, raider) & kContactFired) == 0);
+    {
+        vis.Update(world, {}, UPDATE);
+    }
+    CHECK_FALSE(vis.Revealed(raider));
+    CHECK((vis.Contact(viewer, raider) & CONTACT_FIRED) == 0);
 }
 
 TEST_CASE("Free-for-all: everyone else is an enemy")
 {
     WorldRules ffa;
     ffa.teams = 1;
-    ffa.mode = GameMode::FreeForAll;
-    World world(defs(), arena(kTallWall), ffa);
-    const std::uint32_t a = place(world, build(), 0, {0, 0, -20});
-    const std::uint32_t b = place(world, build(), 0, {60, 0, 20}, 180);
-    const std::uint32_t c = place(world, build(), 0, {0, 0, 20}, 180);
-    run(world, 2);
+    ffa.mode = GameMode::FREE_FOR_ALL;
+    World world(GetDefs(), Arena(TALL_WALL), ffa);
+    const std::uint32_t a = Place(world, Build(), 0, {0, 0, -20});
+    const std::uint32_t b = Place(world, Build(), 0, {60, 0, 20}, 180);
+    const std::uint32_t c = Place(world, Build(), 0, {0, 0, 20}, 180);
+    Run(world, 2);
     Visibility vis;
-    vis.update(world, {}, kUpdate);
-    CHECK(vis.contact(a, b) == kContactSeen);
-    CHECK_FALSE(vis.visible(a, c));
-    CHECK(vis.contact(a, c) == 0); // b sees c, but b is not a's teammate
+    vis.Update(world, {}, UPDATE);
+    CHECK(vis.Contact(a, b) == CONTACT_SEEN);
+    CHECK_FALSE(vis.Visible(a, c));
+    CHECK(vis.Contact(a, c) == 0); // b sees c, but b is not a's teammate
 }
 
 TEST_CASE("Shots are heard within range")
 {
-    CHECK(hearsShot({0, 0, 0}, {0, 0, kShotHearingRange - 1.0f}));
-    CHECK_FALSE(hearsShot({0, 0, 0}, {0, 0, kShotHearingRange + 1.0f}));
+    CHECK(HearsShot({0, 0, 0}, {0, 0, SHOT_HEARING_RANGE - 1.0f}));
+    CHECK_FALSE(HearsShot({0, 0, 0}, {0, 0, SHOT_HEARING_RANGE + 1.0f}));
 }
 
 TEST_CASE("A tank whose corner shows past cover is seen")
 {
     // A tall wall from x = -20 to x = 0 across z = 0; the viewer looks past its end at x = 0.
-    World world(defs(), arena(Json::array({wall({-10, 0, 0}, {20, 8, 2})})), teams());
-    const std::uint32_t viewer = place(world, build(), 0, {0, 0, -20});
+    World world(GetDefs(), Arena(Json::array({Wall({-10, 0, 0}, {20, 8, 2})})), Teams());
+    const std::uint32_t viewer = Place(world, Build(), 0, {0, 0, -20});
     // The enemy turned 35 degrees, its gun aimed away from the gap (towards -x).
     const float hullYaw = glm::radians(35.0f);
-    const float away = forwardFromYaw(glm::half_pi<float>()).x < 0.0f ? glm::half_pi<float>() : -glm::half_pi<float>();
-    const std::uint32_t enemy = place(world, build(), 1, {0, 0, 10});
+    const float away = ForwardFromYaw(glm::half_pi<float>()).x < 0.0f ? glm::half_pi<float>() : -glm::half_pi<float>();
+    const std::uint32_t enemy = Place(world, Build(), 1, {0, 0, 10});
     TankInput aim;
     aim.aimYaw = away;
-    world.setInput(enemy, aim);
-    world.setTankState(enemy, {0, 0, 10}, hullYaw);
-    run(world, 120); // the turret turns
+    world.SetInput(enemy, aim);
+    world.SetTankState(enemy, {0, 0, 10}, hullYaw);
+    Run(world, 120); // the turret turns
 
     // Where it stands: only the corner that reaches furthest towards +x pokes past the wall's end.
-    const Tank* t = world.findTank(enemy);
+    const Tank* t = world.FindTank(enemy);
     REQUIRE(t);
-    const std::vector<glm::vec3> at = sightPoints(*t);
+    const std::vector<glm::vec3> at = SightPoints(*t);
     float corner = -1e9f, rest = -1e9f;
     for (std::size_t i = 0; i < at.size(); ++i)
+    {
         (i >= 6 && i < 14 ? corner : rest) = std::max(i >= 6 && i < 14 ? corner : rest, at[i].x);
+    }
     REQUIRE(corner - rest > 0.6f); // the corner sticks out further than anything else
     const glm::vec3 start = t->position;
     const float shift = 0.3f - corner; // that corner 0.3 m past the end, everything else behind it
-    world.setTankState(enemy, start + glm::vec3(shift, 0, 0), hullYaw);
-    run(world, 1);
+    world.SetTankState(enemy, start + glm::vec3(shift, 0, 0), hullYaw);
+    Run(world, 1);
 
     Visibility vis;
-    vis.update(world, {}, kUpdate);
-    CHECK(vis.visible(viewer, enemy));
+    vis.Update(world, {}, UPDATE);
+    CHECK(vis.Visible(viewer, enemy));
 
     // Fully behind the wall: hidden (once the grace period runs out).
-    world.setTankState(enemy, start + glm::vec3(shift - 3.0f, 0, 0), hullYaw);
-    run(world, 1);
+    world.SetTankState(enemy, start + glm::vec3(shift - 3.0f, 0, 0), hullYaw);
+    Run(world, 1);
     for (int i = 0; i < 5; ++i)
-        vis.update(world, {}, kUpdate);
-    CHECK_FALSE(vis.visible(viewer, enemy));
+    {
+        vis.Update(world, {}, UPDATE);
+    }
+    CHECK_FALSE(vis.Visible(viewer, enemy));
 }

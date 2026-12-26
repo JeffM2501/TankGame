@@ -4,10 +4,11 @@
 
 #include <string_view>
 
-namespace tg::log {
+namespace tg::log
+{
 
 // Sets up the default logger (colored console) named after the application.
-void init(std::string_view appName, bool verbose = false);
+void Init(std::string_view appName, bool verbose = false);
 
 } // namespace tg::log
 

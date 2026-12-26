@@ -4,9 +4,10 @@
 
 #include <string>
 
-namespace tg::log {
+namespace tg::log
+{
 
-void init(std::string_view appName, bool verbose)
+void Init(std::string_view appName, bool verbose)
 {
     auto logger = spdlog::stdout_color_mt(std::string(appName));
     spdlog::set_default_logger(logger);

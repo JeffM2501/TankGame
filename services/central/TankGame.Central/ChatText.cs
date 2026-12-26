@@ -10,7 +10,7 @@ namespace TankGame.Central;
 // filtering is left to the receiving game client, by its own setting.
 public static class ChatText
 {
-    public const int MaxLength = 200; // code points (net::kMaxChatLength)
+    public const int MaxLength = 200; // code points (net::MAX_CHAT_LENGTH)
 
     private static bool IsSpace(int c) =>
         c is 0x09 or 0x0A or 0x0D or 0x20 or 0x85 or 0xA0 or 0x1680 or 0x2028 or 0x2029 or 0x202F or 0x205F or 0x3000 ||

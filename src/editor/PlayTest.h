@@ -15,9 +15,11 @@
 
 struct SDL_Process;
 
-namespace tg::editor {
+namespace tg::editor
+{
 
-struct PlayTestSettings {
+struct PlayTestSettings
+{
     std::string mode = "ffa"; // ffa, tdm or ctf
     int teams = 2;            // team modes: 2-4
     int bots = 2;
@@ -27,9 +29,15 @@ struct PlayTestSettings {
     bool operator==(const PlayTestSettings&) const = default;
 };
 
-class PlayTest {
+class PlayTest
+{
 public:
-    enum class Started { Server, Reloading, Failed };
+    enum class Started
+    {
+        SERVER,
+        RELOADING,
+        FAILED
+    };
 
     explicit PlayTest(std::shared_ptr<LogSink> log);
     ~PlayTest();
@@ -39,37 +47,59 @@ public:
     // Plays the (just saved) map: starts the server, then the client once the
     // server listens. With the server already up on this map and these
     // settings, the save reloads its room: only a closed client is opened again.
-    Started play(const std::filesystem::path& map, const PlayTestSettings& settings, std::string* error);
-    void stop();
+    Started Play(const std::filesystem::path& map, const PlayTestSettings& settings, std::string* error);
+    void Stop();
     // Each frame: takes the processes' output, opens the client once the server
     // listens, and notices processes that ended.
-    void update();
+    void Update();
 
-    [[nodiscard]] bool serverRunning() const { return m_server.process != nullptr; }
-    [[nodiscard]] bool clientRunning() const { return m_client.process != nullptr; }
+    [[nodiscard]] bool ServerRunning() const
+    {
+        return m_server.process != nullptr;
+    }
+    [[nodiscard]] bool ClientRunning() const
+    {
+        return m_client.process != nullptr;
+    }
     // The server is up and taking players (and the script debugger, on port + 1).
-    [[nodiscard]] bool serverListening() const { return m_server.process && m_listening; }
-    [[nodiscard]] int port() const { return m_settings.port; }
+    [[nodiscard]] bool ServerListening() const
+    {
+        return m_server.process && m_listening;
+    }
+    [[nodiscard]] int Port() const
+    {
+        return m_settings.port;
+    }
     // Where it stands, for the panel ("" when nothing ran yet).
-    [[nodiscard]] const std::string& state() const { return m_state; }
-    [[nodiscard]] bool stateBad() const { return m_stateBad; }
+    [[nodiscard]] const std::string& GetState() const
+    {
+        return m_state;
+    }
+    [[nodiscard]] bool StateBad() const
+    {
+        return m_stateBad;
+    }
     // Set once when the server stops before it listens (why, from its log).
-    [[nodiscard]] std::string takeFailure() { return std::exchange(m_failure, {}); }
+    [[nodiscard]] std::string TakeFailure()
+    {
+        return std::exchange(m_failure, {});
+    }
 
 private:
-    struct Child {
+    struct Child
+    {
         SDL_Process* process = nullptr;
         std::string source;  // server or client
         std::string pending; // output not yet ending in a newline
         std::string lastError;
     };
 
-    bool start(Child& child, const std::vector<std::string>& args, std::string* error);
-    void pump(Child& child); // output into the log
-    bool reap(Child& child, int* exitCode); // true once it ended (and is gone)
-    void kill(Child& child, bool politely);
-    void startClient();
-    void setState(std::string text, bool bad = false);
+    bool Start(Child& child, const std::vector<std::string>& args, std::string* error);
+    void Pump(Child& child);                // output into the log
+    bool Reap(Child& child, int* exitCode); // true once it ended (and is gone)
+    void Kill(Child& child, bool politely);
+    void StartClient();
+    void SetState(std::string text, bool bad = false);
 
     std::shared_ptr<LogSink> m_log;
     std::filesystem::path m_binDir;

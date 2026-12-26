@@ -12,52 +12,75 @@
 #include <span>
 #include <vector>
 
-namespace tg::audio {
+namespace tg::audio
+{
 
-inline constexpr int kSampleRate = 48000;
+inline constexpr int SAMPLE_RATE = 48000;
 
-enum class Bus : std::uint8_t { Effects, Engines, Interface, Count };
-
-// Mono samples at kSampleRate.
-struct SoundBuffer {
-    std::vector<float> samples;
-    [[nodiscard]] float seconds() const { return static_cast<float>(samples.size()) / kSampleRate; }
+enum class Bus : std::uint8_t
+{
+    EFFECTS,
+    ENGINES,
+    USER_INTERFACE,
+    COUNT
 };
 
-class Mixer {
+// Mono samples at SAMPLE_RATE.
+struct SoundBuffer
+{
+    std::vector<float> samples;
+    [[nodiscard]] float Seconds() const
+    {
+        return static_cast<float>(samples.size()) / SAMPLE_RATE;
+    }
+};
+
+class Mixer
+{
 public:
-    static constexpr std::size_t kMaxVoices = 48; // one-shots
-    static constexpr std::size_t kMaxLoops = 8;   // engines
+    static constexpr std::size_t MAX_VOICES = 48; // one-shots
+    static constexpr std::size_t MAX_LOOPS = 8;   // engines
 
     // Starts a one-shot; false when it was dropped (silent, or quieter than
     // every voice playing with all of them busy).
-    bool play(const SoundBuffer* sound, float left, float right, float pitch, Bus bus);
+    bool Play(const SoundBuffer* sound, float left, float right, float pitch, Bus bus);
     // Keeps a looping voice going under `key` (a tank id); its gains and pitch
-    // glide to these values. Loops not set again before the next endLoops()
+    // glide to these values. Loops not set again before the next EndLoops()
     // fade out. False when all loops are taken by others.
-    bool setLoop(std::uint32_t key, const SoundBuffer* sound, float left, float right, float pitch);
+    bool SetLoop(std::uint32_t key, const SoundBuffer* sound, float left, float right, float pitch);
     // Fades out the loops not set since the last call.
-    void endLoops();
+    void EndLoops();
 
-    void setMaster(float volume);
-    void setBusVolume(Bus bus, float volume);
-    [[nodiscard]] float busVolume(Bus bus) const { return m_bus[static_cast<std::size_t>(bus)]; }
+    void SetMaster(float volume);
+    void SetBusVolume(Bus bus, float volume);
+    [[nodiscard]] float BusVolume(Bus bus) const
+    {
+        return m_bus[static_cast<std::size_t>(bus)];
+    }
 
     // Adds `frames` stereo frames (interleaved) to silence in `out`.
-    void mix(std::span<float> out);
+    void Mix(std::span<float> out);
 
-    [[nodiscard]] std::size_t voiceCount() const { return m_voices.size(); }
-    [[nodiscard]] std::size_t loopCount() const { return m_loops.size(); }
+    [[nodiscard]] std::size_t VoiceCount() const
+    {
+        return m_voices.size();
+    }
+    [[nodiscard]] std::size_t LoopCount() const
+    {
+        return m_loops.size();
+    }
 
 private:
-    struct Voice {
+    struct Voice
+    {
         const SoundBuffer* sound = nullptr;
         double position = 0.0;
         float pitch = 1.0f;
         float left = 1.0f, right = 1.0f;
-        Bus bus = Bus::Effects;
+        Bus bus = Bus::EFFECTS;
     };
-    struct Loop {
+    struct Loop
+    {
         std::uint32_t key = 0;
         const SoundBuffer* sound = nullptr;
         double position = 0.0;
@@ -69,7 +92,7 @@ private:
     std::vector<Voice> m_voices;
     std::vector<Loop> m_loops;
     float m_master = 0.8f;
-    float m_bus[static_cast<std::size_t>(Bus::Count)] = {1.0f, 1.0f, 1.0f};
+    float m_bus[static_cast<std::size_t>(Bus::COUNT)] = {1.0f, 1.0f, 1.0f};
 };
 
 } // namespace tg::audio

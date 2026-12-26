@@ -145,9 +145,9 @@ class PackageError(Exception):
 
 def read_version() -> str:
     text = (ROOT / "src" / "core" / "Version.h").read_text()
-    m = re.search(r'kVersionString\s*=\s*"([^"]+)"', text)
+    m = re.search(r'VERSION_STRING\s*=\s*"([^"]+)"', text)
     if not m:
-        raise PackageError("no kVersionString in src/core/Version.h")
+        raise PackageError("no VERSION_STRING in src/core/Version.h")
     return m.group(1)
 
 

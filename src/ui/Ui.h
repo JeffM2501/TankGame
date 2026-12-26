@@ -3,8 +3,8 @@
 // RmlUi layer of the client: the combat HUD panel, a message feed, the
 // loadout screen, the main menu, the in-game menu and the room browser.
 // Documents and styles live in data/ui/. Drawn on top of the scene through
-// Renderer::setUiLayer. What the player picks in the menus comes back to the
-// game as UiActions (takeActions()); the game decides what each one does.
+// Renderer::SetUiLayer. What the player picks in the menus comes back to the
+// game as UiActions (TakeActions()); the game decides what each one does.
 
 #include "game/LoadoutEditor.h"
 #include "sim/Defs.h"
@@ -20,71 +20,80 @@
 
 union SDL_Event;
 
-namespace tg::render {
+namespace tg::render
+{
 class Renderer;
 }
 
-namespace tg::ui {
+namespace tg::ui
+{
 
 // What the HUD panel shows, filled in by the game each frame.
-struct HudWeapon {
+struct HudWeapon
+{
     std::string name;
     glm::vec3 color{1.0f};
-    float ready = 1.0f;  // 0..1 cooldown progress
-    bool usable = true;  // enough charge and ammo
-    bool held = false;   // shield up
-    int ammo = -1;       // -1 = unlimited
+    float ready = 1.0f; // 0..1 cooldown progress
+    bool usable = true; // enough charge and ammo
+    bool held = false;  // shield up
+    int ammo = -1;      // -1 = unlimited
     int maxAmmo = 0;
 };
 // Match bar along the top (mode, team scores, clock) and the scoreboard.
-struct HudTeam {
+struct HudTeam
+{
     std::string name;
     glm::vec3 color{1.0f};
     int score = 0;
     bool mine = false;
     std::string flag; // capture the flag: "", "flag taken", "flag dropped"
 };
-struct HudScoreRow {
+struct HudScoreRow
+{
     std::string name;
-    std::string team;   // empty in free-for-all
+    std::string team; // empty in free-for-all
     glm::vec3 color{1.0f};
     int score = 0, kills = 0, deaths = 0, captures = 0;
     bool me = false;
     bool carrier = false; // carrying a flag
     bool alive = true;
-    int rankTier = 0;     // season rank tier: 0 none, 1 Bronze ... 5 Diamond
+    int rankTier = 0; // season rank tier: 0 none, 1 Bronze ... 5 Diamond
 };
-struct HudMatch {
+struct HudMatch
+{
     std::string mode;     // "Capture the flag"; empty hides the bar
     std::string goal;     // "First to 3 captures"
     std::string clock;    // "8:41", or "" with no time limit
     std::string standing; // free-for-all: "2nd of 8 - 5 points"
     std::vector<HudTeam> teams;
     bool showCaptures = false;
-    bool scoreboard = false; // held key or intermission
+    bool scoreboard = false;       // held key or intermission
     std::vector<HudScoreRow> rows; // sorted
-    bool sideList = false;           // compact always-on list, top right
-    std::vector<HudScoreRow> side;   // its rows (the leaders, plus you)
-    std::string banner;    // match result, during the intermission
-    std::string bannerSub; // "Next match in 7 s"
+    bool sideList = false;         // compact always-on list, top right
+    std::vector<HudScoreRow> side; // its rows (the leaders, plus you)
+    std::string banner;            // match result, during the intermission
+    std::string bannerSub;         // "Next match in 7 s"
 };
 
 // One line of the performance overlay: a section of the frame.
-struct HudPerfRow {
+struct HudPerfRow
+{
     std::string name;
     double averageMs = 0.0;
     double worstMs = 0.0;
     bool gpu = false; // measured on the GPU (now and then)
 };
-struct HudPerf {
+struct HudPerf
+{
     bool visible = false;
-    std::string summary;           // fps, frame time and budget
+    std::string summary;            // fps, frame time and budget
     std::vector<std::string> notes; // draw calls, culled, lights...
     std::vector<HudPerfRow> rows;
     double budgetMs = 1000.0 / 60.0;
 };
 
-struct HudState {
+struct HudState
+{
     bool visible = false;
     float hitPoints = 0.0f, maxHitPoints = 1.0f;
     float charge = 0.0f, capacitor = 1.0f;
@@ -92,49 +101,58 @@ struct HudState {
     std::string activeName;  // empty = no active accessory
     std::string activeState; // "ready", "on", "12 s"...
     bool activeOn = false;
-    std::string notice;      // centre of the screen (respawn countdown)
-    std::string hint;        // bottom right
+    std::string notice; // centre of the screen (respawn countdown)
+    std::string hint;   // bottom right
     HudMatch match;
     HudPerf perf;
 };
 
-enum class MessageKind { Info, Good, Bad };
+enum class MessageKind
+{
+    INFO,
+    GOOD,
+    BAD
+};
 
 // Main menu.
-struct MainMenuState {
+struct MainMenuState
+{
     std::string name;
     std::string address;
     std::vector<std::string> recent; // servers, most recent first
     std::vector<std::string> maps;   // offline
     std::string offlineMap;
-    std::string offlineMode;         // "", ffa, tdm or ctf
+    std::string offlineMode; // "", ffa, tdm or ctf
     std::string status;
     bool statusBad = false;
-    bool busy = false;               // connecting: the buttons wait
-    bool noAuth = false;             // join by address without the account service (a local server)
+    bool busy = false;   // connecting: the buttons wait
+    bool noAuth = false; // join by address without the account service (a local server)
 };
 
 // A row of the main menu's server list (from the central service).
-struct ServerRow {
+struct ServerRow
+{
     std::string name;
     std::string detail; // "12 of 64 players - 3 rooms - 203.0.113.7:27650"
     bool official = false;
 };
 
 // The account strip on the main menu (only with a central service).
-struct AccountState {
+struct AccountState
+{
     bool enabled = false;               // a central service is configured
     std::string name;                   // signed in as; empty = signed out
     std::vector<std::string> providers; // "github", "google", "fake"
     std::string note;                   // "Finish signing in in your browser", errors
     bool noteBad = false;
-    bool waiting = false;               // the browser is open: Cancel instead of the buttons
-    std::vector<ServerRow> servers;     // the server list
-    std::string serversNote;            // "No servers are listed right now", errors
+    bool waiting = false;           // the browser is open: Cancel instead of the buttons
+    std::vector<ServerRow> servers; // the server list
+    std::string serversNote;        // "No servers are listed right now", errors
 };
 
 // Room browser.
-struct RoomRow {
+struct RoomRow
+{
     std::uint32_t id = 0;
     std::string name;
     std::string detail;  // "Capture the flag on Twin Bases - Red 2, Blue 1 - 8:41 left"
@@ -143,11 +161,13 @@ struct RoomRow {
     bool permanent = true;
     bool full = false;
 };
-struct RoomModeChoice {
+struct RoomModeChoice
+{
     int id = 0; // sim::GameMode
     std::string name;
 };
-struct RoomBrowserState {
+struct RoomBrowserState
+{
     std::string server;
     bool inLobby = true;
     std::vector<RoomRow> rooms;
@@ -159,7 +179,8 @@ struct RoomBrowserState {
     std::string suggestedName; // the create form's name to start with
 };
 // The create-room form as filled in (numbers as typed; the game checks them).
-struct CreateRoomForm {
+struct CreateRoomForm
+{
     std::string name;
     std::string map;
     int mode = 0;
@@ -169,43 +190,45 @@ struct CreateRoomForm {
     std::vector<std::string> scripts;
 };
 
-struct UiAction {
-    enum class Kind {
-        Connect,     // name, address
-        PlayOffline, // name, map, mode
-        Quit,
-        Resume,      // the in-game menu closed
-        OpenRooms,
-        OpenLoadout,
-        LeaveRoom,   // back to the lobby
-        MainMenu,    // disconnect / leave the offline game
-        JoinRoom,    // roomId
-        CreateRoom,  // form
-        RoomsClosed,
-        SignIn,      // provider
-        SignOut,
-        CancelSignIn,
-        JoinListed,  // name, serverIndex: a server from the list
-        RefreshServers,
-        OpenFriends,
-        FriendsClosed,
-        FriendAdd,     // name
-        FriendAccept,  // accountId
-        FriendDecline, // accountId: decline theirs, or withdraw ours
-        FriendSelect,  // accountId: show the conversation
-        FriendRemove,  // accountId
-        FriendBlock,   // accountId
-        FriendUnblock, // accountId
-        FriendSend,    // accountId, text
-        FriendAppearOffline, // flag
-        OpenStats,
-        StatsClosed,
-        StatsSeason,   // text: the season to show
-        CycleGraphics, // the in-game menu's Graphics button: the next quality preset
-        ToggleEffect,  // text: the effect (bloom, fxaa, ssao, lights, decals) to switch
-        AdjustVolume,  // text: master, effects, engines or interface; flag: up (else down)
+struct UiAction
+{
+    enum class Kind
+    {
+        CONNECT,      // name, address
+        PLAY_OFFLINE, // name, map, mode
+        QUIT,
+        RESUME, // the in-game menu closed
+        OPEN_ROOMS,
+        OPEN_LOADOUT,
+        LEAVE_ROOM,  // back to the lobby
+        MAIN_MENU,   // disconnect / leave the offline game
+        JOIN_ROOM,   // roomId
+        CREATE_ROOM, // form
+        ROOMS_CLOSED,
+        SIGN_IN, // provider
+        SIGN_OUT,
+        CANCEL_SIGN_IN,
+        JOIN_LISTED, // name, serverIndex: a server from the list
+        REFRESH_SERVERS,
+        OPEN_FRIENDS,
+        FRIENDS_CLOSED,
+        FRIEND_ADD,            // name
+        FRIEND_ACCEPT,         // accountId
+        FRIEND_DECLINE,        // accountId: decline theirs, or withdraw ours
+        FRIEND_SELECT,         // accountId: show the conversation
+        FRIEND_REMOVE,         // accountId
+        FRIEND_BLOCK,          // accountId
+        FRIEND_UNBLOCK,        // accountId
+        FRIEND_SEND,           // accountId, text
+        FRIEND_APPEAR_OFFLINE, // flag
+        OPEN_STATS,
+        STATS_CLOSED,
+        STATS_SEASON,   // text: the season to show
+        CYCLE_GRAPHICS, // the in-game menu's Graphics button: the next quality preset
+        TOGGLE_EFFECT,  // text: the effect (bloom, fxaa, ssao, lights, decals) to switch
+        ADJUST_VOLUME,  // text: master, effects, engines or interface; flag: up (else down)
     };
-    Kind kind = Kind::Resume;
+    Kind kind = Kind::RESUME;
     std::string name, address, map, mode, provider;
     std::uint32_t roomId = 0;
     std::size_t serverIndex = 0;
@@ -217,23 +240,27 @@ struct UiAction {
 };
 
 // The friends window: lists on the left, the chat with one friend on the right.
-struct FriendRow {
+struct FriendRow
+{
     std::int64_t id = 0;
     std::string name;
     std::string status; // "In Gatehouse TDM on Presence Arena", "In the menus", "Offline"
     bool online = false;
     int unread = 0;
 };
-struct PersonRow {
+struct PersonRow
+{
     std::int64_t id = 0;
     std::string name;
 };
-struct FriendChatRow {
+struct FriendChatRow
+{
     std::string who, text;
     bool mine = false;
     bool system = false; // "Bert is offline: not sent"
 };
-struct FriendsState {
+struct FriendsState
+{
     bool connected = false;
     bool appearOffline = false;
     std::vector<FriendRow> friends;
@@ -246,22 +273,25 @@ struct FriendsState {
 };
 
 // The stats window (Phase 9 milestone 6): your season, and its leaderboard.
-struct StatsLine {
+struct StatsLine
+{
     std::string label, value;
 };
-struct StatsLeaderRow {
+struct StatsLeaderRow
+{
     long long place = 0;
     std::string name;
     int tier = 0, rating = 0, matches = 0, wins = 0;
     bool mine = false;
 };
-struct StatsState {
+struct StatsState
+{
     bool loading = false;
     std::vector<std::string> seasons; // newest first
     std::string season, seasonInfo;   // "Ends 1 January", "Finished"
     bool hasMine = false;
     int tier = 0;
-    std::string headline, placement;  // "Rating 1,084 (best 1,112)", "Ranked after 3 more matches"
+    std::string headline, placement; // "Rating 1,084 (best 1,112)", "Ranked after 3 more matches"
     std::vector<StatsLine> mine;
     std::vector<StatsLeaderRow> leaders;
     std::string note;
@@ -269,91 +299,92 @@ struct StatsState {
 };
 
 // A season rank tier's name ("Gold"; "Unranked" for 0) and colour.
-[[nodiscard]] const char* rankTierName(int tier);
-[[nodiscard]] glm::vec3 rankTierColor(int tier);
+[[nodiscard]] const char* RankTierName(int tier);
+[[nodiscard]] glm::vec3 RankTierColor(int tier);
 
-class Ui {
+class Ui
+{
 public:
     Ui();
     ~Ui();
     Ui(const Ui&) = delete;
     Ui& operator=(const Ui&) = delete;
 
-    bool init(render::Renderer& renderer, const std::filesystem::path& dataDir, const sim::Defs& defs,
+    bool Init(render::Renderer& renderer, const std::filesystem::path& dataDir, const sim::Defs& defs,
               std::string* error);
-    void shutdown();
+    void Shutdown();
 
     // Passes an event to the UI. Returns true when the UI used it (the game
     // should then ignore it).
-    bool handleEvent(SDL_Event& event);
+    bool HandleEvent(SDL_Event& event);
     // Advances animations and the message feed; call once per frame.
-    void update(float dt, const HudState& hud);
+    void Update(float dt, const HudState& hud);
 
-    void pushMessage(std::string text, MessageKind kind = MessageKind::Info);
+    void PushMessage(std::string text, MessageKind kind = MessageKind::INFO);
     // The chat feed (lower left): who said it (coloured), then the text.
     // Lines fade after a while; all recent ones show while the chat line is open.
-    void pushChat(std::string who, std::string whoColor, std::string text, std::string textColor);
-    // The chat line: Enter sends (takeChatLine() returns it), Esc cancels.
-    void openChat(std::string prefill = {});
-    void closeChat();
-    [[nodiscard]] bool chatOpen() const;
-    std::optional<std::string> takeChatLine();
+    void PushChat(std::string who, std::string whoColor, std::string text, std::string textColor);
+    // The chat line: Enter sends (TakeChatLine() returns it), Esc cancels.
+    void OpenChat(std::string prefill = {});
+    void CloseChat();
+    [[nodiscard]] bool ChatOpen() const;
+    std::optional<std::string> TakeChatLine();
 
     // Loadout screen.
-    void openLoadout(const sim::Loadout& current, std::string applyNote);
-    void closeLoadout();
-    [[nodiscard]] bool loadoutOpen() const;
+    void OpenLoadout(const sim::Loadout& current, std::string applyNote);
+    void CloseLoadout();
+    [[nodiscard]] bool LoadoutOpen() const;
     // A build the player confirmed with "Deploy", once.
-    std::optional<sim::Loadout> takeLoadoutChoice();
+    std::optional<sim::Loadout> TakeLoadoutChoice();
 
     // Main menu (full screen, before playing).
-    void showMainMenu(const MainMenuState& state);
-    void setMainMenuStatus(std::string status, bool bad, bool busy);
-    void setAccount(const AccountState& account);
-    void hideMainMenu();
-    [[nodiscard]] bool mainMenuOpen() const;
+    void ShowMainMenu(const MainMenuState& state);
+    void SetMainMenuStatus(std::string status, bool bad, bool busy);
+    void SetAccount(const AccountState& account);
+    void HideMainMenu();
+    [[nodiscard]] bool MainMenuOpen() const;
     // In-game menu (Esc).
-    void showGameMenu(std::string where, bool online, bool inLobby);
-    void hideGameMenu();
-    [[nodiscard]] bool gameMenuOpen() const;
-    // Room browser and its create-room form. setRooms refreshes the list
+    void ShowGameMenu(std::string where, bool online, bool inLobby);
+    void HideGameMenu();
+    [[nodiscard]] bool GameMenuOpen() const;
+    // Room browser and its create-room form. SetRooms refreshes the list
     // (the form, if open, keeps what was typed).
-    void showRooms();
-    void hideRooms();
-    [[nodiscard]] bool roomsOpen() const;
-    void setRooms(const RoomBrowserState& state);
-    void setRoomProblem(std::string problem);
+    void ShowRooms();
+    void HideRooms();
+    [[nodiscard]] bool RoomsOpen() const;
+    void SetRooms(const RoomBrowserState& state);
+    void SetRoomProblem(std::string problem);
 
-    // Friends: the lists, presence and friends chat. setFriends refreshes it
+    // Friends: the lists, presence and friends chat. SetFriends refreshes it
     // (what's typed is kept).
-    void showFriends();
-    void hideFriends();
-    [[nodiscard]] bool friendsOpen() const;
-    void setFriends(const FriendsState& state);
+    void ShowFriends();
+    void HideFriends();
+    [[nodiscard]] bool FriendsOpen() const;
+    void SetFriends(const FriendsState& state);
     // The in-game menu offers Friends (signed in).
-    void setFriendsAvailable(bool available);
+    void SetFriendsAvailable(bool available);
 
     // Stats: the season leaderboard and your own season.
-    void showStats();
-    void hideStats();
-    [[nodiscard]] bool statsOpen() const;
-    void setStats(const StatsState& state);
+    void ShowStats();
+    void HideStats();
+    [[nodiscard]] bool StatsOpen() const;
+    void SetStats(const StatsState& state);
     // The menus offer Stats (an account service is set).
-    void setStatsAvailable(bool available);
+    void SetStatsAvailable(bool available);
     // What the in-game menu's Graphics button shows ("High", ...).
-    void setGraphicsQuality(std::string label);
+    void SetGraphicsQuality(std::string label);
     // The in-game menu's effect switches, as on or off.
-    void setEffectSwitches(bool bloom, bool fxaa, bool ssao, bool lights, bool decals);
+    void SetEffectSwitches(bool bloom, bool fxaa, bool ssao, bool lights, bool decals);
     // The in-game menu's volumes, in percent.
-    void setVolumes(int master, int effects, int engines, int ui);
+    void SetVolumes(int master, int effects, int engines, int ui);
 
     // Any screen that takes the mouse and keys (everything but the HUD).
-    [[nodiscard]] bool overlayOpen() const;
-    std::vector<UiAction> takeActions();
+    [[nodiscard]] bool OverlayOpen() const;
+    std::vector<UiAction> TakeActions();
 
 private:
     struct Impl;
-    std::unique_ptr<Impl> m;
+    std::unique_ptr<Impl> m_impl;
 };
 
 } // namespace tg::ui

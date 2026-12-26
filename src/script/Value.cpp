@@ -1,59 +1,87 @@
 #include "script/Value.h"
 
-namespace tg::script {
-
-namespace {
-const std::string kEmpty;
-}
-
-const std::string& Value::str() const
+namespace tg::script
 {
-    return s ? *s : kEmpty;
+
+namespace
+{
+const std::string EMPTY;
 }
 
-Value Value::zero(ValueType type)
+const std::string& Value::Str() const
+{
+    return s ? *s : EMPTY;
+}
+
+Value Value::Zero(ValueType type)
 {
     if (type.list)
+    {
         return {};
-    switch (type.base) {
-    case BaseType::Team:
-    case BaseType::Flag:
-    case BaseType::Entity: return withInt(-1);
-    default: return {};
+    }
+    switch (type.base)
+    {
+    case BaseType::TEAM:
+    case BaseType::FLAG:
+    case BaseType::ENTITY:
+        return WithInt(-1);
+    default:
+        return {};
     }
 }
 
-Value Value::fromLiteral(ValueType type, const Json& literal)
+Value Value::FromLiteral(ValueType type, const Json& literal)
 {
     if (literal.is_null())
-        return zero(type);
-    switch (type.base) {
-    case BaseType::Bool: return boolean(literal.get<bool>());
-    case BaseType::Int:
-    case BaseType::Team: return integer(literal.get<std::int32_t>());
-    case BaseType::Float: return number(literal.get<float>());
-    case BaseType::Vec3: return vector({literal[0].get<float>(), literal[1].get<float>(), literal[2].get<float>()});
-    case BaseType::String: return text(literal.get<std::string>());
-    default: return zero(type);
+    {
+        return Zero(type);
+    }
+    switch (type.base)
+    {
+    case BaseType::BOOL:
+        return Boolean(literal.get<bool>());
+    case BaseType::INT:
+    case BaseType::TEAM:
+        return Integer(literal.get<std::int32_t>());
+    case BaseType::FLOAT:
+        return Number(literal.get<float>());
+    case BaseType::VEC3:
+        return Vector({literal[0].get<float>(), literal[1].get<float>(), literal[2].get<float>()});
+    case BaseType::STRING:
+        return Text(literal.get<std::string>());
+    default:
+        return Zero(type);
     }
 }
 
-bool Value::equal(ValueType type, const Value& a, const Value& b)
+bool Value::Equal(ValueType type, const Value& a, const Value& b)
 {
-    if (type.list) {
+    if (type.list)
+    {
         const ValueType item{type.base, false};
-        if (a.size() != b.size())
+        if (a.Size() != b.Size())
+        {
             return false;
-        for (std::size_t k = 0; k < a.size(); ++k)
-            if (!equal(item, (*a.list)[k], (*b.list)[k]))
+        }
+        for (std::size_t k = 0; k < a.Size(); ++k)
+        {
+            if (!Equal(item, (*a.list)[k], (*b.list)[k]))
+            {
                 return false;
+            }
+        }
         return true;
     }
-    switch (type.base) {
-    case BaseType::Float: return a.f == b.f;
-    case BaseType::Vec3: return a.v == b.v;
-    case BaseType::String: return a.str() == b.str();
-    default: return a.i == b.i;
+    switch (type.base)
+    {
+    case BaseType::FLOAT:
+        return a.f == b.f;
+    case BaseType::VEC3:
+        return a.v == b.v;
+    case BaseType::STRING:
+        return a.Str() == b.Str();
+    default:
+        return a.i == b.i;
     }
 }
 

@@ -114,7 +114,7 @@ sight before shooting.
    player on their team would.
    ✅ Done (Windows and Linux). `sim/Visibility` runs in `ServerRoom` at the
    snapshot rate; the client's camera placement moved into it
-   (`thirdPersonCamera`) so both use the same eye. Bots pick targets from it and
+   (`ThirdPersonCamera`) so both use the same eye. Bots pick targets from it and
    prefer ones they have a clear shot at (seeing over a wall is not a shot).
    Details settled while building it: Target Designator marks, flag carriers and
    firing still show on radar through enemy jamming (jamming hides from spotting
@@ -299,7 +299,7 @@ downloads from the game server itself over ENet. Dynamic elements are movers
    BLAKE3 hash). Compiling decodes its own output, so servers, clients and
    tests always run the map as read back from its bytes. Decoding treats the
    bytes as hostile: limits on every count and string, no trailing bytes, and
-   `sim::validateMap` (finite, in-range values, unique ids, teams 0-3, round
+   `sim::ValidateMap` (finite, in-range values, unique ids, teams 0-3, round
    cylinders, targets only on boxes, models only from the manifest), which
    JSON parsing now ends with too. Compiling is deterministic across
    platforms: placement off quarter turns rounds to 0.1 mm, since C libraries
@@ -541,15 +541,15 @@ editor, graphs are hand-written JSON checked by a command-line tool.
    with "call previous", and messages reaching clients.
    *Done:* `sim/WorldScripts` is the game side of the script host: every
    query and action node works on the `World`, which owns it once
-   `setScripts` is called (the sim now links the script library). The World
+   `SetScripts` is called (the sim now links the script library). The World
    queues events as a step goes (joins and spawns, damage after the hook,
    kills, pickups, trigger zones, flag and flag-base touches every tick,
    the time limit, match start and end) and runs them at safe points: the
    start of the step, after the flags, after timers, delays and
    `event.tick`, and at the end; `player_left` runs at once, while the tank
    still exists. Hooks are asked on the spot (`hook.damage` in
-   `applyDamage`, `hook.allow_pickup` before collecting,
-   `hook.allow_loadout` in `requestLoadout`, which can now answer
+   `ApplyDamage`, `hook.allow_pickup` before collecting,
+   `hook.allow_loadout` in `RequestLoadout`, which can now answer
    `Refused`), so actions that could disturb a loop wait: `match.end`
    applies at the next safe point. Scripts draw on the World's random
    numbers. Limits per tick: 8 messages, 16 log lines, 10,000 queued
@@ -584,7 +584,7 @@ editor, graphs are hand-written JSON checked by a command-line tool.
    shared lead is a draw). The capture, return and drop tuning are the CTF
    script's variables (`captureScore`, `returnScore`, `returnTime`);
    `modes.json` keeps the limits, the intermission and `flagRadius` (what
-   counts as touching). `loadDefs` compiles the three scripts, and every
+   counts as touching). `LoadDefs` compiles the three scripts, and every
    `World` runs its mode's script as the bottom layer under any map and
    override scripts (`WorldRules::modeScript` turns it off for client
    prediction). What stays native: flags following their carriers, the
@@ -1241,7 +1241,7 @@ pause one room's scripts for stepping, on local no-auth servers only.
    what was loaded, unknown fields and line endings included; every edit is a
    list of changes at JSON pointers, undone and redone as one step, and the
    title marks unsaved changes (asked about on New, Open and quitting). The
-   view is the map loaded by the game's own loader (`parseMap` now also says
+   view is the map loaded by the game's own loader (`ParseMap` now also says
    which file entity each loaded one came from), drawn with the client's
    colours (`render/MapDraw`); clicking picks against the sim's collision
    shapes, with markers for spawns and pickups, and a click on any piece of
@@ -1310,7 +1310,7 @@ pause one room's scripts for stepping, on local no-auth servers only.
    from a sidecar collide as from nodes; the manifest includes them.
    *Done:* the sidecar is `<model>.model.json` beside the .glb (`format`,
    `colliders` as boxes, ramps and cylinders with position and yaw, and
-   `points` by name); `sim::loadModelSetup` reads it and the .glb is never
+   `points` by name); `sim::LoadModelSetup` reads it and the .glb is never
    rewritten. A `colliders` list, even an empty one, replaces the .glb's
    `col_` nodes wherever models collide (maps compiled by mapc or a server,
    the editor). Compiled maps list a model's sidecar as its own asset
@@ -1344,7 +1344,7 @@ pause one room's scripts for stepping, on local no-auth servers only.
    dragged or clicked in) or a right-click palette; variables have Get and
    Set entries. Pins are coloured by type (exec triangles, lists squares)
    and take wildcard types from the checker. A link is checked as it is
-   drawn by `edit::linkGraphPins`: refused if the graph with it has an error
+   drawn by `edit::LinkGraphPins`: refused if the graph with it has an error
    the graph without it hadn't, so the reason is scriptc's own; a data input
    or exec output that has a link has it replaced; a link dropped on the
    canvas opens the palette filtered to nodes that can take it and links
@@ -1352,7 +1352,7 @@ pause one room's scripts for stepping, on local no-auth servers only.
    inspector, with team, entity (from the parked map) and option lists.
    Comments frame groups: moving one moves the nodes inside it; they and
    node positions are kept in the file in fields the game ignores, and
-   unplaced graphs are laid out by link depth (`script::layoutGraph`, shared
+   unplaced graphs are laid out by link depth (`script::LayoutGraph`, shared
    with `scriptc --diagram`). The inspector edits the script's name,
    description and variables (renaming one renames it in its nodes), and a
    node's id, variable and inputs; the Problems panel and the toolbar show
@@ -1372,7 +1372,7 @@ pause one room's scripts for stepping, on local no-auth servers only.
    at most 200 nodes, values cut to 80 characters) and decides where to
    stop. A pause doesn't block a thread: the paused run's frame is kept
    like a delay, events and timers raised meanwhile are queued in order,
-   and `World::step` returns early, so the room's simulation and clock
+   and `World::Step` returns early, so the room's simulation and clock
    wait while it still sends snapshots and keeps its players. Step goes to
    the next node, step over to the next non-pure node at the same or a
    shallower depth of the same run, continue to the next breakpoint.
@@ -1486,7 +1486,7 @@ Linux tarball; servers stay on Docker (`docs/OPERATIONS.md`).
    "turret", which sets the chassis's turret pivot. No "muzzle" point: the
    kit's barrels would push shots a metre further out and through thin
    cover, so muzzle lengths stay chassis.json's. `sim/Visuals`
-   `assembleTank` puts the main weapon on "main" (it replaces the hull's own
+   `AssembleTank` puts the main weapon on "main" (it replaces the hull's own
    barrel), the alt on "alt", and each accessory on the first of its mounts
    still free. The client draws the hull with its turret turned straight to
    the aim (the baked turrets are modelled a few degrees off) and each part

@@ -20,34 +20,37 @@
 #include <string>
 #include <string_view>
 
-namespace tg::audio {
+namespace tg::audio
+{
 
-enum class Sound : std::uint8_t {
-    Cannon,
-    Laser,
-    Missile,
-    Mortar,
-    Shotgun,
-    Heal,
-    Explosion,
-    Hit,      // a shell striking a tank
-    Impact,   // a shell striking the ground or a wall
-    Deflect,  // shield block
-    Pickup,
-    Deploy,   // drone turret
-    FlagTaken,
-    FlagReturned,
-    FlagCaptured,
-    MatchStart,
-    UiClick,  // a menu button
-    Count,
+enum class Sound : std::uint8_t
+{
+    CANNON,
+    LASER,
+    MISSILE,
+    MORTAR,
+    SHOTGUN,
+    HEAL,
+    EXPLOSION,
+    HIT,     // a shell striking a tank
+    IMPACT,  // a shell striking the ground or a wall
+    DEFLECT, // shield block
+    PICKUP,
+    DEPLOY, // drone turret
+    FLAG_TAKEN,
+    FLAG_RETURNED,
+    FLAG_CAPTURED,
+    MATCH_START,
+    UI_CLICK, // a menu button
+    COUNT,
 };
 
 // The sound's name in sounds.json.
-std::string_view soundName(Sound sound);
+std::string_view SoundName(Sound sound);
 
 // A tank whose engine may be heard.
-struct EngineSource {
+struct EngineSource
+{
     std::uint32_t id = 0;
     std::string_view chassis; // its engine loop, by chassis name
     glm::vec3 position{0.0f};
@@ -55,7 +58,8 @@ struct EngineSource {
     bool local = false; // the player's own: heard from the middle
 };
 
-class Audio {
+class Audio
+{
 public:
     Audio();
     ~Audio();
@@ -64,24 +68,24 @@ public:
 
     // Loads the sounds from `soundsDir` and opens the default playback
     // device. On failure the game carries on silently.
-    bool init(const std::filesystem::path& soundsDir, std::string* error);
-    void shutdown();
-    [[nodiscard]] bool active() const;
+    bool Init(const std::filesystem::path& soundsDir, std::string* error);
+    void Shutdown();
+    [[nodiscard]] bool Active() const;
 
     // Camera position and look direction (only its horizontal part is used).
-    void setListener(const glm::vec3& position, const glm::vec3& forward);
+    void SetListener(const glm::vec3& position, const glm::vec3& forward);
     // A sound at a point in the world.
-    void play(Sound sound, const glm::vec3& position, float volume = 1.0f, float pitch = 1.0f);
+    void Play(Sound sound, const glm::vec3& position, float volume = 1.0f, float pitch = 1.0f);
     // A sound with no position (announcements, the player's own feedback).
-    void play2D(Sound sound, float volume = 1.0f, float pitch = 1.0f);
+    void Play2D(Sound sound, float volume = 1.0f, float pitch = 1.0f);
     // The engines to hear this frame (the nearest are kept); those left out fade away.
-    void setEngines(std::span<const EngineSource> engines);
+    void SetEngines(std::span<const EngineSource> engines);
     // 0-1 each (the master over all three buses).
-    void setVolumes(float master, float effects, float engines, float ui);
+    void SetVolumes(float master, float effects, float engines, float ui);
 
 private:
     struct Impl;
-    std::unique_ptr<Impl> m;
+    std::unique_ptr<Impl> m_impl;
 };
 
 } // namespace tg::audio

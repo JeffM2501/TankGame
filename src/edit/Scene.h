@@ -17,47 +17,67 @@
 #include <string>
 #include <vector>
 
-namespace tg::edit {
+namespace tg::edit
+{
 
-struct PickVolume {
+struct PickVolume
+{
     sim::CollisionShape shape;
-    std::size_t entity = 0; // index in Scene::map().entities
+    std::size_t entity = 0; // index in Scene::GetMap().entities
     bool marker = false;    // stands in for an entity with nothing solid (a spawn, a pickup)
 };
 
-struct PickHit {
+struct PickHit
+{
     std::size_t source = 0; // index in the file's "entities"
     std::size_t entity = 0; // index in the loaded map
     float distance = 0.0f;
 };
 
-struct Bounds {
+struct Bounds
+{
     glm::vec3 min{0.0f};
     glm::vec3 max{0.0f};
 };
 
-class Scene {
+class Scene
+{
 public:
-    inline static constexpr float kMarkerSize = 1.5f; // metres, the box clicked for a spawn or pickup
+    inline static constexpr float MARKER_SIZE = 1.5f; // metres, the box clicked for a spawn or pickup
 
     // Loads the document; on failure keeps nothing and returns false with *error set.
-    bool build(const DocJson& json, const sim::PrefabSource& prefabs, const sim::ModelSource& models,
+    bool Build(const DocJson& json, const sim::PrefabSource& prefabs, const sim::ModelSource& models,
                std::string* error);
 
-    [[nodiscard]] bool valid() const { return m_valid; }
-    [[nodiscard]] const sim::Map& map() const { return m_map; }
+    [[nodiscard]] bool Valid() const
+    {
+        return m_valid;
+    }
+    [[nodiscard]] const sim::Map& GetMap() const
+    {
+        return m_map;
+    }
     // Per loaded entity: its index in the file's "entities".
-    [[nodiscard]] const std::vector<std::size_t>& sources() const { return m_sources; }
+    [[nodiscard]] const std::vector<std::size_t>& Sources() const
+    {
+        return m_sources;
+    }
     // After a failed build: the sources of what had loaded when it failed (to
     // find the entity an error is about).
-    [[nodiscard]] const std::vector<std::size_t>& failedSources() const { return m_failedSources; }
-    [[nodiscard]] const std::vector<PickVolume>& volumes() const { return m_volumes; }
+    [[nodiscard]] const std::vector<std::size_t>& FailedSources() const
+    {
+        return m_failedSources;
+    }
+    [[nodiscard]] const std::vector<PickVolume>& Volumes() const
+    {
+        return m_volumes;
+    }
 
     // The nearest volume the ray hits within maxDistance (dir need not be unit length).
-    [[nodiscard]] std::optional<PickHit> pick(const glm::vec3& origin, const glm::vec3& dir,
+    [[nodiscard]] std::optional<PickHit> Pick(const glm::vec3& origin, const glm::vec3& dir,
                                               float maxDistance = 5000.0f) const;
     // The box around everything a file entity loaded as, if it loaded as anything.
-    [[nodiscard]] std::optional<Bounds> bounds(std::size_t source) const;
+    [[nodiscard]] std::optional<Bounds> GetBounds(std::size_t source) const;
 
 private:
     sim::Map m_map;
@@ -67,8 +87,8 @@ private:
     bool m_valid = false;
 };
 
-sim::ShapeKind shapeKind(sim::ShapeType type);
+sim::ShapeKind ToShapeKind(sim::ShapeType type);
 // The axis-aligned box around a shape.
-Bounds shapeBounds(const sim::CollisionShape& shape);
+Bounds ShapeBounds(const sim::CollisionShape& shape);
 
 } // namespace tg::edit

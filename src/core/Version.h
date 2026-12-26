@@ -1,8 +1,9 @@
 #pragma once
 
-namespace tg {
+namespace tg
+{
 
-inline constexpr const char* kGameName = "TankGame"; // working codename
-inline constexpr const char* kVersionString = "0.0.1";
+inline constexpr const char* GAME_NAME = "TankGame"; // working codename
+inline constexpr const char* VERSION_STRING = "0.0.1";
 
 } // namespace tg

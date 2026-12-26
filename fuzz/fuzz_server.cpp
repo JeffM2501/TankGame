@@ -15,22 +15,25 @@
 
 using namespace tg;
 
-namespace {
-
-game::RoomManager& rooms()
+namespace
 {
-    static std::unique_ptr<game::RoomManager> manager = [] {
-        auto m = std::make_unique<game::RoomManager>(fuzz::defs(), *findDataDir());
+
+game::RoomManager& Rooms()
+{
+    static std::unique_ptr<game::RoomManager> manager = []
+    {
+        auto m = std::make_unique<game::RoomManager>(fuzz::GetDefs(), *FindDataDir());
         game::ServerConfig config;
         game::RoomSpec ffa;
         ffa.name = "Free for all";
-        ffa.mode = sim::GameMode::FreeForAll;
+        ffa.mode = sim::GameMode::FREE_FOR_ALL;
         ffa.bots = 1;
         config.rooms = {ffa};
         config.playerRooms.maps = {"proving_ground"};
         config.playerRooms.closeAfter = 0.1f; // so the next inputs can open more
         std::string error;
-        if (!m->configure(config, &error)) {
+        if (!m->Configure(config, &error))
+        {
             std::fprintf(stderr, "fuzz: rooms: %s\n", error.c_str());
             std::abort();
         }
@@ -43,48 +46,61 @@ game::RoomManager& rooms()
 
 extern "C" int LLVMFuzzerInitialize(int*, char***)
 {
-    fuzz::quiet();
-    (void)rooms();
+    fuzz::Quiet();
+    (void)Rooms();
     return 0;
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size)
 {
     static std::uint32_t nextClient = 1;
-    auto& manager = rooms();
+    auto& manager = Rooms();
     const std::uint32_t client = nextClient++;
-    manager.onConnect(client);
+    manager.OnConnect(client);
     net::Hello hello;
-    hello.protocolVersion = net::kProtocolVersion;
+    hello.protocolVersion = net::PROTOCOL_VERSION;
     hello.playerName = "Fuzz";
-    hello.loadout = game::toWire(fuzz::defs().defaultLoadout("medium"));
+    hello.loadout = game::ToWire(fuzz::GetDefs().DefaultLoadout("medium"));
     hello.room = (size > 0 && (data[0] & 1)) ? "Free for all" : "";
-    manager.onPacket(client, net::encode(hello));
+    manager.OnPacket(client, net::Encode(hello));
     // Building a room takes a tenth of a second: only some inputs may.
     const bool mayOpen = size > 0 && (data[0] & 0x1e) == 0;
-    for (std::size_t i = 0; i < size;) {
+    for (std::size_t i = 0; i < size;)
+    {
         const std::size_t length = std::min<std::size_t>(data[i], size - i - 1);
         const std::span packet(data + i + 1, length);
-        if (mayOpen || net::peekType(packet) != net::MessageType::CreateRoom)
-            manager.onPacket(client, packet);
+        if (mayOpen || net::PeekType(packet) != net::MessageType::CREATE_ROOM)
+        {
+            manager.OnPacket(client, packet);
+        }
         i += 1 + length;
         if (length % 4 == 0)
-            manager.tick();
+        {
+            manager.Tick();
+        }
     }
-    manager.finishBuilds(); // rooms the client asked for open too
-    manager.tick();
+    manager.FinishBuilds(); // rooms the client asked for open too
+    manager.Tick();
     // What players chose goes to the account service as JSON: it must be
     // valid UTF-8 (dump() throws if not).
-    for (const auto& room : manager.roomList(client).rooms)
+    for (const auto& room : manager.GetRoomList(client).rooms)
+    {
         (void)nlohmann::json(room.name).dump();
-    (void)nlohmann::json(manager.nameOf(client)).dump();
-    manager.onDisconnect(client);
+    }
+    (void)nlohmann::json(manager.NameOf(client)).dump();
+    manager.OnDisconnect(client);
     for (int i = 0; i < 8; ++i)
-        manager.tick();
-    (void)manager.takeOutgoing();
-    for (const auto& result : manager.takeResults())
-        (void)game::matchReportJson(result, {}, 0);
-    for (const auto& report : manager.takeReports())
-        (void)game::playerReportJson(report);
+    {
+        manager.Tick();
+    }
+    (void)manager.TakeOutgoing();
+    for (const auto& result : manager.TakeResults())
+    {
+        (void)game::MatchReportJson(result, {}, 0);
+    }
+    for (const auto& report : manager.TakeReports())
+    {
+        (void)game::PlayerReportJson(report);
+    }
     return 0;
 }

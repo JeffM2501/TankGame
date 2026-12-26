@@ -9,20 +9,24 @@ using namespace tg;
 
 extern "C" int LLVMFuzzerInitialize(int*, char***)
 {
-    fuzz::quiet();
-    (void)fuzz::defs();
+    fuzz::Quiet();
+    (void)fuzz::GetDefs();
     return 0;
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size)
 {
     const std::span<const std::uint8_t> bytes(data, size);
-    (void)game::peekSnapshotHeader(bytes);
+    (void)game::PeekSnapshotHeader(bytes);
     // The last good full snapshot is the baseline for the next inputs.
     static std::optional<game::WorldSnapshot> baseline;
-    if (auto full = game::decodeSnapshot(bytes, nullptr, fuzz::defs()))
+    if (auto full = game::DecodeSnapshot(bytes, nullptr, fuzz::GetDefs()))
+    {
         baseline = std::move(full);
+    }
     if (baseline)
-        (void)game::decodeSnapshot(bytes, &*baseline, fuzz::defs());
+    {
+        (void)game::DecodeSnapshot(bytes, &*baseline, fuzz::GetDefs());
+    }
     return 0;
 }

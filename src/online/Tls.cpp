@@ -14,68 +14,79 @@
 #include <mbedtls/threading.h>
 #endif
 
-namespace tg::online {
+namespace tg::online
+{
 
 #ifdef _WIN32
-namespace {
+namespace
+{
 
 static_assert(sizeof(SRWLOCK) == sizeof(void*) && sizeof(CONDITION_VARIABLE) == sizeof(void*));
 
-SRWLOCK* lockOf(mbedtls_platform_mutex_t* m) { return reinterpret_cast<SRWLOCK*>(&m->lock); }
-CONDITION_VARIABLE* condOf(mbedtls_platform_condition_variable_t* c)
+SRWLOCK* LockOf(mbedtls_platform_mutex_t* m)
+{
+    return reinterpret_cast<SRWLOCK*>(&m->lock);
+}
+CONDITION_VARIABLE* CondOf(mbedtls_platform_condition_variable_t* c)
 {
     return reinterpret_cast<CONDITION_VARIABLE*>(&c->cond);
 }
 
-int mutexInit(mbedtls_platform_mutex_t* m)
+int MutexInit(mbedtls_platform_mutex_t* m)
 {
-    InitializeSRWLock(lockOf(m));
+    InitializeSRWLock(LockOf(m));
     return 0;
 }
-void mutexDestroy(mbedtls_platform_mutex_t*) {} // SRW locks hold no resources
-int mutexLock(mbedtls_platform_mutex_t* m)
+void MutexDestroy(mbedtls_platform_mutex_t*)
 {
-    AcquireSRWLockExclusive(lockOf(m));
+} // SRW locks hold no resources
+int MutexLock(mbedtls_platform_mutex_t* m)
+{
+    AcquireSRWLockExclusive(LockOf(m));
     return 0;
 }
-int mutexUnlock(mbedtls_platform_mutex_t* m)
+int MutexUnlock(mbedtls_platform_mutex_t* m)
 {
-    ReleaseSRWLockExclusive(lockOf(m));
+    ReleaseSRWLockExclusive(LockOf(m));
     return 0;
 }
-int condInit(mbedtls_platform_condition_variable_t* c)
+int CondInit(mbedtls_platform_condition_variable_t* c)
 {
-    InitializeConditionVariable(condOf(c));
+    InitializeConditionVariable(CondOf(c));
     return 0;
 }
-void condDestroy(mbedtls_platform_condition_variable_t*) {}
-int condSignal(mbedtls_platform_condition_variable_t* c)
+void CondDestroy(mbedtls_platform_condition_variable_t*)
 {
-    WakeConditionVariable(condOf(c));
+}
+int CondSignal(mbedtls_platform_condition_variable_t* c)
+{
+    WakeConditionVariable(CondOf(c));
     return 0;
 }
-int condBroadcast(mbedtls_platform_condition_variable_t* c)
+int CondBroadcast(mbedtls_platform_condition_variable_t* c)
 {
-    WakeAllConditionVariable(condOf(c));
+    WakeAllConditionVariable(CondOf(c));
     return 0;
 }
-int condWait(mbedtls_platform_condition_variable_t* c, mbedtls_platform_mutex_t* m)
+int CondWait(mbedtls_platform_condition_variable_t* c, mbedtls_platform_mutex_t* m)
 {
-    return SleepConditionVariableSRW(condOf(c), lockOf(m), INFINITE, 0) ? 0 : MBEDTLS_ERR_THREADING_USAGE_ERROR;
+    return SleepConditionVariableSRW(CondOf(c), LockOf(m), INFINITE, 0) ? 0 : MBEDTLS_ERR_THREADING_USAGE_ERROR;
 }
 
 } // namespace
 #endif
 
-void initTls()
+void InitTls()
 {
     static std::once_flag once;
-    std::call_once(once, [] {
+    std::call_once(once,
+                   []
+                   {
 #ifdef _WIN32
-        mbedtls_threading_set_alt(mutexInit, mutexDestroy, mutexLock, mutexUnlock, condInit, condDestroy, condSignal,
-                                  condBroadcast, condWait);
+                       mbedtls_threading_set_alt(MutexInit, MutexDestroy, MutexLock, MutexUnlock, CondInit, CondDestroy,
+                                                 CondSignal, CondBroadcast, CondWait);
 #endif
-    });
+                   });
 }
 
 } // namespace tg::online

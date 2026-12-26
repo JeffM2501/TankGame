@@ -22,11 +22,12 @@
 #include <unordered_set>
 #include <vector>
 
-namespace {
+namespace
+{
 
 using namespace tg;
 
-int usage()
+int Usage()
 {
     std::fputs("usage: scriptc --check SCRIPT... [--map MAP]  check scripts\n"
                "       scriptc --print SCRIPT                 list each event's chain\n"
@@ -37,36 +38,43 @@ int usage()
     return 2;
 }
 
-std::filesystem::path dataDir()
+std::filesystem::path DataDir()
 {
-    const auto dir = findDataDir();
+    const auto dir = FindDataDir();
     return dir ? *dir : std::filesystem::path("data");
 }
 
-std::optional<std::filesystem::path> resolve(const std::string& arg)
+std::optional<std::filesystem::path> Resolve(const std::string& arg)
 {
     std::filesystem::path path = arg;
     if (path.extension() == ".json")
+    {
         return path;
-    if (!script::isValidScriptName(arg)) {
+    }
+    if (!script::IsValidScriptName(arg))
+    {
         std::fprintf(stderr, "scriptc: '%s' is not a script name or a .json file\n", arg.c_str());
         return std::nullopt;
     }
-    return script::scriptPath(dataDir(), arg);
+    return script::ScriptPath(DataDir(), arg);
 }
 
-void report(const std::string& arg, const script::CheckResult& r)
+void Report(const std::string& arg, const script::CheckResult& r)
 {
     for (const auto& d : r.diagnostics)
-        std::fprintf(stderr, "%s: %s\n", arg.c_str(), d.text().c_str());
+    {
+        std::fprintf(stderr, "%s: %s\n", arg.c_str(), d.Text().c_str());
+    }
 }
 
-std::optional<script::CheckResult> load(const std::string& arg, const script::CheckOptions& options = {})
+std::optional<script::CheckResult> Load(const std::string& arg, const script::CheckOptions& options = {})
 {
-    const auto path = resolve(arg);
+    const auto path = Resolve(arg);
     if (!path)
+    {
         return std::nullopt;
-    return script::loadGraphFile(*path, options);
+    }
+    return script::LoadGraphFile(*path, options);
 }
 
 } // namespace
@@ -75,112 +83,167 @@ int main(int argc, char** argv)
 {
     std::vector<std::string> args(argv + 1, argv + argc);
     if (args.empty() || args[0] == "-h" || args[0] == "--help")
-        return usage();
+    {
+        return Usage();
+    }
 
-    if (args[0] == "--version") {
-        std::printf("scriptc %s (%s), script format %d, %zu node types\n", std::string(kVersionString).c_str(),
-                    std::string(kGameName).c_str(), script::kScriptFormat, script::nodeRegistry().size());
+    if (args[0] == "--version")
+    {
+        std::printf("scriptc %s (%s), script format %d, %zu node types\n", std::string(VERSION_STRING).c_str(),
+                    std::string(GAME_NAME).c_str(), script::SCRIPT_FORMAT, script::NodeRegistry().size());
         return 0;
     }
-    if (args[0] == "--nodes") {
-        if (args.size() == 2 && args[1] == "--json") {
-            std::printf("%s\n", script::registryJson().dump(2).c_str());
+    if (args[0] == "--nodes")
+    {
+        if (args.size() == 2 && args[1] == "--json")
+        {
+            std::printf("%s\n", script::RegistryJson().dump(2).c_str());
             return 0;
         }
         if (args.size() != 1)
-            return usage();
-        std::printf("%zu node types\n%s", script::nodeRegistry().size(), script::describeRegistry().c_str());
+        {
+            return Usage();
+        }
+        std::printf("%zu node types\n%s", script::NodeRegistry().size(), script::DescribeRegistry().c_str());
         return 0;
     }
-    if (args[0] == "--check") {
+    if (args[0] == "--check")
+    {
         std::vector<std::string> scripts;
         std::string mapName;
-        for (std::size_t i = 1; i < args.size(); ++i) {
+        for (std::size_t i = 1; i < args.size(); ++i)
+        {
             if (args[i] == "--map" && i + 1 < args.size())
+            {
                 mapName = args[++i];
+            }
             else if (!args[i].starts_with("-"))
+            {
                 scripts.push_back(args[i]);
+            }
             else
-                return usage();
+            {
+                return Usage();
+            }
         }
         if (scripts.empty())
-            return usage();
+        {
+            return Usage();
+        }
         script::CheckOptions options;
         std::unordered_set<Guid> entities;
-        if (!mapName.empty()) {
+        if (!mapName.empty())
+        {
             std::filesystem::path mapPath = mapName;
             if (!mapPath.has_extension())
-                mapPath = sim::resolveMapPath(dataDir(), mapName);
+            {
+                mapPath = sim::ResolveMapPath(DataDir(), mapName);
+            }
             std::string error;
-            const auto map = sim::loadMap(mapPath, &error);
-            if (!map) {
+            const auto map = sim::LoadMap(mapPath, &error);
+            if (!map)
+            {
                 std::fprintf(stderr, "scriptc: %s\n", error.c_str());
                 return 1;
             }
             for (const auto& e : map->map.entities)
+            {
                 entities.insert(e.id);
-            options.entityExists = [&](const Guid& id) { return entities.contains(id); };
+            }
+            options.entityExists = [&](const Guid& id)
+            {
+                return entities.contains(id);
+            };
         }
         int failures = 0;
-        for (const auto& arg : scripts) {
-            const auto r = load(arg, options);
-            if (!r) {
+        for (const auto& arg : scripts)
+        {
+            const auto r = Load(arg, options);
+            if (!r)
+            {
                 ++failures;
                 continue;
             }
-            report(arg, *r);
-            if (r->ok())
-                std::printf("ok: %s (\"%s\", %zu nodes, %zu links, %zu warnings)\n", arg.c_str(),
-                            r->graph.name.c_str(), r->graph.nodes.size(), r->graph.links.size(), r->warnings());
-            else {
-                std::printf("failed: %s (%zu errors)\n", arg.c_str(), r->errors());
+            Report(arg, *r);
+            if (r->Ok())
+            {
+                std::printf("ok: %s (\"%s\", %zu nodes, %zu links, %zu warnings)\n", arg.c_str(), r->graph.name.c_str(),
+                            r->graph.nodes.size(), r->graph.links.size(), r->Warnings());
+            }
+            else
+            {
+                std::printf("failed: %s (%zu errors)\n", arg.c_str(), r->Errors());
                 ++failures;
             }
         }
         return failures == 0 ? 0 : 1;
     }
-    if (args[0] == "--print") {
+    if (args[0] == "--print")
+    {
         if (args.size() != 2)
-            return usage();
-        const auto r = load(args[1]);
+        {
+            return Usage();
+        }
+        const auto r = Load(args[1]);
         if (!r)
+        {
             return 1;
-        report(args[1], *r);
-        if (!r->ok())
+        }
+        Report(args[1], *r);
+        if (!r->Ok())
+        {
             return 1;
-        std::printf("%s", script::describeGraph(r->graph).c_str());
+        }
+        std::printf("%s", script::DescribeGraph(r->graph).c_str());
         return 0;
     }
-    if (args[0] == "--diagram") {
+    if (args[0] == "--diagram")
+    {
         std::string input;
         std::filesystem::path output;
-        for (std::size_t i = 1; i < args.size(); ++i) {
+        for (std::size_t i = 1; i < args.size(); ++i)
+        {
             if (args[i] == "-o" && i + 1 < args.size())
+            {
                 output = args[++i];
+            }
             else if (input.empty() && !args[i].starts_with("-"))
+            {
                 input = args[i];
+            }
             else
-                return usage();
+            {
+                return Usage();
+            }
         }
         if (input.empty())
-            return usage();
-        const auto r = load(input);
+        {
+            return Usage();
+        }
+        const auto r = Load(input);
         if (!r)
+        {
             return 1;
-        report(input, *r);
-        if (r->graph.nodes.empty() && !r->ok())
+        }
+        Report(input, *r);
+        if (r->graph.nodes.empty() && !r->Ok())
+        {
             return 1; // nothing to draw
+        }
         if (output.empty())
-            output = resolve(input)->stem().string() + ".html";
+        {
+            output = Resolve(input)->stem().string() + ".html";
+        }
         std::ofstream out(output, std::ios::binary);
-        out << script::graphDiagramHtml(r->graph, r->diagnostics);
+        out << script::GraphDiagramHtml(r->graph, r->diagnostics);
         out.close();
-        if (!out) {
+        if (!out)
+        {
             std::fprintf(stderr, "scriptc: cannot write %s\n", output.string().c_str());
             return 1;
         }
         std::printf("%s -> %s (%zu nodes)\n", input.c_str(), output.string().c_str(), r->graph.nodes.size());
-        return r->ok() ? 0 : 1;
+        return r->Ok() ? 0 : 1;
     }
-    return usage();
+    return Usage();
 }

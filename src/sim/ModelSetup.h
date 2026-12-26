@@ -42,54 +42,59 @@
 #include <string_view>
 #include <vector>
 
-namespace tg::sim {
+namespace tg::sim
+{
 
-inline constexpr int kModelSetupFormat = 1;
-inline constexpr std::size_t kMaxModelPoints = 64;
-inline constexpr const char* kModelSetupExtension = ".model.json";
+inline constexpr int MODEL_SETUP_FORMAT = 1;
+inline constexpr std::size_t MAX_MODEL_POINTS = 64;
+inline constexpr const char* MODEL_SETUP_EXTENSION = ".model.json";
 
-struct ModelPoint {
+struct ModelPoint
+{
     std::string name;
     glm::vec3 position{0.0f};
     auto operator<=>(const ModelPoint&) const = default;
 };
 
-inline constexpr std::size_t kMaxModelMovers = 64; // treads, and wheels
+inline constexpr std::size_t MAX_MODEL_MOVERS = 64; // treads, and wheels
 
-struct ModelTread {
+struct ModelTread
+{
     std::string node;
     glm::vec2 scroll{0.0f}; // UV per metre travelled forward
     auto operator<=>(const ModelTread&) const = default;
 };
 
-struct ModelWheel {
+struct ModelWheel
+{
     std::string node;
-    float radius = 0.5f;                  // metres, in the model's space
-    glm::vec3 axis{1.0f, 0.0f, 0.0f};     // unit, in the model's space
-    std::optional<glm::vec3> pivot;       // unset: the node's origin
+    float radius = 0.5f;              // metres, in the model's space
+    glm::vec3 axis{1.0f, 0.0f, 0.0f}; // unit, in the model's space
+    std::optional<glm::vec3> pivot;   // unset: the node's origin
     auto operator<=>(const ModelWheel&) const = default;
 };
 
-struct ModelSetup {
+struct ModelSetup
+{
     std::optional<std::vector<PlacedShape>> colliders; // unset: the .glb's collider nodes
     std::vector<ModelPoint> points;                    // by name
     std::vector<ModelTread> treads;
     std::vector<ModelWheel> wheels;
 
-    [[nodiscard]] const ModelPoint* findPoint(std::string_view name) const;
+    [[nodiscard]] const ModelPoint* FindPoint(std::string_view name) const;
 };
 
 // Letters, digits, '_' and '-', 1-32 of them.
-bool isValidPointName(std::string_view name);
+bool IsValidPointName(std::string_view name);
 
 // tank_medium.glb -> tank_medium.model.json, beside it.
-std::filesystem::path modelSetupFile(const std::filesystem::path& model);
+std::filesystem::path ModelSetupFile(const std::filesystem::path& model);
 
-std::optional<ModelSetup> parseModelSetup(const Json& json, std::string* error = nullptr);
-// The file as parseModelSetup reads it (shapes in the map's syntax).
-Json modelSetupJson(const ModelSetup& setup);
+std::optional<ModelSetup> ParseModelSetup(const Json& json, std::string* error = nullptr);
+// The file as ParseModelSetup reads it (shapes in the map's syntax).
+Json ModelSetupJson(const ModelSetup& setup);
 // A model's sidecar: an empty setup when there is none, nullopt (and *error)
 // when it is there but doesn't load.
-std::optional<ModelSetup> loadModelSetup(const std::filesystem::path& model, std::string* error = nullptr);
+std::optional<ModelSetup> LoadModelSetup(const std::filesystem::path& model, std::string* error = nullptr);
 
 } // namespace tg::sim

@@ -22,11 +22,13 @@
 #include <string>
 #include <vector>
 
-namespace tg::net {
+namespace tg::net
+{
 
-inline constexpr std::size_t kMaxTicketBytes = 105 + 255 + 64;
+inline constexpr std::size_t MAX_TICKET_BYTES = 105 + 255 + 64;
 
-struct Ticket {
+struct Ticket
+{
     std::uint32_t keyId = 0;
     std::array<std::uint8_t, 16> id{};
     std::int64_t accountId = 0;
@@ -37,36 +39,50 @@ struct Ticket {
 };
 
 // The ticket's fields, or nullopt if it isn't shaped like one (no checks).
-[[nodiscard]] std::optional<Ticket> parseTicket(std::span<const std::uint8_t> bytes);
+[[nodiscard]] std::optional<Ticket> ParseTicket(std::span<const std::uint8_t> bytes);
 // Makes a signed ticket (tests; the central service makes the real ones).
-[[nodiscard]] std::vector<std::uint8_t> signTicket(const Ticket& ticket, const std::array<std::uint8_t, 64>& signingKey);
+[[nodiscard]] std::vector<std::uint8_t> SignTicket(const Ticket& ticket,
+                                                   const std::array<std::uint8_t, 64>& signingKey);
 
 // The game server's side: the published signing keys, and the ids already
 // seen (kept until their tickets expire).
-class TicketChecker {
+class TicketChecker
+{
 public:
-    enum class Result {
-        Ok,
-        Malformed,
-        UnknownKey,   // no published key with that id (yet: the keys may need refreshing)
-        BadSignature,
-        OtherServer,
-        Expired,
-        OtherConnection,
-        Reused,
+    enum class Result
+    {
+        OK,
+        MALFORMED,
+        UNKNOWN_KEY, // no published key with that id (yet: the keys may need refreshing)
+        BAD_SIGNATURE,
+        OTHER_SERVER,
+        EXPIRED,
+        OTHER_CONNECTION,
+        REUSED,
     };
 
-    explicit TicketChecker(PublicKey serverKey) : m_serverKey(serverKey) {}
+    explicit TicketChecker(PublicKey serverKey) : m_serverKey(serverKey)
+    {
+    }
 
-    void setKeys(std::map<std::uint32_t, PublicKey> keys) { m_keys = std::move(keys); }
-    [[nodiscard]] const std::map<std::uint32_t, PublicKey>& keys() const { return m_keys; }
+    void SetKeys(std::map<std::uint32_t, PublicKey> keys)
+    {
+        m_keys = std::move(keys);
+    }
+    [[nodiscard]] const std::map<std::uint32_t, PublicKey>& GetKeys() const
+    {
+        return m_keys;
+    }
     // Clock skew allowed on the expiry (the server's clock may be behind).
-    void setSkewSeconds(std::int64_t seconds) { m_skew = seconds; }
+    void SetSkewSeconds(std::int64_t seconds)
+    {
+        m_skew = seconds;
+    }
 
     // Checks and (if good) uses up a ticket. `now` is unix seconds.
-    Result check(std::span<const std::uint8_t> bytes, const PublicKey& connectionKey, std::int64_t now,
+    Result Check(std::span<const std::uint8_t> bytes, const PublicKey& connectionKey, std::int64_t now,
                  Ticket* out = nullptr);
-    [[nodiscard]] static const char* describe(Result result);
+    [[nodiscard]] static const char* Describe(Result result);
 
 private:
     PublicKey m_serverKey;

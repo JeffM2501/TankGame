@@ -9,13 +9,13 @@ using namespace tg;
 
 extern "C" int LLVMFuzzerInitialize(int*, char***)
 {
-    fuzz::quiet();
+    fuzz::Quiet();
     return 0;
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size)
 {
     std::string error;
-    (void)sim::parseModelColliders(data, size, &error);
+    (void)sim::ParseModelColliders(data, size, &error);
     return 0;
 }

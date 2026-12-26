@@ -39,40 +39,54 @@
 #include <string>
 #include <vector>
 
-namespace tg::script {
+namespace tg::script
+{
 
-struct Diagnostic {
-    enum class Severity : std::uint8_t { Error, Warning };
-    Severity severity = Severity::Error;
+struct Diagnostic
+{
+    enum class Severity : std::uint8_t
+    {
+        FAILURE,
+        WARNING
+    };
+    Severity severity = Severity::FAILURE;
     std::string node; // node id, or empty for the whole graph
     std::string pin;  // pin name, or empty
     std::string message;
 
     // "error: node 'add' pin 'amount': expected a whole number"
-    [[nodiscard]] std::string text() const;
+    [[nodiscard]] std::string Text() const;
 };
 
-enum class VariableScope : std::uint8_t { Room, Tank };
+enum class VariableScope : std::uint8_t
+{
+    ROOM,
+    TANK
+};
 
-struct Variable {
+struct Variable
+{
     std::string name;
     std::string description;
     ValueType type;
-    VariableScope scope = VariableScope::Room;
-    Json initial; // the starting value (a literal, or zeroLiteral)
+    VariableScope scope = VariableScope::ROOM;
+    Json initial; // the starting value (a literal, or ZeroLiteral)
 };
 
-struct PinRef {
+struct PinRef
+{
     std::size_t node = 0;
     std::size_t pin = 0; // index into the node's declared inputs or outputs
 };
 
-struct Link {
+struct Link
+{
     PinRef from; // an output
     PinRef to;   // an input
 };
 
-struct Node {
+struct Node
+{
     std::string id;
     std::string type;
     const NodeDecl* decl = nullptr;
@@ -86,11 +100,12 @@ struct Node {
     int variableIndex = -1;
     std::vector<std::size_t> owners; // event and hook nodes whose chains run (or use) this node
 
-    [[nodiscard]] ValueType inputType(std::size_t pin) const;
-    [[nodiscard]] ValueType outputType(std::size_t pin) const;
+    [[nodiscard]] ValueType InputType(std::size_t pin) const;
+    [[nodiscard]] ValueType OutputType(std::size_t pin) const;
 };
 
-struct Graph {
+struct Graph
+{
     std::string name;
     std::string description;
     std::vector<Variable> variables;
@@ -98,15 +113,16 @@ struct Graph {
     std::vector<Link> links;
     Json extra = Json::object();
 
-    [[nodiscard]] int findNode(std::string_view id) const;
-    [[nodiscard]] int findVariable(std::string_view name) const;
+    [[nodiscard]] int FindNode(std::string_view id) const;
+    [[nodiscard]] int FindVariable(std::string_view name) const;
     // The link into an input pin, or -1.
-    [[nodiscard]] int linkInto(std::size_t node, std::size_t pin) const;
+    [[nodiscard]] int LinkInto(std::size_t node, std::size_t pin) const;
     // The links out of an output pin.
-    [[nodiscard]] std::vector<std::size_t> linksFrom(std::size_t node, std::size_t pin) const;
+    [[nodiscard]] std::vector<std::size_t> LinksFrom(std::size_t node, std::size_t pin) const;
 };
 
-struct Limits {
+struct Limits
+{
     std::size_t nodes = 4096;
     std::size_t links = 16384;
     std::size_t variables = 256;
@@ -115,29 +131,34 @@ struct Limits {
     std::size_t idLength = 64;
 };
 
-struct CheckOptions {
+struct CheckOptions
+{
     Limits limits;
     // When set, entity literals (GUIDs) must name an entity of this map.
     std::function<bool(const Guid&)> entityExists;
 };
 
-struct CheckResult {
+struct CheckResult
+{
     Graph graph; // as far as it could be read
     std::vector<Diagnostic> diagnostics;
 
-    [[nodiscard]] std::size_t errors() const;
-    [[nodiscard]] std::size_t warnings() const;
-    [[nodiscard]] bool ok() const { return errors() == 0; }
+    [[nodiscard]] std::size_t Errors() const;
+    [[nodiscard]] std::size_t Warnings() const;
+    [[nodiscard]] bool Ok() const
+    {
+        return Errors() == 0;
+    }
 };
 
-inline constexpr int kScriptFormat = 1;
+inline constexpr int SCRIPT_FORMAT = 1;
 
-[[nodiscard]] CheckResult checkGraph(const Json& source, const CheckOptions& options = {});
-[[nodiscard]] CheckResult loadGraphFile(const std::filesystem::path& file, const CheckOptions& options = {});
+[[nodiscard]] CheckResult CheckGraph(const Json& source, const CheckOptions& options = {});
+[[nodiscard]] CheckResult LoadGraphFile(const std::filesystem::path& file, const CheckOptions& options = {});
 
 // Script names are paths under data/scripts/ without ".json" ("modes/ctf"):
 // letters, digits, '_', '-' and '/' between parts; nothing that leaves the folder.
-[[nodiscard]] bool isValidScriptName(std::string_view name);
-[[nodiscard]] std::filesystem::path scriptPath(const std::filesystem::path& dataDir, std::string_view name);
+[[nodiscard]] bool IsValidScriptName(std::string_view name);
+[[nodiscard]] std::filesystem::path ScriptPath(const std::filesystem::path& dataDir, std::string_view name);
 
 } // namespace tg::script

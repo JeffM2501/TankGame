@@ -12,87 +12,107 @@
 #include <system_error>
 #include <tuple>
 
-namespace tg::sim {
+namespace tg::sim
+{
 
-namespace {
+namespace
+{
 
-constexpr std::array<std::uint8_t, 8> kMagic{'T', 'G', 'M', 'A', 'P', 0, 0, 0};
-constexpr std::uint8_t kShapeBit = 1, kSpawnBit = 2, kTargetBit = 4, kPickupBit = 8, kFlagBit = 16, kModelBit = 32,
-                       kMoverBit = 64, kTriggerBit = 128;
-constexpr std::size_t kMaxCompiledBytes = std::size_t{64} << 20;
+constexpr std::array<std::uint8_t, 8> MAGIC{'T', 'G', 'M', 'A', 'P', 0, 0, 0};
+constexpr std::uint8_t SHAPE_BIT = 1, SPAWN_BIT = 2, TARGET_BIT = 4, PICKUP_BIT = 8, FLAG_BIT = 16, MODEL_BIT = 32,
+                       MOVER_BIT = 64, TRIGGER_BIT = 128;
+constexpr std::size_t MAX_COMPILED_BYTES = std::size_t{64} << 20;
 
-bool fail(std::string* error, const std::string& message)
+bool Fail(std::string* error, const std::string& message)
 {
     if (error)
+    {
         *error = message;
+    }
     return false;
 }
 
-void writeVec3(BinaryWriter& w, const glm::vec3& v)
+void WriteVec3(BinaryWriter& w, const glm::vec3& v)
 {
-    w.writeF32(v.x);
-    w.writeF32(v.y);
-    w.writeF32(v.z);
+    w.WriteF32(v.x);
+    w.WriteF32(v.y);
+    w.WriteF32(v.z);
 }
 
-void writeTransform(BinaryWriter& w, const TransformComponent& t)
+void WriteTransform(BinaryWriter& w, const TransformComponent& t)
 {
-    writeVec3(w, t.position);
-    w.writeF32(t.yawDegrees);
+    WriteVec3(w, t.position);
+    w.WriteF32(t.yawDegrees);
 }
 
-void writeShape(BinaryWriter& w, const ShapeComponent& s)
+void WriteShape(BinaryWriter& w, const ShapeComponent& s)
 {
-    w.writeU8(static_cast<std::uint8_t>(s.type));
-    writeVec3(w, s.size);
-    w.writeString(s.material);
+    w.WriteU8(static_cast<std::uint8_t>(s.type));
+    WriteVec3(w, s.size);
+    w.WriteString(s.material);
 }
 
 // A reader that also fails on counts over a limit (BinaryReader only fails on
 // running out of bytes).
-class Decoder {
+class Decoder
+{
 public:
-    explicit Decoder(std::span<const std::uint8_t> bytes) : m_in(bytes) {}
-
-    [[nodiscard]] bool ok() const { return m_ok && m_in.ok(); }
-    [[nodiscard]] bool atEnd() const { return m_in.atEnd(); }
-    BinaryReader& in() { return m_in; }
-
-    std::size_t count(std::size_t max)
+    explicit Decoder(std::span<const std::uint8_t> bytes) : m_in(bytes)
     {
-        const std::uint64_t n = m_in.readVarU64();
-        if (n > max) {
+    }
+
+    [[nodiscard]] bool Ok() const
+    {
+        return m_ok && m_in.Ok();
+    }
+    [[nodiscard]] bool AtEnd() const
+    {
+        return m_in.AtEnd();
+    }
+    BinaryReader& In()
+    {
+        return m_in;
+    }
+
+    std::size_t Count(std::size_t max)
+    {
+        const std::uint64_t n = m_in.ReadVarU64();
+        if (n > max)
+        {
             m_ok = false;
             return 0;
         }
         return static_cast<std::size_t>(n);
     }
 
-    std::string string(std::size_t max) { return m_in.readString(max); }
+    std::string String(std::size_t max)
+    {
+        return m_in.ReadString(max);
+    }
 
-    glm::vec3 vec3()
+    glm::vec3 Vec3()
     {
         glm::vec3 v;
-        v.x = m_in.readF32();
-        v.y = m_in.readF32();
-        v.z = m_in.readF32();
+        v.x = m_in.ReadF32();
+        v.y = m_in.ReadF32();
+        v.z = m_in.ReadF32();
         return v;
     }
 
-    TransformComponent transform()
+    TransformComponent Transform()
     {
         TransformComponent t;
-        t.position = vec3();
-        t.yawDegrees = m_in.readF32();
+        t.position = Vec3();
+        t.yawDegrees = m_in.ReadF32();
         return t;
     }
 
-    ShapeComponent shape()
+    ShapeComponent Shape()
     {
         ShapeComponent s;
-        s.type = static_cast<ShapeType>(m_in.readU8()); // range checked by validateMap
-        s.size = vec3();
-        s.material = string(Map::kMaxNameLength);
+        s.type = static_cast<ShapeType>(m_in.ReadU8()); // range checked by ValidateMap
+        s.size = Vec3();
+        s.material = String(Map::MAX_NAME_LENGTH);
         return s;
     }
 
@@ -101,320 +121,404 @@ private:
     bool m_ok = true;
 };
 
-bool readFile(const std::filesystem::path& file, std::vector<std::uint8_t>& out, std::string* error)
+bool ReadFile(const std::filesystem::path& file, std::vector<std::uint8_t>& out, std::string* error)
 {
     std::error_code ec;
     const auto size = std::filesystem::file_size(file, ec);
     if (ec)
-        return fail(error, file.string() + ": cannot read");
-    if (size > kMaxCompiledBytes)
-        return fail(error, file.string() + ": too large for a compiled map");
+    {
+        return Fail(error, file.string() + ": cannot read");
+    }
+    if (size > MAX_COMPILED_BYTES)
+    {
+        return Fail(error, file.string() + ": too large for a compiled map");
+    }
     std::ifstream in(file, std::ios::binary);
     if (!in)
-        return fail(error, file.string() + ": cannot read");
+    {
+        return Fail(error, file.string() + ": cannot read");
+    }
     out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     return true;
 }
 
 } // namespace
 
-bool buildManifest(Map& map, const std::filesystem::path& modelDir, std::string* error)
+bool BuildManifest(Map& map, const std::filesystem::path& modelDir, std::string* error)
 {
     map.assets.clear();
-    for (const std::string& name : map.models) {
-        const auto file = modelFile(modelDir, name);
+    for (const std::string& name : map.models)
+    {
+        const auto file = ModelFile(modelDir, name);
         std::error_code ec;
         const auto size = std::filesystem::file_size(file, ec);
-        const auto hash = ec ? std::nullopt : hashFile(file);
+        const auto hash = ec ? std::nullopt : HashFile(file);
         if (!hash)
-            return fail(error, "model '" + name + "': cannot read " + file.string());
-        map.assets.push_back(AssetRef{AssetKind::Model, name, size, *hash});
-        const auto setup = modelSetupFile(file);
-        if (std::filesystem::exists(setup, ec)) {
+        {
+            return Fail(error, "model '" + name + "': cannot read " + file.string());
+        }
+        map.assets.push_back(AssetRef{AssetKind::MODEL, name, size, *hash});
+        const auto setup = ModelSetupFile(file);
+        if (std::filesystem::exists(setup, ec))
+        {
             const auto setupSize = std::filesystem::file_size(setup, ec);
-            const auto setupHash = ec ? std::nullopt : hashFile(setup);
+            const auto setupHash = ec ? std::nullopt : HashFile(setup);
             if (!setupHash)
-                return fail(error, "model '" + name + "': cannot read " + setup.string());
-            map.assets.push_back(AssetRef{AssetKind::ModelSetup, name, setupSize, *setupHash});
+            {
+                return Fail(error, "model '" + name + "': cannot read " + setup.string());
+            }
+            map.assets.push_back(AssetRef{AssetKind::MODEL_SETUP, name, setupSize, *setupHash});
         }
     }
     std::sort(map.assets.begin(), map.assets.end(),
-              [](const AssetRef& a, const AssetRef& b) { return std::tie(a.kind, a.name) < std::tie(b.kind, b.name); });
+              [](const AssetRef& a, const AssetRef& b)
+              {
+                  return std::tie(a.kind, a.name) < std::tie(b.kind, b.name);
+              });
     return true;
 }
 
-std::vector<std::uint8_t> encodeMap(const Map& map)
+std::vector<std::uint8_t> EncodeMap(const Map& map)
 {
     BinaryWriter w;
-    w.writeBytes(kMagic);
-    w.writeU16(kCompiledMapVersion);
-    w.writeString(map.name);
-    w.writeString(map.author);
-    w.writeString(map.license);
-    w.writeString(map.url);
-    w.writeF32(map.size.x);
-    w.writeF32(map.size.y);
+    w.WriteBytes(MAGIC);
+    w.WriteU16(COMPILED_MAP_VERSION);
+    w.WriteString(map.name);
+    w.WriteString(map.author);
+    w.WriteString(map.license);
+    w.WriteString(map.url);
+    w.WriteF32(map.size.x);
+    w.WriteF32(map.size.y);
 
-    w.writeVarU64(map.assets.size());
-    for (const AssetRef& a : map.assets) {
-        w.writeU8(static_cast<std::uint8_t>(a.kind));
-        w.writeString(a.name);
-        w.writeU64(a.size);
-        w.writeBytes(a.hash.bytes);
+    w.WriteVarU64(map.assets.size());
+    for (const AssetRef& a : map.assets)
+    {
+        w.WriteU8(static_cast<std::uint8_t>(a.kind));
+        w.WriteString(a.name);
+        w.WriteU64(a.size);
+        w.WriteBytes(a.hash.bytes);
     }
-    w.writeVarU64(map.prefabs.size());
+    w.WriteVarU64(map.prefabs.size());
     for (const std::string& p : map.prefabs)
-        w.writeString(p);
+    {
+        w.WriteString(p);
+    }
 
-    w.writeVarU64(map.entities.size());
-    for (const MapEntity& e : map.entities) {
-        e.id.write(w);
-        w.writeString(e.name);
-        writeTransform(w, e.transform);
-        const std::uint8_t bits = static_cast<std::uint8_t>((e.shape ? kShapeBit : 0) | (e.spawn ? kSpawnBit : 0) |
-                                                            (e.target ? kTargetBit : 0) | (e.pickup ? kPickupBit : 0) |
-                                                            (e.flag ? kFlagBit : 0) | (e.model ? kModelBit : 0) |
-                                                            (e.mover ? kMoverBit : 0) | (e.trigger ? kTriggerBit : 0));
-        w.writeU8(bits);
+    w.WriteVarU64(map.entities.size());
+    for (const MapEntity& e : map.entities)
+    {
+        e.id.Write(w);
+        w.WriteString(e.name);
+        WriteTransform(w, e.transform);
+        const std::uint8_t bits = static_cast<std::uint8_t>((e.shape ? SHAPE_BIT : 0) | (e.spawn ? SPAWN_BIT : 0) |
+                                                            (e.target ? TARGET_BIT : 0) | (e.pickup ? PICKUP_BIT : 0) |
+                                                            (e.flag ? FLAG_BIT : 0) | (e.model ? MODEL_BIT : 0) |
+                                                            (e.mover ? MOVER_BIT : 0) | (e.trigger ? TRIGGER_BIT : 0));
+        w.WriteU8(bits);
         if (e.shape)
-            writeShape(w, *e.shape);
-        if (e.spawn) {
-            w.writeU8(static_cast<std::uint8_t>(e.spawn->team));
-            w.writeF32(e.spawn->radius);
+        {
+            WriteShape(w, *e.shape);
         }
-        if (e.target) {
-            w.writeF32(e.target->hitPoints);
-            w.writeF32(e.target->respawnTime);
+        if (e.spawn)
+        {
+            w.WriteU8(static_cast<std::uint8_t>(e.spawn->team));
+            w.WriteF32(e.spawn->radius);
         }
-        if (e.pickup) {
-            w.writeU8(static_cast<std::uint8_t>(e.pickup->type));
-            w.writeF32(e.pickup->respawnTime);
+        if (e.target)
+        {
+            w.WriteF32(e.target->hitPoints);
+            w.WriteF32(e.target->respawnTime);
+        }
+        if (e.pickup)
+        {
+            w.WriteU8(static_cast<std::uint8_t>(e.pickup->type));
+            w.WriteF32(e.pickup->respawnTime);
         }
         if (e.flag)
-            w.writeU8(static_cast<std::uint8_t>(e.flag->team));
-        if (e.model) {
-            w.writeString(e.model->name);
-            writeVec3(w, e.model->tint);
-            w.writeBool(e.model->collision);
-            w.writeVarU64(e.model->colliders.size());
-            for (const PlacedShape& c : e.model->colliders) {
-                writeShape(w, c.shape);
-                writeTransform(w, c.transform);
+        {
+            w.WriteU8(static_cast<std::uint8_t>(e.flag->team));
+        }
+        if (e.model)
+        {
+            w.WriteString(e.model->name);
+            WriteVec3(w, e.model->tint);
+            w.WriteBool(e.model->collision);
+            w.WriteVarU64(e.model->colliders.size());
+            for (const PlacedShape& c : e.model->colliders)
+            {
+                WriteShape(w, c.shape);
+                WriteTransform(w, c.transform);
             }
         }
-        if (e.mover) {
-            w.writeU8(static_cast<std::uint8_t>(e.mover->mode));
-            w.writeF32(e.mover->hold);
-            w.writeVarU64(e.mover->path.size());
-            for (const MoverKey& k : e.mover->path) {
-                w.writeF32(k.time);
-                writeVec3(w, k.position);
-                w.writeF32(k.yawDegrees);
+        if (e.mover)
+        {
+            w.WriteU8(static_cast<std::uint8_t>(e.mover->mode));
+            w.WriteF32(e.mover->hold);
+            w.WriteVarU64(e.mover->path.size());
+            for (const MoverKey& k : e.mover->path)
+            {
+                w.WriteF32(k.time);
+                WriteVec3(w, k.position);
+                w.WriteF32(k.yawDegrees);
             }
         }
-        if (e.trigger) {
-            writeVec3(w, e.trigger->size);
-            w.writeU8(static_cast<std::uint8_t>(static_cast<std::int8_t>(e.trigger->team)));
-            w.writeVarU64(e.trigger->movers.size());
+        if (e.trigger)
+        {
+            WriteVec3(w, e.trigger->size);
+            w.WriteU8(static_cast<std::uint8_t>(static_cast<std::int8_t>(e.trigger->team)));
+            w.WriteVarU64(e.trigger->movers.size());
             for (const Guid& g : e.trigger->movers)
-                g.write(w);
+            {
+                g.Write(w);
+            }
         }
     }
-    return w.data();
+    return w.GetData();
 }
 
-std::optional<Map> decodeMap(std::span<const std::uint8_t> bytes, std::string* error)
+std::optional<Map> DecodeMap(std::span<const std::uint8_t> bytes, std::string* error)
 {
-    if (bytes.size() > kMaxCompiledBytes) {
-        fail(error, "compiled map: too large");
+    if (bytes.size() > MAX_COMPILED_BYTES)
+    {
+        Fail(error, "compiled map: too large");
         return std::nullopt;
     }
     Decoder d(bytes);
-    std::array<std::uint8_t, kMagic.size()> magic{};
-    d.in().readBytes(magic);
-    if (!d.ok() || magic != kMagic) {
-        fail(error, "compiled map: not a compiled map");
+    std::array<std::uint8_t, MAGIC.size()> magic{};
+    d.In().ReadBytes(magic);
+    if (!d.Ok() || magic != MAGIC)
+    {
+        Fail(error, "compiled map: not a compiled map");
         return std::nullopt;
     }
-    if (const std::uint16_t version = d.in().readU16(); version != kCompiledMapVersion) {
-        fail(error, "compiled map: unsupported version " + std::to_string(version));
+    if (const std::uint16_t version = d.In().ReadU16(); version != COMPILED_MAP_VERSION)
+    {
+        Fail(error, "compiled map: unsupported version " + std::to_string(version));
         return std::nullopt;
     }
-    const auto truncated = [&] {
-        fail(error, "compiled map: truncated or malformed");
+    const auto truncated = [&]
+    {
+        Fail(error, "compiled map: truncated or malformed");
         return std::nullopt;
     };
 
     Map map;
-    map.name = d.string(Map::kMaxNameLength);
-    map.author = d.string(Map::kMaxTextLength);
-    map.license = d.string(Map::kMaxTextLength);
-    map.url = d.string(Map::kMaxTextLength);
-    map.size.x = d.in().readF32();
-    map.size.y = d.in().readF32();
+    map.name = d.String(Map::MAX_NAME_LENGTH);
+    map.author = d.String(Map::MAX_TEXT_LENGTH);
+    map.license = d.String(Map::MAX_TEXT_LENGTH);
+    map.url = d.String(Map::MAX_TEXT_LENGTH);
+    map.size.x = d.In().ReadF32();
+    map.size.y = d.In().ReadF32();
 
-    const std::size_t assets = d.count(Map::kMaxAssets);
-    for (std::size_t i = 0; i < assets && d.ok(); ++i) {
+    const std::size_t assets = d.Count(Map::MAX_ASSETS);
+    for (std::size_t i = 0; i < assets && d.Ok(); ++i)
+    {
         AssetRef a;
-        const std::uint8_t kind = d.in().readU8();
-        if (kind > static_cast<std::uint8_t>(AssetKind::ModelSetup)) {
-            fail(error, "compiled map: unknown asset kind " + std::to_string(kind));
+        const std::uint8_t kind = d.In().ReadU8();
+        if (kind > static_cast<std::uint8_t>(AssetKind::MODEL_SETUP))
+        {
+            Fail(error, "compiled map: unknown asset kind " + std::to_string(kind));
             return std::nullopt;
         }
         a.kind = static_cast<AssetKind>(kind);
-        a.name = d.string(Map::kMaxNameLength);
-        a.size = d.in().readU64();
-        d.in().readBytes(a.hash.bytes);
-        if (!d.ok())
+        a.name = d.String(Map::MAX_NAME_LENGTH);
+        a.size = d.In().ReadU64();
+        d.In().ReadBytes(a.hash.bytes);
+        if (!d.Ok())
+        {
             break;
-        if (!isValidPrefabName(a.name) ||
-            (!map.assets.empty() && !(std::tie(map.assets.back().kind, map.assets.back().name) < std::tie(a.kind, a.name)))) {
-            fail(error, "compiled map: bad manifest entry '" + a.name + "'");
+        }
+        if (!IsValidPrefabName(a.name) ||
+            (!map.assets.empty() &&
+             !(std::tie(map.assets.back().kind, map.assets.back().name) < std::tie(a.kind, a.name))))
+        {
+            Fail(error, "compiled map: bad manifest entry '" + a.name + "'");
             return std::nullopt;
         }
-        if (a.kind == AssetKind::Model) {
+        if (a.kind == AssetKind::MODEL)
+        {
             map.models.push_back(a.name);
-        } else if (!std::binary_search(map.models.begin(), map.models.end(), a.name)) {
+        }
+        else if (!std::binary_search(map.models.begin(), map.models.end(), a.name))
+        {
             // Models sort before setups, so a setup's model is already listed.
-            fail(error, "compiled map: a setup for model '" + a.name + "', which the map doesn't use");
+            Fail(error, "compiled map: a setup for model '" + a.name + "', which the map doesn't use");
             return std::nullopt;
         }
         map.assets.push_back(std::move(a));
     }
-    const std::size_t prefabs = d.count(Map::kMaxAssets);
-    for (std::size_t i = 0; i < prefabs && d.ok(); ++i)
-        map.prefabs.push_back(d.string(Map::kMaxNameLength));
+    const std::size_t prefabs = d.Count(Map::MAX_ASSETS);
+    for (std::size_t i = 0; i < prefabs && d.Ok(); ++i)
+    {
+        map.prefabs.push_back(d.String(Map::MAX_NAME_LENGTH));
+    }
 
-    const std::size_t entities = d.count(Map::kMaxEntities);
-    for (std::size_t i = 0; i < entities && d.ok(); ++i) {
+    const std::size_t entities = d.Count(Map::MAX_ENTITIES);
+    for (std::size_t i = 0; i < entities && d.Ok(); ++i)
+    {
         MapEntity e;
-        e.id = Guid::read(d.in());
-        e.name = d.string(Map::kMaxNameLength);
-        e.transform = d.transform();
-        const std::uint8_t bits = d.in().readU8();
-        if (bits & kShapeBit)
-            e.shape = d.shape();
-        if (bits & kSpawnBit) {
+        e.id = Guid::Read(d.In());
+        e.name = d.String(Map::MAX_NAME_LENGTH);
+        e.transform = d.Transform();
+        const std::uint8_t bits = d.In().ReadU8();
+        if (bits & SHAPE_BIT)
+        {
+            e.shape = d.Shape();
+        }
+        if (bits & SPAWN_BIT)
+        {
             SpawnComponent s;
-            s.team = d.in().readU8();
-            s.radius = d.in().readF32();
+            s.team = d.In().ReadU8();
+            s.radius = d.In().ReadF32();
             e.spawn = s;
         }
-        if (bits & kTargetBit) {
+        if (bits & TARGET_BIT)
+        {
             TargetComponent t;
-            t.hitPoints = d.in().readF32();
-            t.respawnTime = d.in().readF32();
+            t.hitPoints = d.In().ReadF32();
+            t.respawnTime = d.In().ReadF32();
             e.target = t;
         }
-        if (bits & kPickupBit) {
+        if (bits & PICKUP_BIT)
+        {
             PickupComponent p;
-            p.type = static_cast<PickupType>(d.in().readU8()); // range checked by validateMap
-            p.respawnTime = d.in().readF32();
+            p.type = static_cast<PickupType>(d.In().ReadU8()); // range checked by ValidateMap
+            p.respawnTime = d.In().ReadF32();
             e.pickup = p;
         }
-        if (bits & kFlagBit)
-            e.flag = FlagComponent{d.in().readU8()};
-        if (bits & kModelBit) {
+        if (bits & FLAG_BIT)
+        {
+            e.flag = FlagComponent{d.In().ReadU8()};
+        }
+        if (bits & MODEL_BIT)
+        {
             ModelComponent m;
-            m.name = d.string(Map::kMaxNameLength);
-            m.tint = d.vec3();
-            const std::uint8_t collision = d.in().readU8();
-            if (collision > 1) {
-                fail(error, "compiled map: bad model in entity #" + std::to_string(i));
+            m.name = d.String(Map::MAX_NAME_LENGTH);
+            m.tint = d.Vec3();
+            const std::uint8_t collision = d.In().ReadU8();
+            if (collision > 1)
+            {
+                Fail(error, "compiled map: bad model in entity #" + std::to_string(i));
                 return std::nullopt;
             }
             m.collision = collision != 0;
-            const std::size_t colliders = d.count(kMaxModelColliders);
-            for (std::size_t c = 0; c < colliders && d.ok(); ++c) {
+            const std::size_t colliders = d.Count(MAX_MODEL_COLLIDERS);
+            for (std::size_t c = 0; c < colliders && d.Ok(); ++c)
+            {
                 PlacedShape placed;
-                placed.shape = d.shape();
-                placed.transform = d.transform();
+                placed.shape = d.Shape();
+                placed.transform = d.Transform();
                 m.colliders.push_back(std::move(placed));
             }
             e.model = std::move(m);
         }
-        if (bits & kMoverBit) {
+        if (bits & MOVER_BIT)
+        {
             MoverComponent m;
-            m.mode = static_cast<MoverMode>(d.in().readU8()); // range checked by validateMap
-            m.hold = d.in().readF32();
-            const std::size_t keys = d.count(MoverComponent::kMaxKeys);
-            for (std::size_t k = 0; k < keys && d.ok(); ++k) {
+            m.mode = static_cast<MoverMode>(d.In().ReadU8()); // range checked by ValidateMap
+            m.hold = d.In().ReadF32();
+            const std::size_t keys = d.Count(MoverComponent::MAX_KEYS);
+            for (std::size_t k = 0; k < keys && d.Ok(); ++k)
+            {
                 MoverKey key;
-                key.time = d.in().readF32();
-                key.position = d.vec3();
-                key.yawDegrees = d.in().readF32();
+                key.time = d.In().ReadF32();
+                key.position = d.Vec3();
+                key.yawDegrees = d.In().ReadF32();
                 m.path.push_back(key);
             }
             e.mover = std::move(m);
         }
-        if (bits & kTriggerBit) {
+        if (bits & TRIGGER_BIT)
+        {
             TriggerComponent t;
-            t.size = d.vec3();
-            t.team = static_cast<std::int8_t>(d.in().readU8());
-            const std::size_t movers = d.count(TriggerComponent::kMaxMovers);
-            for (std::size_t k = 0; k < movers && d.ok(); ++k)
-                t.movers.push_back(Guid::read(d.in()));
+            t.size = d.Vec3();
+            t.team = static_cast<std::int8_t>(d.In().ReadU8());
+            const std::size_t movers = d.Count(TriggerComponent::MAX_MOVERS);
+            for (std::size_t k = 0; k < movers && d.Ok(); ++k)
+            {
+                t.movers.push_back(Guid::Read(d.In()));
+            }
             e.trigger = std::move(t);
         }
         map.entities.push_back(std::move(e));
     }
-    if (!d.ok() || !d.atEnd())
+    if (!d.Ok() || !d.AtEnd())
+    {
         return truncated();
+    }
     std::string why;
-    if (!validateMap(map, &why)) {
-        fail(error, "compiled map: " + why);
+    if (!ValidateMap(map, &why))
+    {
+        Fail(error, "compiled map: " + why);
         return std::nullopt;
     }
     return map;
 }
 
-std::optional<CompiledMap> loadCompiledMap(std::vector<std::uint8_t> bytes, std::string* error)
+std::optional<CompiledMap> LoadCompiledMap(std::vector<std::uint8_t> bytes, std::string* error)
 {
-    auto map = decodeMap(bytes, error);
+    auto map = DecodeMap(bytes, error);
     if (!map)
+    {
         return std::nullopt;
+    }
     CompiledMap compiled;
     compiled.map = std::move(*map);
-    compiled.hash = hashBytes(bytes);
+    compiled.hash = HashBytes(bytes);
     compiled.bytes = std::move(bytes);
     return compiled;
 }
 
-std::optional<CompiledMap> compileMapFile(const std::filesystem::path& file, std::string* error)
+std::optional<CompiledMap> CompileMapFile(const std::filesystem::path& file, std::string* error)
 {
-    auto map = loadMapFile(file, error);
+    auto map = LoadMapFile(file, error);
     if (!map)
+    {
         return std::nullopt;
-    if (!buildManifest(*map, modelDirForMap(file), error)) {
+    }
+    if (!BuildManifest(*map, ModelDirForMap(file), error))
+    {
         if (error)
+        {
             *error = file.filename().string() + ": " + *error;
+        }
         return std::nullopt;
     }
     // Decode what was encoded, so a compiled map is always loaded from its bytes.
-    auto compiled = loadCompiledMap(encodeMap(*map), error);
+    auto compiled = LoadCompiledMap(EncodeMap(*map), error);
     if (!compiled && error)
+    {
         *error = file.filename().string() + ": " + *error;
+    }
     return compiled;
 }
 
-std::optional<CompiledMap> loadMap(const std::filesystem::path& file, std::string* error)
+std::optional<CompiledMap> LoadMap(const std::filesystem::path& file, std::string* error)
 {
-    if (file.extension() != kCompiledMapExtension)
-        return compileMapFile(file, error);
+    if (file.extension() != COMPILED_MAP_EXTENSION)
+    {
+        return CompileMapFile(file, error);
+    }
     std::vector<std::uint8_t> bytes;
-    if (!readFile(file, bytes, error))
+    if (!ReadFile(file, bytes, error))
+    {
         return std::nullopt;
-    auto compiled = loadCompiledMap(std::move(bytes), error);
+    }
+    auto compiled = LoadCompiledMap(std::move(bytes), error);
     if (!compiled && error)
+    {
         *error = file.filename().string() + ": " + *error;
+    }
     return compiled;
 }
 
-std::filesystem::path resolveMapPath(const std::filesystem::path& dataDir, const std::string& nameOrFile)
+std::filesystem::path ResolveMapPath(const std::filesystem::path& dataDir, const std::string& nameOrFile)
 {
     std::filesystem::path path = nameOrFile;
     if (!path.has_extension())
+    {
         path = dataDir / "maps" / (nameOrFile + ".json");
+    }
     return path;
 }
 

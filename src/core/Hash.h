@@ -9,17 +9,19 @@
 #include <span>
 #include <string>
 
-namespace tg {
+namespace tg
+{
 
-struct ContentHash {
+struct ContentHash
+{
     std::array<std::uint8_t, 32> bytes{};
 
-    [[nodiscard]] std::string toHex() const;
+    [[nodiscard]] std::string ToHex() const;
     auto operator<=>(const ContentHash&) const = default;
 };
 
-ContentHash hashBytes(std::span<const std::uint8_t> data);
+ContentHash HashBytes(std::span<const std::uint8_t> data);
 // Streams the file; returns nullopt if it can't be read.
-std::optional<ContentHash> hashFile(const std::filesystem::path& file);
+std::optional<ContentHash> HashFile(const std::filesystem::path& file);
 
 } // namespace tg

@@ -13,22 +13,29 @@
 #include <dlfcn.h>
 #endif
 
+#include <memory>
 #include <mutex>
 #include <utility>
 #include <vector>
 
-namespace tg::online {
+namespace tg::online
+{
 
-CredentialStore::CredentialStore(std::string target) : m_target(std::move(target)) {}
+CredentialStore::CredentialStore(std::string target) : m_target(std::move(target))
+{
+}
 
 #ifdef _WIN32
 
-namespace {
+namespace
+{
 
-std::wstring wide(const std::string& utf8)
+std::wstring Wide(const std::string& utf8)
 {
     if (utf8.empty())
+    {
         return {};
+    }
     const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
     std::wstring out(static_cast<std::size_t>(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), n);
@@ -37,14 +44,14 @@ std::wstring wide(const std::string& utf8)
 
 } // namespace
 
-bool CredentialStore::available() const
+bool CredentialStore::Available() const
 {
     return true;
 }
 
-bool CredentialStore::save(const std::string& secret)
+bool CredentialStore::Save(const std::string& secret)
 {
-    std::wstring target = wide(m_target);
+    std::wstring target = Wide(m_target);
     std::wstring user = L"TankGame";
     std::vector<BYTE> blob(secret.begin(), secret.end());
     CREDENTIALW credential{};
@@ -59,31 +66,35 @@ bool CredentialStore::save(const std::string& secret)
     return ok;
 }
 
-std::optional<std::string> CredentialStore::load() const
+std::optional<std::string> CredentialStore::Load() const
 {
     PCREDENTIALW credential = nullptr;
-    if (!CredReadW(wide(m_target).c_str(), CRED_TYPE_GENERIC, 0, &credential))
+    if (!CredReadW(Wide(m_target).c_str(), CRED_TYPE_GENERIC, 0, &credential))
+    {
         return std::nullopt;
-    std::string secret(reinterpret_cast<const char*>(credential->CredentialBlob), credential->CredentialBlobSize);
-    CredFree(credential);
-    return secret;
+    }
+    const std::unique_ptr<CREDENTIALW, decltype(&CredFree)> owner(credential, &CredFree);
+    return std::string(reinterpret_cast<const char*>(credential->CredentialBlob), credential->CredentialBlobSize);
 }
 
-bool CredentialStore::remove()
+bool CredentialStore::Remove()
 {
-    return CredDeleteW(wide(m_target).c_str(), CRED_TYPE_GENERIC, 0) != FALSE || GetLastError() == ERROR_NOT_FOUND;
+    return CredDeleteW(Wide(m_target).c_str(), CRED_TYPE_GENERIC, 0) != FALSE || GetLastError() == ERROR_NOT_FOUND;
 }
 
 #else
 
 // libsecret's API, declared here so the game builds and runs without it.
-namespace {
+namespace
+{
 
-struct SecretSchemaAttribute {
+struct SecretSchemaAttribute
+{
     const char* name;
     int type; // SECRET_SCHEMA_ATTRIBUTE_STRING = 0
 };
-struct SecretSchema {
+struct SecretSchema
+{
     const char* name;
     int flags; // SECRET_SCHEMA_NONE = 0
     SecretSchemaAttribute attributes[32];
@@ -104,7 +115,8 @@ using ClearFn = int (*)(const SecretSchema*, void*, GError**, ...);
 using FreeFn = void (*)(char*);
 using ErrorFreeFn = void (*)(GError*);
 
-struct Libsecret {
+struct Libsecret
+{
     StoreFn store = nullptr;
     LookupFn lookup = nullptr;
     ClearFn clear = nullptr;
@@ -113,13 +125,16 @@ struct Libsecret {
     bool ok = false;
 };
 
-const Libsecret& libsecret()
+const Libsecret& GetLibsecret()
 {
-    static const Libsecret lib = [] {
+    static const Libsecret lib = []
+    {
         Libsecret l;
         void* handle = dlopen("libsecret-1.so.0", RTLD_NOW | RTLD_LOCAL);
         if (!handle)
+        {
             return l;
+        }
         l.store = reinterpret_cast<StoreFn>(dlsym(handle, "secret_password_store_sync"));
         l.lookup = reinterpret_cast<LookupFn>(dlsym(handle, "secret_password_lookup_sync"));
         l.clear = reinterpret_cast<ClearFn>(dlsym(handle, "secret_password_clear_sync"));
@@ -131,57 +146,76 @@ const Libsecret& libsecret()
     return lib;
 }
 
-const SecretSchema kSchema = {"org.tankgame.Session", 0, {{"target", 0}, {nullptr, 0}}, 0,
-                              nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+const SecretSchema SCHEMA = {"org.tankgame.Session",
+                             0,
+                             {{"target", 0}, {nullptr, 0}},
+                             0,
+                             nullptr,
+                             nullptr,
+                             nullptr,
+                             nullptr,
+                             nullptr,
+                             nullptr,
+                             nullptr};
 
-void dropError(GError* error)
+void DropError(GError* error)
 {
-    if (error && libsecret().errorFree)
-        libsecret().errorFree(error);
+    if (error && GetLibsecret().errorFree)
+    {
+        GetLibsecret().errorFree(error);
+    }
 }
 
 } // namespace
 
-bool CredentialStore::available() const
+bool CredentialStore::Available() const
 {
-    return libsecret().ok;
+    return GetLibsecret().ok;
 }
 
-bool CredentialStore::save(const std::string& secret)
+bool CredentialStore::Save(const std::string& secret)
 {
-    if (!available())
+    if (!Available())
+    {
         return false;
+    }
     GError* error = nullptr;
     const std::string label = "TankGame sign-in (" + m_target + ")";
-    const int ok = libsecret().store(&kSchema, nullptr, label.c_str(), secret.c_str(), nullptr, &error, "target",
-                                     m_target.c_str(), nullptr);
+    const int ok = GetLibsecret().store(&SCHEMA, nullptr, label.c_str(), secret.c_str(), nullptr, &error, "target",
+                                        m_target.c_str(), nullptr);
     const bool failed = error != nullptr;
-    dropError(error);
+    DropError(error);
     return ok != 0 && !failed;
 }
 
-std::optional<std::string> CredentialStore::load() const
+std::optional<std::string> CredentialStore::Load() const
 {
-    if (!available())
+    if (!Available())
+    {
         return std::nullopt;
+    }
     GError* error = nullptr;
-    char* secret = libsecret().lookup(&kSchema, nullptr, &error, "target", m_target.c_str(), nullptr);
-    dropError(error);
+    char* secret = GetLibsecret().lookup(&SCHEMA, nullptr, &error, "target", m_target.c_str(), nullptr);
+    DropError(error);
     if (!secret)
+    {
         return std::nullopt;
+    }
     std::string out(secret);
-    libsecret().free(secret);
+    GetLibsecret().free(secret);
     return out;
 }
 
-bool CredentialStore::remove()
+bool CredentialStore::Remove()
 {
-    if (!available())
+    if (!Available())
+    {
         return false;
+    }
     GError* error = nullptr;
-    libsecret().clear(&kSchema, nullptr, &error, "target", m_target.c_str(), nullptr);
+    GetLibsecret().clear(&SCHEMA, nullptr, &error, "target", m_target.c_str(), nullptr);
     const bool failed = error != nullptr;
-    dropError(error);
+    DropError(error);
     return !failed;
 }
 

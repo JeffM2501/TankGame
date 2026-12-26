@@ -10,50 +10,60 @@
 #include <string>
 #include <vector>
 
-namespace tg::game {
+namespace tg::game
+{
 
-struct LoadoutOption {
+struct LoadoutOption
+{
     std::string id; // empty = "none"
     std::string name;
     std::string detail; // one line of stats
     bool selected = false;
 };
 
-class LoadoutEditor {
+class LoadoutEditor
+{
 public:
     LoadoutEditor(const sim::Defs& defs, sim::Loadout initial);
 
-    [[nodiscard]] const sim::Loadout& loadout() const { return m_loadout; }
+    [[nodiscard]] const sim::Loadout& GetLoadout() const
+    {
+        return m_loadout;
+    }
     // Empty when the build is legal (always, unless the start was illegal).
-    [[nodiscard]] std::string problem() const;
+    [[nodiscard]] std::string GetProblem() const;
 
-    void setLoadout(sim::Loadout loadout);
-    void setChassis(const std::string& id);
-    void setMain(const std::string& id);
-    void setAlt(const std::string& id); // empty = none
-    void togglePassive(const std::string& id);
-    void setActive(const std::string& id); // empty = none
-    bool applyPreset(const std::string& id);
+    void SetLoadout(sim::Loadout loadout);
+    void SetChassis(const std::string& id);
+    void SetMain(const std::string& id);
+    void SetAlt(const std::string& id); // empty = none
+    void TogglePassive(const std::string& id);
+    void SetActive(const std::string& id); // empty = none
+    bool ApplyPreset(const std::string& id);
 
     // Choices for the current chassis, in data order.
-    [[nodiscard]] std::vector<LoadoutOption> chassisOptions() const;
-    [[nodiscard]] std::vector<LoadoutOption> mainOptions() const;
-    [[nodiscard]] std::vector<LoadoutOption> altOptions() const; // starts with "none"
-    [[nodiscard]] std::vector<LoadoutOption> passiveOptions() const;
-    [[nodiscard]] std::vector<LoadoutOption> activeOptions() const; // starts with "none"
-    [[nodiscard]] std::vector<LoadoutOption> presetOptions() const;
+    [[nodiscard]] std::vector<LoadoutOption> ChassisOptions() const;
+    [[nodiscard]] std::vector<LoadoutOption> MainOptions() const;
+    [[nodiscard]] std::vector<LoadoutOption> AltOptions() const; // starts with "none"
+    [[nodiscard]] std::vector<LoadoutOption> PassiveOptions() const;
+    [[nodiscard]] std::vector<LoadoutOption> ActiveOptions() const; // starts with "none"
+    [[nodiscard]] std::vector<LoadoutOption> PresetOptions() const;
     // E.g. "1 passive, 1 active" or "1 flex slot (passive or active)".
-    [[nodiscard]] std::string slotSummary() const;
+    [[nodiscard]] std::string SlotSummary() const;
 
-    [[nodiscard]] static std::string weaponDetail(const sim::WeaponDef& w);
-    [[nodiscard]] static std::string accessoryDetail(const sim::AccessoryDef& a);
-    [[nodiscard]] static std::string chassisDetail(const sim::ChassisDef& c);
+    [[nodiscard]] static std::string WeaponDetail(const sim::WeaponDef& w);
+    [[nodiscard]] static std::string AccessoryDetail(const sim::AccessoryDef& a);
+    [[nodiscard]] static std::string ChassisDetail(const sim::ChassisDef& c);
 
 private:
-    enum class Keep { Passives, Active };
+    enum class Keep
+    {
+        PASSIVES,
+        ACTIVE
+    };
     // Drops accessories until the build fits the chassis' slots.
-    void fit(Keep keep);
-    [[nodiscard]] bool fits(const std::string& weapon, sim::WeaponSlot slot) const;
+    void Fit(Keep keep);
+    [[nodiscard]] bool Fits(const std::string& weapon, sim::WeaponSlot slot) const;
 
     const sim::Defs& m_defs;
     sim::Loadout m_loadout;

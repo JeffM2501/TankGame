@@ -41,12 +41,14 @@
 #include <string_view>
 #include <vector>
 
-namespace tg::sim {
+namespace tg::sim
+{
 
-inline constexpr std::uint16_t kCompiledMapVersion = 2;
-inline constexpr std::string_view kCompiledMapExtension = ".tgmap";
+inline constexpr std::uint16_t COMPILED_MAP_VERSION = 2;
+inline constexpr std::string_view COMPILED_MAP_EXTENSION = ".tgmap";
 
-struct CompiledMap {
+struct CompiledMap
+{
     Map map;                         // decoded from bytes, so it is exactly what they say
     std::vector<std::uint8_t> bytes; // the compiled file
     ContentHash hash;                // of bytes
@@ -54,19 +56,19 @@ struct CompiledMap {
 
 // Fills map.assets with the hash and size of each model file in modelDir, and
 // of each model's sidecar (<name>.model.json) where it has one.
-bool buildManifest(Map& map, const std::filesystem::path& modelDir, std::string* error = nullptr);
+bool BuildManifest(Map& map, const std::filesystem::path& modelDir, std::string* error = nullptr);
 
-std::vector<std::uint8_t> encodeMap(const Map& map);
-std::optional<Map> decodeMap(std::span<const std::uint8_t> bytes, std::string* error = nullptr);
+std::vector<std::uint8_t> EncodeMap(const Map& map);
+std::optional<Map> DecodeMap(std::span<const std::uint8_t> bytes, std::string* error = nullptr);
 
 // Decodes compiled bytes (from a .tgmap file or the network).
-std::optional<CompiledMap> loadCompiledMap(std::vector<std::uint8_t> bytes, std::string* error = nullptr);
-// Compiles a JSON map file, finding prefabs and models as loadMapFile does.
-std::optional<CompiledMap> compileMapFile(const std::filesystem::path& file, std::string* error = nullptr);
+std::optional<CompiledMap> LoadCompiledMap(std::vector<std::uint8_t> bytes, std::string* error = nullptr);
+// Compiles a JSON map file, finding prefabs and models as LoadMapFile does.
+std::optional<CompiledMap> CompileMapFile(const std::filesystem::path& file, std::string* error = nullptr);
 // A .tgmap file is read as it is; anything else is compiled from JSON.
-std::optional<CompiledMap> loadMap(const std::filesystem::path& file, std::string* error = nullptr);
+std::optional<CompiledMap> LoadMap(const std::filesystem::path& file, std::string* error = nullptr);
 
 // "twin_bases" -> <dataDir>/maps/twin_bases.json; a name with an extension is a path.
-std::filesystem::path resolveMapPath(const std::filesystem::path& dataDir, const std::string& nameOrFile);
+std::filesystem::path ResolveMapPath(const std::filesystem::path& dataDir, const std::string& nameOrFile);
 
 } // namespace tg::sim

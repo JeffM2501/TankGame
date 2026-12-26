@@ -64,49 +64,66 @@
 #include <string_view>
 #include <vector>
 
-namespace tg::sim {
+namespace tg::sim
+{
 
-struct TransformComponent {
+struct TransformComponent
+{
     glm::vec3 position{0.0f};
     float yawDegrees = 0.0f;
 };
 
-enum class ShapeType : std::uint8_t { Box = 0, Ramp = 1, Cylinder = 2 };
+enum class ShapeType : std::uint8_t
+{
+    BOX = 0,
+    RAMP = 1,
+    CYLINDER = 2
+};
 
 // A solid collision shape. Its position is the bottom centre.
-struct ShapeComponent {
-    ShapeType type = ShapeType::Box;
+struct ShapeComponent
+{
+    ShapeType type = ShapeType::BOX;
     glm::vec3 size{1.0f}; // a cylinder: (diameter, height, diameter)
     std::string material = "box";
 };
 
 // A shape and where it is: world space in a loaded map, model space as read
 // from a model.
-struct PlacedShape {
+struct PlacedShape
+{
     ShapeComponent shape;
     TransformComponent transform;
 };
 
-struct ModelComponent {
+struct ModelComponent
+{
     std::string name; // under data/models/, without ".glb"
     glm::vec3 tint{1.0f};
     bool collision = true;
     std::vector<PlacedShape> colliders; // world space after loading; empty without collision
 };
 
-struct SpawnComponent {
+struct SpawnComponent
+{
     int team = 0;
     float radius = 10.0f; // spawn zone: loadouts can be changed inside it
 };
 
-enum class PickupType : std::uint8_t { Armor = 0, Ammo = 1 };
+enum class PickupType : std::uint8_t
+{
+    ARMOR = 0,
+    AMMO = 1
+};
 
-struct PickupComponent {
-    PickupType type = PickupType::Armor;
+struct PickupComponent
+{
+    PickupType type = PickupType::ARMOR;
     float respawnTime = 20.0f;
 };
 
-struct TargetComponent {
+struct TargetComponent
+{
     float hitPoints = 100.0f;
     float respawnTime = 3.0f;
 };
@@ -115,36 +132,46 @@ struct TargetComponent {
 // the entity's shape and model follow. Loop: start to end, again. Ping-pong:
 // start to end and back. Triggered: rests at the start until a trigger fires,
 // then runs to the end, holds, and runs back.
-enum class MoverMode : std::uint8_t { Loop = 0, PingPong = 1, Triggered = 2 };
+enum class MoverMode : std::uint8_t
+{
+    LOOP = 0,
+    PING_PONG = 1,
+    TRIGGERED = 2
+};
 
-struct MoverKey {
+struct MoverKey
+{
     float time = 0.0f; // seconds from the start of the path
     glm::vec3 position{0.0f};
     float yawDegrees = 0.0f;
     bool operator==(const MoverKey&) const = default;
 };
 
-struct MoverComponent {
-    inline static constexpr std::size_t kMaxKeys = 64;
-    inline static constexpr float kMaxDuration = 600.0f;
-    MoverMode mode = MoverMode::Loop;
+struct MoverComponent
+{
+    inline static constexpr std::size_t MAX_KEYS = 64;
+    inline static constexpr float MAX_DURATION = 600.0f;
+    MoverMode mode = MoverMode::LOOP;
     std::vector<MoverKey> path; // first key at time 0 with no offset; times increase
     float hold = 2.0f;          // triggered: seconds at the end before returning
 };
 
 // A zone that starts movers while a tank (of `team`, or any) is inside.
-struct TriggerComponent {
-    inline static constexpr std::size_t kMaxMovers = 64;
+struct TriggerComponent
+{
+    inline static constexpr std::size_t MAX_MOVERS = 64;
     glm::vec3 size{1.0f}; // box at the entity's transform, bottom centre
     int team = -1;        // -1 = any team
     std::vector<Guid> movers;
 };
 
-struct FlagComponent {
+struct FlagComponent
+{
     int team = 0;
 };
 
-struct MapEntity {
+struct MapEntity
+{
     Guid id;
     std::string name;
     TransformComponent transform; // world space after loading
@@ -158,25 +185,31 @@ struct MapEntity {
     std::optional<TriggerComponent> trigger;
 };
 
-enum class AssetKind : std::uint8_t { Model = 0, ModelSetup = 1 }; // a model's .glb, its sidecar (sim/ModelSetup.h)
+enum class AssetKind : std::uint8_t
+{
+    MODEL = 0,
+    MODEL_SETUP = 1
+}; // a model's .glb, its sidecar (sim/ModelSetup.h)
 
 // One file a map uses, as the manifest of a compiled map lists it.
-struct AssetRef {
-    AssetKind kind = AssetKind::Model;
+struct AssetRef
+{
+    AssetKind kind = AssetKind::MODEL;
     std::string name; // the model's name under data/models/ (both kinds)
     std::uint64_t size = 0;
     ContentHash hash;
     auto operator<=>(const AssetRef&) const = default;
 };
 
-struct Map {
-    inline static constexpr int kFormatVersion = 2;
-    inline static constexpr int kMaxPrefabDepth = 8;
-    inline static constexpr std::size_t kMaxEntities = 65536;
-    inline static constexpr std::size_t kMaxAssets = 4096;
-    inline static constexpr std::size_t kMaxNameLength = 256;  // entity names, materials, header name
-    inline static constexpr std::size_t kMaxTextLength = 4096; // author, license, url
-    inline static constexpr float kMaxCoordinate = 100000.0f;  // metres from the origin
+struct Map
+{
+    inline static constexpr int FORMAT_VERSION = 2;
+    inline static constexpr int MAX_PREFAB_DEPTH = 8;
+    inline static constexpr std::size_t MAX_ENTITIES = 65536;
+    inline static constexpr std::size_t MAX_ASSETS = 4096;
+    inline static constexpr std::size_t MAX_NAME_LENGTH = 256;  // entity names, materials, header name
+    inline static constexpr std::size_t MAX_TEXT_LENGTH = 4096; // author, license, url
+    inline static constexpr float MAX_COORDINATE = 100000.0f;   // metres from the origin
 
     std::string name;
     std::string author;
@@ -193,7 +226,7 @@ struct Map {
 // finite, in-range numbers, unique non-null ids, valid names, teams 0-3, a
 // target only on a box, a model only from Map::models. Parsing and decoding
 // both end with it.
-bool validateMap(const Map& map, std::string* error = nullptr);
+bool ValidateMap(const Map& map, std::string* error = nullptr);
 
 // Returns a prefab's JSON by name, or nullopt with *error set.
 using PrefabSource = std::function<std::optional<Json>(const std::string& name, std::string* error)>;
@@ -203,33 +236,33 @@ using ModelSource = std::function<std::optional<std::vector<PlacedShape>>(const 
 
 // Prefab (and model) names are relative paths without an extension: letters, digits, '_',
 // '-' and '/' between parts ("crates/stack").
-bool isValidPrefabName(std::string_view name);
+bool IsValidPrefabName(std::string_view name);
 
 // Prefabs as files: <dir>/<name>.json.
-std::filesystem::path prefabFile(const std::filesystem::path& dir, const std::string& name);
-PrefabSource prefabFolder(const std::filesystem::path& dir);
+std::filesystem::path PrefabFile(const std::filesystem::path& dir, const std::string& name);
+PrefabSource PrefabFolder(const std::filesystem::path& dir);
 // Models as files: <dir>/<name>.glb.
-std::filesystem::path modelFile(const std::filesystem::path& dir, const std::string& name);
-ModelSource modelFolder(const std::filesystem::path& dir);
+std::filesystem::path ModelFile(const std::filesystem::path& dir, const std::string& name);
+ModelSource ModelFolder(const std::filesystem::path& dir);
 
 // Parses a map; prefab instances and models are an error without a source.
-std::optional<Map> parseMap(const Json& json, std::string* error = nullptr);
-std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, std::string* error = nullptr);
-std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, const ModelSource& models,
+std::optional<Map> ParseMap(const Json& json, std::string* error = nullptr);
+std::optional<Map> ParseMap(const Json& json, const PrefabSource& prefabs, std::string* error = nullptr);
+std::optional<Map> ParseMap(const Json& json, const PrefabSource& prefabs, const ModelSource& models,
                             std::string* error = nullptr);
 // The same, also giving, for each loaded entity, the index in the file's
 // "entities" list it came from (a prefab instance's children all name the
 // instance). The editor uses it to select what was clicked.
-std::optional<Map> parseMap(const Json& json, const PrefabSource& prefabs, const ModelSource& models,
+std::optional<Map> ParseMap(const Json& json, const PrefabSource& prefabs, const ModelSource& models,
                             std::vector<std::size_t>* sources, std::string* error);
 
 // Loads a map file, finding prefabs and models in the "prefabs" and "models"
 // folders next to the map's folder (data/maps/x.json -> data/prefabs/, data/models/).
-std::optional<Map> loadMapFile(const std::filesystem::path& file, std::string* error = nullptr);
-std::filesystem::path prefabDirForMap(const std::filesystem::path& mapFile);
-std::filesystem::path modelDirForMap(const std::filesystem::path& mapFile);
+std::optional<Map> LoadMapFile(const std::filesystem::path& file, std::string* error = nullptr);
+std::filesystem::path PrefabDirForMap(const std::filesystem::path& mapFile);
+std::filesystem::path ModelDirForMap(const std::filesystem::path& mapFile);
 
 // The GUID of a prefab child placed by an instance.
-Guid derivedGuid(const Guid& instance, const Guid& child);
+Guid DerivedGuid(const Guid& instance, const Guid& child);
 
 } // namespace tg::sim

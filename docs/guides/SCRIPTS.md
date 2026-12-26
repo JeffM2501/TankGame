@@ -302,5 +302,5 @@ server.
 
 `tests/test_world_scripts.cpp` plays each shipped script against a
 `World`. A script you add to the repository should get a test there too.
-Load it with `loadRoomScripts`, give it to the world with
-`World::setScripts`, and check what it did.
+Load it with `LoadRoomScripts`, give it to the world with
+`World::SetScripts`, and check what it did.

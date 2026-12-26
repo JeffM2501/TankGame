@@ -5,9 +5,10 @@
 // threading; on Windows its locks are ours (Win32 SRW locks and condition
 // variables) and must be installed before any other Mbed TLS call.
 
-namespace tg::online {
+namespace tg::online
+{
 
 // Safe to call many times, from any thread: the first call does the work.
-void initTls();
+void InitTls();
 
 } // namespace tg::online

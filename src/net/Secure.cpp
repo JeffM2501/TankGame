@@ -11,77 +11,97 @@
 #include <sys/stat.h>
 #endif
 
-namespace tg::net {
+namespace tg::net
+{
 
-namespace {
+namespace
+{
 
-constexpr std::array<std::uint8_t, 4> kHelloMagic{'T', 'K', 'X', kHandshakeVersion};
-constexpr std::string_view kSignContext = "TankGame key exchange v1";
+constexpr std::array<std::uint8_t, 4> HELLO_MAGIC{'T', 'K', 'X', HANDSHAKE_VERSION};
+constexpr std::string_view SIGN_CONTEXT = "TankGame key exchange v1";
 
 // What the server signs: both exchange keys, so neither can be swapped.
-std::vector<std::uint8_t> transcript(std::span<const std::uint8_t> clientKey, std::span<const std::uint8_t> serverKey)
+std::vector<std::uint8_t> Transcript(std::span<const std::uint8_t> clientKey, std::span<const std::uint8_t> serverKey)
 {
-    std::vector<std::uint8_t> out(kSignContext.begin(), kSignContext.end());
+    std::vector<std::uint8_t> out(SIGN_CONTEXT.begin(), SIGN_CONTEXT.end());
     out.insert(out.end(), clientKey.begin(), clientKey.end());
     out.insert(out.end(), serverKey.begin(), serverKey.end());
     return out;
 }
 
-void nonceFor(std::uint8_t channel, std::uint64_t counter, std::uint8_t (&nonce)[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES])
+void NonceFor(std::uint8_t channel, std::uint64_t counter,
+              std::uint8_t (&nonce)[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES])
 {
     std::memset(nonce, 0, sizeof(nonce));
     nonce[0] = channel;
     for (int i = 0; i < 8; ++i)
+    {
         nonce[1 + i] = static_cast<std::uint8_t>(counter >> (8 * i));
+    }
 }
 
 } // namespace
 
-bool cryptoInit()
+bool CryptoInit()
 {
     static const bool ok = sodium_init() >= 0;
     return ok;
 }
 
-ServerIdentity makeIdentity()
+ServerIdentity MakeIdentity()
 {
-    cryptoInit();
+    CryptoInit();
     ServerIdentity id;
     crypto_sign_keypair(id.publicKey.data(), id.secretKey.data());
     return id;
 }
 
-std::optional<ServerIdentity> loadOrCreateIdentity(const std::filesystem::path& file, std::string* error, bool* created)
+std::optional<ServerIdentity> LoadOrCreateIdentity(const std::filesystem::path& file, std::string* error, bool* created)
 {
-    if (!cryptoInit()) {
+    if (!CryptoInit())
+    {
         if (error)
+        {
             *error = "libsodium failed to start";
+        }
         return std::nullopt;
     }
     if (created)
+    {
         *created = false;
+    }
     std::error_code ec;
-    if (std::filesystem::exists(file, ec)) {
+    if (std::filesystem::exists(file, ec))
+    {
         std::ifstream in(file, std::ios::binary);
         ServerIdentity id;
         in.read(reinterpret_cast<char*>(id.secretKey.data()), static_cast<std::streamsize>(id.secretKey.size()));
-        if (!in || in.peek() != std::char_traits<char>::eof()) {
+        if (!in || in.peek() != std::char_traits<char>::eof())
+        {
             if (error)
+            {
                 *error = file.generic_string() + ": not a server identity key (64 bytes)";
+            }
             return std::nullopt;
         }
         crypto_sign_ed25519_sk_to_pk(id.publicKey.data(), id.secretKey.data());
         return id;
     }
-    ServerIdentity id = makeIdentity();
+    ServerIdentity id = MakeIdentity();
     if (file.has_parent_path())
+    {
         std::filesystem::create_directories(file.parent_path(), ec);
+    }
     {
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
-        out.write(reinterpret_cast<const char*>(id.secretKey.data()), static_cast<std::streamsize>(id.secretKey.size()));
-        if (!out) {
+        out.write(reinterpret_cast<const char*>(id.secretKey.data()),
+                  static_cast<std::streamsize>(id.secretKey.size()));
+        if (!out)
+        {
             if (error)
+            {
                 *error = "cannot write " + file.generic_string();
+            }
             return std::nullopt;
         }
     }
@@ -89,54 +109,71 @@ std::optional<ServerIdentity> loadOrCreateIdentity(const std::filesystem::path& 
     ::chmod(file.c_str(), S_IRUSR | S_IWUSR);
 #endif
     if (created)
+    {
         *created = true;
+    }
     return id;
 }
 
-std::string toHex(std::span<const std::uint8_t> bytes)
+std::string ToHex(std::span<const std::uint8_t> bytes)
 {
-    static constexpr char kDigits[] = "0123456789abcdef";
+    static constexpr char DIGITS[] = "0123456789abcdef";
     std::string out;
     out.reserve(bytes.size() * 2);
-    for (const std::uint8_t b : bytes) {
-        out += kDigits[b >> 4];
-        out += kDigits[b & 15];
+    for (const std::uint8_t b : bytes)
+    {
+        out += DIGITS[b >> 4];
+        out += DIGITS[b & 15];
     }
     return out;
 }
 
-std::optional<PublicKey> publicKeyFromHex(std::string_view hex)
+std::optional<PublicKey> PublicKeyFromHex(std::string_view hex)
 {
     if (hex.size() != 64)
+    {
         return std::nullopt;
+    }
     PublicKey key{};
-    const auto digit = [](char c) -> int {
+    const auto digit = [](char c) -> int
+    {
         if (c >= '0' && c <= '9')
+        {
             return c - '0';
+        }
         if (c >= 'a' && c <= 'f')
+        {
             return c - 'a' + 10;
+        }
         if (c >= 'A' && c <= 'F')
+        {
             return c - 'A' + 10;
+        }
         return -1;
     };
-    for (std::size_t i = 0; i < key.size(); ++i) {
+    for (std::size_t i = 0; i < key.size(); ++i)
+    {
         const int hi = digit(hex[2 * i]), lo = digit(hex[2 * i + 1]);
         if (hi < 0 || lo < 0)
+        {
             return std::nullopt;
+        }
         key[i] = static_cast<std::uint8_t>(hi * 16 + lo);
     }
     return key;
 }
 
-std::string fingerprint(const PublicKey& key)
+std::string Fingerprint(const PublicKey& key)
 {
-    cryptoInit();
+    CryptoInit();
     std::uint8_t hash[16];
     crypto_generichash(hash, sizeof(hash), key.data(), key.size(), nullptr, 0);
-    const std::string hex = toHex(hash);
+    const std::string hex = ToHex(hash);
     std::string out;
     for (std::size_t i = 0; i < hex.size(); i += 4)
+    {
         out += (i ? "-" : "") + hex.substr(i, 4);
+    }
     return out;
 }
 
@@ -144,62 +181,73 @@ std::string fingerprint(const PublicKey& key)
 
 CookieMaker::CookieMaker()
 {
-    cryptoInit();
+    CryptoInit();
     randombytes_buf(m_secret.data(), m_secret.size());
 }
 
-std::array<std::uint8_t, kCookieBytes> CookieMaker::make(std::span<const std::uint8_t> address, std::uint64_t window) const
+std::array<std::uint8_t, COOKIE_BYTES> CookieMaker::Make(std::span<const std::uint8_t> address,
+                                                         std::uint64_t window) const
 {
-    std::array<std::uint8_t, kCookieBytes> out{};
+    std::array<std::uint8_t, COOKIE_BYTES> out{};
     crypto_generichash_state state;
     crypto_generichash_init(&state, m_secret.data(), m_secret.size(), out.size());
     crypto_generichash_update(&state, address.data(), address.size());
     std::uint8_t when[8];
     for (int i = 0; i < 8; ++i)
+    {
         when[i] = static_cast<std::uint8_t>(window >> (8 * i));
+    }
     crypto_generichash_update(&state, when, sizeof(when));
     crypto_generichash_final(&state, out.data(), out.size());
     return out;
 }
 
-bool CookieMaker::check(std::span<const std::uint8_t> address, std::span<const std::uint8_t> cookie,
+bool CookieMaker::Check(std::span<const std::uint8_t> address, std::span<const std::uint8_t> cookie,
                         std::uint64_t window) const
 {
-    if (cookie.size() != kCookieBytes)
+    if (cookie.size() != COOKIE_BYTES)
+    {
         return false;
-    for (const std::uint64_t w : {window, window - 1}) {
-        const auto expected = make(address, w);
-        if (sodium_memcmp(expected.data(), cookie.data(), kCookieBytes) == 0)
+    }
+    for (const std::uint64_t w : {window, window - 1})
+    {
+        const auto expected = Make(address, w);
+        if (sodium_memcmp(expected.data(), cookie.data(), COOKIE_BYTES) == 0)
+        {
             return true;
+        }
         if (window == 0)
+        {
             break;
+        }
     }
     return false;
 }
 
-std::vector<std::uint8_t> cookieRequest()
+std::vector<std::uint8_t> CookieRequest()
 {
-    std::vector<std::uint8_t> out(kCookieMagic.begin(), kCookieMagic.end());
-    out.push_back(kCookieRequest);
-    out.resize(kCookieRequestBytes, 0);
+    std::vector<std::uint8_t> out(COOKIE_MAGIC.begin(), COOKIE_MAGIC.end());
+    out.push_back(COOKIE_REQUEST);
+    out.resize(COOKIE_REQUEST_BYTES, 0);
     return out;
 }
 
-std::vector<std::uint8_t> cookieMessage(std::uint8_t kind, std::span<const std::uint8_t> cookie)
+std::vector<std::uint8_t> CookieMessage(std::uint8_t kind, std::span<const std::uint8_t> cookie)
 {
-    std::vector<std::uint8_t> out(kCookieMagic.begin(), kCookieMagic.end());
+    std::vector<std::uint8_t> out(COOKIE_MAGIC.begin(), COOKIE_MAGIC.end());
     out.push_back(kind);
     out.insert(out.end(), cookie.begin(), cookie.end());
     return out;
 }
 
-namespace {
-
-constexpr std::string_view kProofContext = "TankGame address proof v1";
-
-std::vector<std::uint8_t> proofText(std::span<const std::uint8_t> nonce, const PublicKey& serverKey)
+namespace
 {
-    std::vector<std::uint8_t> text(kProofContext.begin(), kProofContext.end());
+
+constexpr std::string_view PROOF_CONTEXT = "TankGame address proof v1";
+
+std::vector<std::uint8_t> ProofText(std::span<const std::uint8_t> nonce, const PublicKey& serverKey)
+{
+    std::vector<std::uint8_t> text(PROOF_CONTEXT.begin(), PROOF_CONTEXT.end());
     text.insert(text.end(), nonce.begin(), nonce.end());
     text.insert(text.end(), serverKey.begin(), serverKey.end());
     return text;
@@ -207,60 +255,71 @@ std::vector<std::uint8_t> proofText(std::span<const std::uint8_t> nonce, const P
 
 } // namespace
 
-std::optional<std::vector<std::uint8_t>> answerAddressProof(const ServerIdentity& identity,
+std::optional<std::vector<std::uint8_t>> AnswerAddressProof(const ServerIdentity& identity,
                                                             std::span<const std::uint8_t> datagram)
 {
-    if (datagram.size() != kProofChallengeBytes ||
-        !std::equal(kCookieMagic.begin(), kCookieMagic.end(), datagram.begin()) ||
-        datagram[kCookieMagic.size()] != kProofChallenge)
+    if (datagram.size() != PROOF_CHALLENGE_BYTES ||
+        !std::equal(COOKIE_MAGIC.begin(), COOKIE_MAGIC.end(), datagram.begin()) ||
+        datagram[COOKIE_MAGIC.size()] != PROOF_CHALLENGE)
+    {
         return std::nullopt;
-    cryptoInit();
-    const auto text = proofText(datagram.subspan(5, 32), identity.publicKey);
-    std::vector<std::uint8_t> answer(kCookieMagic.begin(), kCookieMagic.end());
-    answer.push_back(kProofAnswer);
+    }
+    CryptoInit();
+    const auto text = ProofText(datagram.subspan(5, 32), identity.publicKey);
+    std::vector<std::uint8_t> answer(COOKIE_MAGIC.begin(), COOKIE_MAGIC.end());
+    answer.push_back(PROOF_ANSWER);
     std::array<std::uint8_t, 64> signature{};
     crypto_sign_detached(signature.data(), nullptr, text.data(), text.size(), identity.secretKey.data());
     answer.insert(answer.end(), signature.begin(), signature.end());
     return answer;
 }
 
-std::vector<std::uint8_t> addressProofChallenge(const std::array<std::uint8_t, 32>& nonce)
+std::vector<std::uint8_t> AddressProofChallenge(const std::array<std::uint8_t, 32>& nonce)
 {
-    std::vector<std::uint8_t> challenge(kProofChallengeBytes, 0);
-    std::copy(kCookieMagic.begin(), kCookieMagic.end(), challenge.begin());
-    challenge[4] = kProofChallenge;
+    std::vector<std::uint8_t> challenge(PROOF_CHALLENGE_BYTES, 0);
+    std::copy(COOKIE_MAGIC.begin(), COOKIE_MAGIC.end(), challenge.begin());
+    challenge[4] = PROOF_CHALLENGE;
     std::copy(nonce.begin(), nonce.end(), challenge.begin() + 5);
     return challenge;
 }
 
-bool checkAddressProof(std::span<const std::uint8_t> answer, const std::array<std::uint8_t, 32>& nonce,
+bool CheckAddressProof(std::span<const std::uint8_t> answer, const std::array<std::uint8_t, 32>& nonce,
                        const PublicKey& serverKey)
 {
-    if (answer.size() != kProofAnswerBytes || !std::equal(kCookieMagic.begin(), kCookieMagic.end(), answer.begin()) ||
-        answer[4] != kProofAnswer)
+    if (answer.size() != PROOF_ANSWER_BYTES || !std::equal(COOKIE_MAGIC.begin(), COOKIE_MAGIC.end(), answer.begin()) ||
+        answer[4] != PROOF_ANSWER)
+    {
         return false;
-    cryptoInit();
-    const auto text = proofText(nonce, serverKey);
+    }
+    CryptoInit();
+    const auto text = ProofText(nonce, serverKey);
     return crypto_sign_verify_detached(answer.data() + 5, text.data(), text.size(), serverKey.data()) == 0;
 }
 
-std::optional<CookieDatagram> parseCookieDatagram(std::span<const std::uint8_t> datagram)
+std::optional<CookieDatagram> ParseCookieDatagram(std::span<const std::uint8_t> datagram)
 {
-    if (datagram.size() < kCookieMagic.size() + 1 ||
-        !std::equal(kCookieMagic.begin(), kCookieMagic.end(), datagram.begin()))
+    if (datagram.size() < COOKIE_MAGIC.size() + 1 ||
+        !std::equal(COOKIE_MAGIC.begin(), COOKIE_MAGIC.end(), datagram.begin()))
+    {
         return std::nullopt;
+    }
     CookieDatagram d;
-    d.kind = datagram[kCookieMagic.size()];
-    const auto body = datagram.subspan(kCookieMagic.size() + 1);
-    switch (d.kind) {
-    case kCookieRequest:
-        if (datagram.size() < kCookieRequestBytes)
+    d.kind = datagram[COOKIE_MAGIC.size()];
+    const auto body = datagram.subspan(COOKIE_MAGIC.size() + 1);
+    switch (d.kind)
+    {
+    case COOKIE_REQUEST:
+        if (datagram.size() < COOKIE_REQUEST_BYTES)
+        {
             return std::nullopt; // unpadded: answering would amplify
+        }
         return d;
-    case kCookieReply:
-    case kCookieEcho:
-        if (body.size() != kCookieBytes)
+    case COOKIE_REPLY:
+    case COOKIE_ECHO:
+        if (body.size() != COOKIE_BYTES)
+        {
             return std::nullopt;
+        }
         std::copy(body.begin(), body.end(), d.cookie.begin());
         return d;
     default:
@@ -270,15 +329,16 @@ std::optional<CookieDatagram> parseCookieDatagram(std::span<const std::uint8_t> 
 
 // --- Sealed packets -------------------------------------------------------------
 
-SecureChannel::SecureChannel(const std::array<std::uint8_t, 32>& receiveKey, const std::array<std::uint8_t, 32>& sendKey)
+SecureChannel::SecureChannel(const std::array<std::uint8_t, 32>& receiveKey,
+                             const std::array<std::uint8_t, 32>& sendKey)
     : m_valid(true), m_receiveKey(receiveKey), m_sendKey(sendKey)
 {
-    cryptoInit(); // picks the fastest code for this CPU
+    CryptoInit(); // picks the fastest code for this CPU
 }
 
 SecureChannel::~SecureChannel()
 {
-    wipe();
+    Wipe();
 }
 
 SecureChannel::SecureChannel(SecureChannel&& other) noexcept
@@ -288,58 +348,71 @@ SecureChannel::SecureChannel(SecureChannel&& other) noexcept
 
 SecureChannel& SecureChannel::operator=(SecureChannel&& other) noexcept
 {
-    if (this != &other) {
+    if (this != &other)
+    {
         m_valid = other.m_valid;
         m_receiveKey = other.m_receiveKey;
         m_sendKey = other.m_sendKey;
         m_sent = other.m_sent;
         m_received = other.m_received;
-        other.wipe();
+        other.Wipe();
     }
     return *this;
 }
 
-void SecureChannel::wipe()
+void SecureChannel::Wipe()
 {
     sodium_memzero(m_receiveKey.data(), m_receiveKey.size());
     sodium_memzero(m_sendKey.data(), m_sendKey.size());
     m_valid = false;
 }
 
-std::vector<std::uint8_t> SecureChannel::seal(std::uint8_t channel, std::span<const std::uint8_t> plaintext)
+std::vector<std::uint8_t> SecureChannel::Seal(std::uint8_t channel, std::span<const std::uint8_t> plaintext)
 {
     std::vector<std::uint8_t> out;
-    if (!m_valid || channel >= kSecureChannels)
+    if (!m_valid || channel >= SECURE_CHANNELS)
+    {
         return out;
+    }
     const std::uint64_t counter = m_sent[channel]++;
     out.resize(8 + plaintext.size() + crypto_aead_xchacha20poly1305_ietf_ABYTES);
     for (int i = 0; i < 8; ++i)
+    {
         out[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(counter >> (8 * i));
+    }
     std::uint8_t nonce[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES];
-    nonceFor(channel, counter, nonce);
+    NonceFor(channel, counter, nonce);
     unsigned long long written = 0;
-    crypto_aead_xchacha20poly1305_ietf_encrypt(out.data() + 8, &written, plaintext.data(), plaintext.size(), &channel, 1,
-                                               nullptr, nonce, m_sendKey.data());
+    crypto_aead_xchacha20poly1305_ietf_encrypt(out.data() + 8, &written, plaintext.data(), plaintext.size(), &channel,
+                                               1, nullptr, nonce, m_sendKey.data());
     out.resize(8 + static_cast<std::size_t>(written));
     return out;
 }
 
-std::optional<std::vector<std::uint8_t>> SecureChannel::open(std::uint8_t channel, std::span<const std::uint8_t> packet)
+std::optional<std::vector<std::uint8_t>> SecureChannel::Open(std::uint8_t channel, std::span<const std::uint8_t> packet)
 {
-    if (!m_valid || channel >= kSecureChannels || packet.size() < kSealOverhead)
+    if (!m_valid || channel >= SECURE_CHANNELS || packet.size() < SEAL_OVERHEAD)
+    {
         return std::nullopt;
+    }
     std::uint64_t counter = 0;
     for (int i = 0; i < 8; ++i)
+    {
         counter |= static_cast<std::uint64_t>(packet[static_cast<std::size_t>(i)]) << (8 * i);
+    }
     if (counter < m_received[channel])
+    {
         return std::nullopt; // replayed, or older than one already opened
+    }
     std::uint8_t nonce[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES];
-    nonceFor(channel, counter, nonce);
-    std::vector<std::uint8_t> out(packet.size() - kSealOverhead);
+    NonceFor(channel, counter, nonce);
+    std::vector<std::uint8_t> out(packet.size() - SEAL_OVERHEAD);
     unsigned long long written = 0;
     if (crypto_aead_xchacha20poly1305_ietf_decrypt(out.data(), &written, nullptr, packet.data() + 8, packet.size() - 8,
                                                    &channel, 1, nonce, m_receiveKey.data()) != 0)
+    {
         return std::nullopt;
+    }
     out.resize(static_cast<std::size_t>(written));
     m_received[channel] = counter + 1;
     return out;
@@ -349,7 +422,7 @@ std::optional<std::vector<std::uint8_t>> SecureChannel::open(std::uint8_t channe
 
 ClientHandshake::ClientHandshake()
 {
-    cryptoInit();
+    CryptoInit();
     crypto_kx_keypair(m_public.data(), m_secret.data());
 }
 
@@ -358,52 +431,69 @@ ClientHandshake::~ClientHandshake()
     sodium_memzero(m_secret.data(), m_secret.size());
 }
 
-std::vector<std::uint8_t> ClientHandshake::hello() const
+std::vector<std::uint8_t> ClientHandshake::MakeHello() const
 {
-    std::vector<std::uint8_t> out(kHelloMagic.begin(), kHelloMagic.end());
+    std::vector<std::uint8_t> out(HELLO_MAGIC.begin(), HELLO_MAGIC.end());
     out.insert(out.end(), m_public.begin(), m_public.end());
     return out;
 }
 
-std::optional<SecureChannel> ClientHandshake::finish(std::span<const std::uint8_t> serverHello,
+std::optional<SecureChannel> ClientHandshake::Finish(std::span<const std::uint8_t> serverHello,
                                                      const std::optional<PublicKey>& expected, PublicKey* identity,
                                                      std::string* error) const
 {
-    const auto fail = [&](const char* why) -> std::optional<SecureChannel> {
+    const auto fail = [&](const char* why) -> std::optional<SecureChannel>
+    {
         if (error)
+        {
             *error = why;
+        }
         return std::nullopt;
     };
-    if (serverHello.size() != kServerHelloBytes ||
-        !std::equal(kHelloMagic.begin(), kHelloMagic.end(), serverHello.begin()))
+    if (serverHello.size() != SERVER_HELLO_BYTES ||
+        !std::equal(HELLO_MAGIC.begin(), HELLO_MAGIC.end(), serverHello.begin()))
+    {
         return fail("the server's key exchange is malformed (an older or different server?)");
+    }
     const auto serverKey = serverHello.subspan(4, 32);
     PublicKey id{};
     std::copy_n(serverHello.begin() + 36, 32, id.begin());
     const auto signature = serverHello.subspan(68, 64);
     if (identity)
+    {
         *identity = id;
-    const auto signedPart = transcript(m_public, serverKey);
+    }
+    const auto signedPart = Transcript(m_public, serverKey);
     if (crypto_sign_verify_detached(signature.data(), signedPart.data(), signedPart.size(), id.data()) != 0)
+    {
         return fail("the server's key exchange isn't signed by its identity key");
+    }
     if (expected && sodium_memcmp(expected->data(), id.data(), id.size()) != 0)
+    {
         return fail("the server's identity key isn't the one expected for it");
+    }
     std::array<std::uint8_t, 32> rx{}, tx{};
     if (crypto_kx_client_session_keys(rx.data(), tx.data(), m_public.data(), m_secret.data(), serverKey.data()) != 0)
+    {
         return fail("the server's exchange key is unusable");
+    }
     SecureChannel channel(rx, tx);
     sodium_memzero(rx.data(), rx.size());
     sodium_memzero(tx.data(), tx.size());
     return channel;
 }
 
-std::optional<ServerHandshakeResult> acceptClient(const ServerIdentity& identity, std::span<const std::uint8_t> clientHello,
-                                                  std::string* error)
+std::optional<ServerHandshakeResult> AcceptClient(const ServerIdentity& identity,
+                                                  std::span<const std::uint8_t> clientHello, std::string* error)
 {
-    cryptoInit();
-    if (clientHello.size() != kClientHelloBytes || !std::equal(kHelloMagic.begin(), kHelloMagic.end(), clientHello.begin())) {
+    CryptoInit();
+    if (clientHello.size() != CLIENT_HELLO_BYTES ||
+        !std::equal(HELLO_MAGIC.begin(), HELLO_MAGIC.end(), clientHello.begin()))
+    {
         if (error)
+        {
             *error = "malformed key exchange";
+        }
         return std::nullopt;
     }
     const auto clientKey = clientHello.subspan(4, 32);
@@ -412,16 +502,19 @@ std::optional<ServerHandshakeResult> acceptClient(const ServerIdentity& identity
     std::array<std::uint8_t, 32> rx{}, tx{};
     const bool ok = crypto_kx_server_session_keys(rx.data(), tx.data(), pub.data(), sec.data(), clientKey.data()) == 0;
     sodium_memzero(sec.data(), sec.size());
-    if (!ok) {
+    if (!ok)
+    {
         if (error)
+        {
             *error = "unusable exchange key";
+        }
         return std::nullopt;
     }
     ServerHandshakeResult result;
-    result.reply.assign(kHelloMagic.begin(), kHelloMagic.end());
+    result.reply.assign(HELLO_MAGIC.begin(), HELLO_MAGIC.end());
     result.reply.insert(result.reply.end(), pub.begin(), pub.end());
     result.reply.insert(result.reply.end(), identity.publicKey.begin(), identity.publicKey.end());
-    const auto signedPart = transcript(clientKey, pub);
+    const auto signedPart = Transcript(clientKey, pub);
     std::array<std::uint8_t, 64> signature{};
     crypto_sign_detached(signature.data(), nullptr, signedPart.data(), signedPart.size(), identity.secretKey.data());
     result.reply.insert(result.reply.end(), signature.begin(), signature.end());

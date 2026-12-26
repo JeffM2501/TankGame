@@ -11,27 +11,30 @@
 #include <string>
 #include <vector>
 
-namespace tg::sim {
+namespace tg::sim
+{
 
-enum class FieldType {
-    Number,  // a JSON number
-    Integer, // a whole number
-    Vec2,    // [x, y]
-    Vec3,    // [x, y, z]
-    Text,
-    Bool,
-    Choice,  // one of `choices`
-    Prefab,  // a prefab name (data/prefabs/)
-    Model,   // a model name (data/models/)
-    Material, // a map material's name (defs/materials.json); an unknown one looks like the fallback
-    Keys,    // mover keyframes: [{ "time", "position", "yaw" }, ...]
-    Movers,  // ids of triggered movers
+enum class FieldType
+{
+    NUMBER,  // a JSON number
+    INTEGER, // a whole number
+    VEC2,    // [x, y]
+    VEC3,    // [x, y, z]
+    TEXT,
+    BOOL,
+    CHOICE,   // one of `choices`
+    PREFAB,   // a prefab name (data/prefabs/)
+    MODEL,    // a model name (data/models/)
+    MATERIAL, // a map material's name (defs/materials.json); an unknown one looks like the fallback
+    KEYS,     // mover keyframes: [{ "time", "position", "yaw" }, ...]
+    MOVERS,   // ids of triggered movers
 };
 
-struct FieldSpec {
+struct FieldSpec
+{
     std::string key;
     std::string label;
-    FieldType type = FieldType::Number;
+    FieldType type = FieldType::NUMBER;
     double min = -std::numeric_limits<double>::infinity();
     double max = std::numeric_limits<double>::infinity();
     bool minExclusive = false; // must be above min (sizes)
@@ -46,7 +49,8 @@ struct FieldSpec {
     std::string help;
 };
 
-struct ComponentSpec {
+struct ComponentSpec
+{
     std::string key;
     std::string label;
     std::string help;
@@ -56,20 +60,20 @@ struct ComponentSpec {
 };
 
 // The components of a plain entity, in the order the inspector shows them.
-const std::vector<ComponentSpec>& componentSchema();
-const ComponentSpec* findComponent(const std::string& key);
-const FieldSpec* findField(const ComponentSpec& component, const std::string& key);
+const std::vector<ComponentSpec>& ComponentSchema();
+const ComponentSpec* FindComponent(const std::string& key);
+const FieldSpec* FindField(const ComponentSpec& component, const std::string& key);
 // The fields shown for a component as it is now (those whose condition holds).
-bool fieldApplies(const FieldSpec& field, const Json& component);
+bool FieldApplies(const FieldSpec& field, const Json& component);
 // A new component with its defaults.
-Json defaultComponent(const ComponentSpec& component);
+Json DefaultComponent(const ComponentSpec& component);
 
 // The transform and the map header, described the same way.
-const std::vector<FieldSpec>& transformSchema();
-const std::vector<FieldSpec>& headerSchema(); // name, author, license, url and size
+const std::vector<FieldSpec>& TransformSchema();
+const std::vector<FieldSpec>& HeaderSchema(); // name, author, license, url and size
 
 // Checks one value against a field: the right type and inside the limits.
 // Returns an empty string, or what is wrong ("must be above 0").
-std::string checkValue(const FieldSpec& field, const Json& value);
+std::string CheckValue(const FieldSpec& field, const Json& value);
 
 } // namespace tg::sim

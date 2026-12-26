@@ -5,31 +5,43 @@
 #include "game/RoomManager.h"
 #include "script/Runtime.h"
 
-namespace tg::game {
+namespace tg::game
+{
 
-namespace {
+namespace
+{
 
 using Json = nlohmann::json;
 
-Json pins(const std::vector<script::DebugSession::Pin>& list)
+Json Pins(const std::vector<script::DebugSession::Pin>& list)
 {
     Json out = Json::array();
     for (const auto& p : list)
+    {
         out.push_back(Json::array({p.pin, p.value}));
+    }
     return out;
 }
 
-std::optional<script::DebugSession::Command> parseCommand(const std::string& text)
+std::optional<script::DebugSession::Command> ParseCommand(const std::string& text)
 {
     using C = script::DebugSession::Command;
     if (text == "continue")
-        return C::Continue;
+    {
+        return C::CONTINUE;
+    }
     if (text == "step")
-        return C::Step;
+    {
+        return C::STEP;
+    }
     if (text == "step_over")
-        return C::StepOver;
+    {
+        return C::STEP_OVER;
+    }
     if (text == "pause")
-        return C::Pause;
+    {
+        return C::PAUSE;
+    }
     return std::nullopt;
 }
 
@@ -43,226 +55,304 @@ ScriptDebugService::ScriptDebugService(RoomManager& rooms, std::filesystem::path
 ScriptDebugService::~ScriptDebugService()
 {
     for (auto& [id, client] : m_clients)
-        detach(id, client, {}, false);
+    {
+        Detach(id, client, {}, false);
+    }
 }
 
-std::string ScriptDebugService::keyOf(const script::Program& program) const
+std::string ScriptDebugService::KeyOf(const script::Program& program) const
 {
     if (program.source.empty())
+    {
         return program.name;
+    }
     std::error_code ec;
     const auto file = std::filesystem::weakly_canonical(program.source, ec);
     const auto dir = std::filesystem::weakly_canonical(m_scriptsDir, ec);
     const auto relative = std::filesystem::relative(file, dir, ec);
-    if (!ec && !relative.empty() && relative.native()[0] != '.' && !relative.is_absolute()) {
+    if (!ec && !relative.empty() && relative.native()[0] != '.' && !relative.is_absolute())
+    {
         std::filesystem::path name = relative;
         return name.replace_extension().generic_string();
     }
     return file.generic_string();
 }
 
-void ScriptDebugService::send(std::uint32_t client, Json message)
+void ScriptDebugService::Send(std::uint32_t client, Json message)
 {
     m_outgoing.emplace_back(client, std::move(message));
 }
 
-void ScriptDebugService::connect(std::uint32_t client)
+void ScriptDebugService::Connect(std::uint32_t client)
 {
     m_clients[client];
 }
 
-void ScriptDebugService::disconnect(std::uint32_t client)
+void ScriptDebugService::Disconnect(std::uint32_t client)
 {
     const auto it = m_clients.find(client);
     if (it == m_clients.end())
+    {
         return;
-    detach(client, it->second, {}, false);
+    }
+    Detach(client, it->second, {}, false);
     m_clients.erase(it);
 }
 
-Json ScriptDebugService::scriptsOf(const script::Runtime& runtime) const
+Json ScriptDebugService::ScriptsOf(const script::Runtime& runtime) const
 {
     Json scripts = Json::array();
-    for (std::size_t i = 0; i < runtime.layers(); ++i) {
-        const script::Program& p = runtime.program(i);
-        scripts.push_back({{"key", keyOf(p)}, {"name", p.name}, {"file", p.source.generic_string()}});
+    for (std::size_t i = 0; i < runtime.Layers(); ++i)
+    {
+        const script::Program& p = runtime.GetProgram(i);
+        scripts.push_back({{"key", KeyOf(p)}, {"name", p.name}, {"file", p.source.generic_string()}});
     }
     return scripts;
 }
 
-Json ScriptDebugService::roomList() const
+Json ScriptDebugService::GetRoomList() const
 {
     Json rooms = Json::array();
-    for (std::size_t i = 0; i < m_rooms.roomCount(); ++i) {
-        const HostedRoom& r = m_rooms.room(i);
+    for (std::size_t i = 0; i < m_rooms.RoomCount(); ++i)
+    {
+        const HostedRoom& r = m_rooms.GetRoom(i);
         Json keys = Json::array();
-        if (const script::Runtime* rt = r.room().world().scriptRuntime())
-            for (std::size_t l = 0; l < rt->layers(); ++l)
-                keys.push_back(keyOf(rt->program(l)));
-        rooms.push_back({{"name", r.name()}, {"map", r.config().mapName}, {"scripts", std::move(keys)}});
+        if (const script::Runtime* rt = r.GetRoom().GetWorld().ScriptRuntime())
+        {
+            for (std::size_t l = 0; l < rt->Layers(); ++l)
+            {
+                keys.push_back(KeyOf(rt->GetProgram(l)));
+            }
+        }
+        rooms.push_back({{"name", r.Name()}, {"map", r.GetConfig().mapName}, {"scripts", std::move(keys)}});
     }
     return {{"type", "rooms"}, {"rooms", std::move(rooms)}};
 }
 
-void ScriptDebugService::handle(std::uint32_t id, const Json& message)
+void ScriptDebugService::Handle(std::uint32_t id, const Json& message)
 {
     const auto it = m_clients.find(id);
     if (it == m_clients.end() || !message.is_object() || !message.contains("type") || !message["type"].is_string())
+    {
         return;
+    }
     Client& client = it->second;
     const std::string type = message["type"].get<std::string>();
-    try {
-        if (type == "hello") {
+    try
+    {
+        if (type == "hello")
+        {
             const int version = message.value("version", 0);
-            if (version != kScriptDebugVersion) {
-                send(id, {{"type", "error"},
-                          {"text", "this server speaks debug protocol " + std::to_string(kScriptDebugVersion) +
+            if (version != SCRIPT_DEBUG_VERSION)
+            {
+                Send(id, {{"type", "error"},
+                          {"text", "this server speaks debug protocol " + std::to_string(SCRIPT_DEBUG_VERSION) +
                                        ", the editor " + std::to_string(version) + ": use the same build"}});
                 return;
             }
-            send(id, {{"type", "hello"},
-                      {"version", kScriptDebugVersion},
-                      {"server", std::string(kGameName) + " " + kVersionString}});
-        } else if (type == "rooms") {
-            send(id, roomList());
-        } else if (type == "attach") {
-            attach(id, client, message.value("room", std::string()));
-        } else if (type == "detach") {
-            detach(id, client, "detached", true);
-        } else if (type == "breakpoints") {
+            Send(id, {{"type", "hello"},
+                      {"version", SCRIPT_DEBUG_VERSION},
+                      {"server", std::string(GAME_NAME) + " " + VERSION_STRING}});
+        }
+        else if (type == "rooms")
+        {
+            Send(id, GetRoomList());
+        }
+        else if (type == "attach")
+        {
+            Attach(id, client, message.value("room", std::string()));
+        }
+        else if (type == "detach")
+        {
+            Detach(id, client, "detached", true);
+        }
+        else if (type == "breakpoints")
+        {
             if (!client.session)
+            {
                 return;
+            }
             std::set<std::string> nodes;
             for (const Json& n : message.value("nodes", Json::array()))
+            {
                 if (n.is_string())
+                {
                     nodes.insert(n.get<std::string>());
-            client.session->setBreakpoints(message.value("script", std::string()), std::move(nodes));
-        } else if (type == "trace") {
+                }
+            }
+            client.session->SetBreakpoints(message.value("script", std::string()), std::move(nodes));
+        }
+        else if (type == "trace")
+        {
             if (client.session)
-                client.session->setTracing(message.value("on", true));
-        } else if (type == "command") {
-            const auto command = parseCommand(message.value("command", std::string()));
-            if (!command) {
-                send(id, {{"type", "error"}, {"text", "unknown command"}});
+            {
+                client.session->SetTracing(message.value("on", true));
+            }
+        }
+        else if (type == "command")
+        {
+            const auto command = ParseCommand(message.value("command", std::string()));
+            if (!command)
+            {
+                Send(id, {{"type", "error"}, {"text", "unknown command"}});
                 return;
             }
             if (client.session)
-                client.session->command(*command);
-        } else {
-            send(id, {{"type", "error"}, {"text", "unknown message '" + type + "'"}});
+            {
+                client.session->RunCommand(*command);
+            }
         }
-    } catch (const Json::exception& e) {
-        send(id, {{"type", "error"}, {"text", std::string("bad message: ") + e.what()}});
+        else
+        {
+            Send(id, {{"type", "error"}, {"text", "unknown message '" + type + "'"}});
+        }
+    }
+    catch (const Json::exception& e)
+    {
+        Send(id, {{"type", "error"}, {"text", std::string("bad message: ") + e.what()}});
     }
 }
 
-void ScriptDebugService::attach(std::uint32_t id, Client& client, const std::string& room)
+void ScriptDebugService::Attach(std::uint32_t id, Client& client, const std::string& room)
 {
     if (!client.room.empty())
-        detach(id, client, {}, false);
-    HostedRoom* r = m_rooms.findRoom(room);
-    if (!r) {
-        send(id, {{"type", "error"}, {"text", "no room '" + room + "'"}});
+    {
+        Detach(id, client, {}, false);
+    }
+    HostedRoom* r = m_rooms.FindRoom(room);
+    if (!r)
+    {
+        Send(id, {{"type", "error"}, {"text", "no room '" + room + "'"}});
         return;
     }
     for (const auto& [otherId, other] : m_clients)
-        if (otherId != id && other.room == room) {
-            send(id, {{"type", "error"}, {"text", "another editor is debugging '" + room + "'"}});
+    {
+        if (otherId != id && other.room == room)
+        {
+            Send(id, {{"type", "error"}, {"text", "another editor is debugging '" + room + "'"}});
             return;
         }
+    }
     client.room = room;
     // Values become text through the room's runtime (which names tanks and teams).
     client.session = std::make_shared<script::DebugSession>(
-        [c = &client](script::ValueType type, const script::Value& value) {
-            return c->runtime ? c->runtime->format(type, value) : std::string();
+        [c = &client](script::ValueType type, const script::Value& value)
+        {
+            return c->runtime ? c->runtime->Format(type, value) : std::string();
         });
     client.runtime = nullptr;
     client.stopsSent = 0;
     client.pausedSent = false;
     TG_INFO("script debugging: an editor attached to room '{}'", room);
-    follow(id, client, 0.0);
+    Follow(id, client, 0.0);
 }
 
-void ScriptDebugService::detach(std::uint32_t id, Client& client, const std::string& reason, bool tell)
+void ScriptDebugService::Detach(std::uint32_t id, Client& client, const std::string& reason, bool tell)
 {
     if (client.room.empty())
+    {
         return;
-    if (HostedRoom* r = m_rooms.findRoom(client.room))
-        if (script::Runtime* rt = r->room().scriptRuntime(); rt && rt == client.runtime)
-            rt->setDebugger(nullptr); // a paused room carries on at its next tick
+    }
+    if (HostedRoom* r = m_rooms.FindRoom(client.room))
+    {
+        if (script::Runtime* rt = r->GetRoom().ScriptRuntime(); rt && rt == client.runtime)
+        {
+            rt->SetDebugger(nullptr); // a paused room carries on at its next tick
+        }
+    }
     TG_INFO("script debugging: the editor left room '{}'", client.room);
     client.room.clear();
     client.session.reset();
     client.runtime = nullptr;
     if (tell)
-        send(id, {{"type", "detached"}, {"reason", reason}});
+    {
+        Send(id, {{"type", "detached"}, {"reason", reason}});
+    }
 }
 
-void ScriptDebugService::follow(std::uint32_t id, Client& client, double now)
+void ScriptDebugService::Follow(std::uint32_t id, Client& client, double now)
 {
-    HostedRoom* r = m_rooms.findRoom(client.room);
-    if (!r) {
+    HostedRoom* r = m_rooms.FindRoom(client.room);
+    if (!r)
+    {
         client.runtime = nullptr; // went with the room
-        detach(id, client, "the room closed", true);
+        Detach(id, client, "the room closed", true);
         return;
     }
-    script::Runtime* rt = r->room().scriptRuntime();
-    if (rt != client.runtime) { // attached, or the room was rebuilt (its map saved)
+    script::Runtime* rt = r->GetRoom().ScriptRuntime();
+    if (rt != client.runtime)
+    { // attached, or the room was rebuilt (its map saved)
         client.runtime = rt;
-        if (rt) {
-            rt->setDebugger(client.session.get());
+        if (rt)
+        {
+            rt->SetDebugger(client.session.get());
             std::vector<std::string> keys;
-            for (std::size_t l = 0; l < rt->layers(); ++l)
-                keys.push_back(keyOf(rt->program(l)));
-            client.session->setLayers(std::move(keys));
+            for (std::size_t l = 0; l < rt->Layers(); ++l)
+            {
+                keys.push_back(KeyOf(rt->GetProgram(l)));
+            }
+            client.session->SetLayers(std::move(keys));
         }
         client.pausedSent = false;
-        send(id, {{"type", "attached"},
-                  {"room", client.room},
-                  {"scripts", rt ? scriptsOf(*rt) : Json::array()}});
+        Send(id, {{"type", "attached"}, {"room", client.room}, {"scripts", rt ? ScriptsOf(*rt) : Json::array()}});
     }
     if (!rt)
+    {
         return;
+    }
     script::DebugSession& s = *client.session;
-    for (std::string& note : s.takeNotes())
-        send(id, {{"type", "note"}, {"text", std::move(note)}});
-    if (s.tracing() && now - client.lastTrace >= traceInterval) {
+    for (std::string& note : s.TakeNotes())
+    {
+        Send(id, {{"type", "note"}, {"text", std::move(note)}});
+    }
+    if (s.Tracing() && now - client.lastTrace >= traceInterval)
+    {
         client.lastTrace = now;
-        script::DebugSession::Trace t = s.takeTrace();
-        if (!t.nodes.empty() || t.dropped) {
-            const auto& keys = s.layers();
+        script::DebugSession::Trace t = s.TakeTrace();
+        if (!t.nodes.empty() || t.dropped)
+        {
+            const auto& keys = s.Layers();
             Json nodes = Json::array();
             for (const auto& n : t.nodes)
+            {
                 nodes.push_back({{"script", n.layer < keys.size() ? keys[n.layer] : std::string()},
                                  {"node", n.node},
                                  {"count", n.count},
-                                 {"in", pins(n.inputs)},
-                                 {"out", pins(n.outputs)}});
-            send(id, {{"type", "trace"}, {"nodes", std::move(nodes)}, {"dropped", t.dropped}});
+                                 {"in", Pins(n.inputs)},
+                                 {"out", Pins(n.outputs)}});
+            }
+            Send(id, {{"type", "trace"}, {"nodes", std::move(nodes)}, {"dropped", t.dropped}});
         }
     }
-    const auto& stop = s.stop();
-    if (stop && s.stopCount() != client.stopsSent) {
-        client.stopsSent = s.stopCount();
+    const auto& stop = s.GetStop();
+    if (stop && s.StopCount() != client.stopsSent)
+    {
+        client.stopsSent = s.StopCount();
         client.pausedSent = true;
-        const auto& keys = s.layers();
-        send(id, {{"type", "paused"},
+        const auto& keys = s.Layers();
+        Send(id, {{"type", "paused"},
                   {"script", stop->layer < keys.size() ? keys[stop->layer] : std::string()},
                   {"node", stop->node},
                   {"event", stop->what},
                   {"breakpoint", stop->breakpoint},
-                  {"in", pins(stop->inputs)}});
-    } else if (!stop && client.pausedSent) {
+                  {"in", Pins(stop->inputs)}});
+    }
+    else if (!stop && client.pausedSent)
+    {
         client.pausedSent = false;
-        send(id, {{"type", "resumed"}});
+        Send(id, {{"type", "resumed"}});
     }
 }
 
-void ScriptDebugService::update(double now)
+void ScriptDebugService::Update(double now)
 {
     for (auto& [id, client] : m_clients)
+    {
         if (!client.room.empty())
-            follow(id, client, now);
+        {
+            Follow(id, client, now);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -272,33 +362,42 @@ ScriptDebugServer::ScriptDebugServer(RoomManager& rooms, std::filesystem::path d
 {
 }
 
-bool ScriptDebugServer::listen(std::uint16_t port, const net::ServerIdentity& identity)
+bool ScriptDebugServer::Listen(std::uint16_t port, const net::ServerIdentity& identity)
 {
-    m_transport.setIdentity(identity);
-    return m_transport.listen(port, 8, 8);
+    m_transport.SetIdentity(identity);
+    return m_transport.Listen(port, 8, 8);
 }
 
-void ScriptDebugServer::poll(double now)
+void ScriptDebugServer::Poll(double now)
 {
     m_events.clear();
-    m_transport.poll(m_events, 0);
-    for (net::TransportEvent& ev : m_events) {
-        switch (ev.type) {
-        case net::TransportEvent::Type::Connected: m_service.connect(ev.peerId); break;
-        case net::TransportEvent::Type::Disconnected: m_service.disconnect(ev.peerId); break;
-        case net::TransportEvent::Type::Packet: {
-            const auto message =
-                nlohmann::json::parse(std::string(ev.bytes.begin(), ev.bytes.end()), nullptr, false);
+    m_transport.Poll(m_events, 0);
+    for (net::TransportEvent& ev : m_events)
+    {
+        switch (ev.type)
+        {
+        case net::TransportEvent::Type::CONNECTED:
+            m_service.Connect(ev.peerId);
+            break;
+        case net::TransportEvent::Type::DISCONNECTED:
+            m_service.Disconnect(ev.peerId);
+            break;
+        case net::TransportEvent::Type::PACKET:
+        {
+            const auto message = nlohmann::json::parse(std::string(ev.bytes.begin(), ev.bytes.end()), nullptr, false);
             if (!message.is_discarded())
-                m_service.handle(ev.peerId, message);
+            {
+                m_service.Handle(ev.peerId, message);
+            }
             break;
         }
         }
     }
-    m_service.update(now);
-    for (auto& [client, message] : m_service.takeOutgoing()) {
+    m_service.Update(now);
+    for (auto& [client, message] : m_service.TakeOutgoing())
+    {
         const std::string text = message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-        m_transport.send(client, std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), true);
+        m_transport.Send(client, std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), true);
     }
 }
 

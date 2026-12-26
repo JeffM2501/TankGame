@@ -18,9 +18,11 @@
 #include <map>
 #include <string>
 
-namespace tg::sim {
+namespace tg::sim
+{
 
-struct MapMaterialDef {
+struct MapMaterialDef
+{
     glm::vec3 color{1.0f}; // display (sRGB) colour; multiplies the albedo texture
     float grid = 0.0f;     // metres between grid lines; 0: none (ignored with textures)
     float metallic = 0.0f; // multiply the metallic and roughness textures
@@ -30,26 +32,27 @@ struct MapMaterialDef {
     bool faceMapped = false; // textures stretch across each face, not tiled in world space
     float tile = 2.0f;       // metres one repeat of a tiled texture covers
 
-    [[nodiscard]] bool textured() const
+    [[nodiscard]] bool Textured() const
     {
         return !albedo.empty() || !normal.empty() || !roughnessMap.empty() || !metallicMap.empty();
     }
 };
 
-struct MapMaterials {
+struct MapMaterials
+{
     std::map<std::string, MapMaterialDef> materials; // includes "ground" and "target"
     std::string fallback;                            // what unknown names look like
 
     // The material by name, or the fallback's.
-    [[nodiscard]] const MapMaterialDef& find(const std::string& name) const;
+    [[nodiscard]] const MapMaterialDef& Find(const std::string& name) const;
 };
 
 // Reads defs/materials.json's contents; textures must exist under
 // dataDir/textures. Throws std::runtime_error, with `current` saying where.
-MapMaterials parseMapMaterials(const Json& json, const std::filesystem::path& dataDir, std::string& current);
+MapMaterials ParseMapMaterials(const Json& json, const std::filesystem::path& dataDir, std::string& current);
 
 // defs/materials.json's text for these materials: a comment explaining the
 // fields, then each material with only the fields that differ from the defaults.
-std::string writeMapMaterials(const MapMaterials& materials);
+std::string WriteMapMaterials(const MapMaterials& materials);
 
 } // namespace tg::sim

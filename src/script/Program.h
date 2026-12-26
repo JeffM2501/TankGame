@@ -22,60 +22,97 @@
 #include <string>
 #include <vector>
 
-namespace tg::script {
+namespace tg::script
+{
 
-enum class Op : std::uint8_t {
-    Eval,         // a: call index (a pure or action node)
-    Convert,      // a: destination register, b: source (int -> float)
-    Jump,         // a: target
-    JumpIfFalse,  // a: condition register, b: target
-    PushReturn,   // a: where the chain's end returns to
-    Return,       // back to the last pushed address, or the run ends
-    ForEachStart, // a: loop index
-    ForEachNext,  // a: loop index, b: target when the list is done
-    Delay,        // a: seconds register, b: where to resume
-    GateEnter,    // a: state slot; returns if the gate is closed
-    GateSet,      // a: state slot, b: 0 close, 1 open, 2 toggle; then returns
-    OnceEnter,    // a: state slot; returns if done, else marks it done
-    OnceReset,    // a: state slot; then returns
-    HookReturn,   // a: answer register; the run ends
-    CallPrevious, // a: result register
+enum class Op : std::uint8_t
+{
+    EVAL,           // a: call index (a pure or action node)
+    CONVERT,        // a: destination register, b: source (int -> float)
+    JUMP,           // a: target
+    JUMP_IF_FALSE,  // a: condition register, b: target
+    PUSH_RETURN,    // a: where the chain's end returns to
+    RETURN,         // back to the last pushed address, or the run ends
+    FOR_EACH_START, // a: loop index
+    FOR_EACH_NEXT,  // a: loop index, b: target when the list is done
+    DELAY,          // a: seconds register, b: where to resume
+    GATE_ENTER,     // a: state slot; returns if the gate is closed
+    GATE_SET,       // a: state slot, b: 0 close, 1 open, 2 toggle; then returns
+    ONCE_ENTER,     // a: state slot; returns if done, else marks it done
+    ONCE_RESET,     // a: state slot; then returns
+    HOOK_RETURN,    // a: answer register; the run ends
+    CALL_PREVIOUS,  // a: result register
 };
 
-struct Instr {
-    Op op = Op::Return;
+struct Instr
+{
+    Op op = Op::RETURN;
     std::int32_t a = 0;
     std::int32_t b = 0;
     std::int32_t node = -1; // the graph node it belongs to (for error messages)
 };
 
 // What an Eval does.
-enum class Core : std::uint8_t {
-    Host, // a game query or action: the host does it
-    MathAdd, MathSubtract, MathMultiply, MathDivide, MathModulo, MathNegate, MathAbs, MathMin, MathMax, MathClamp,
-    MathScale, MathDistance, RandomFloat, RandomInt, ToFloat, Round,
-    VecMake, VecSplit,
-    Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
-    And, Or, Not, Select,
-    TextJoin, TextFrom,
-    ListLength, ListGet, ListContains, ListRandom,
-    VarGet, VarSet,
-    TimerStart, TimerStop, DebugLog, TanksNone,
+enum class Core : std::uint8_t
+{
+    HOST, // a game query or action: the host does it
+    MATH_ADD,
+    MATH_SUBTRACT,
+    MATH_MULTIPLY,
+    MATH_DIVIDE,
+    MATH_MODULO,
+    MATH_NEGATE,
+    MATH_ABS,
+    MATH_MIN,
+    MATH_MAX,
+    MATH_CLAMP,
+    MATH_SCALE,
+    MATH_DISTANCE,
+    RANDOM_FLOAT,
+    RANDOM_INT,
+    TO_FLOAT,
+    ROUND,
+    VEC_MAKE,
+    VEC_SPLIT,
+    EQUAL,
+    NOT_EQUAL,
+    LESS,
+    LESS_EQUAL,
+    GREATER,
+    GREATER_EQUAL,
+    AND,
+    OR,
+    NOT,
+    SELECT,
+    TEXT_JOIN,
+    TEXT_FROM,
+    LIST_LENGTH,
+    LIST_GET,
+    LIST_CONTAINS,
+    LIST_RANDOM,
+    VAR_GET,
+    VAR_SET,
+    TIMER_START,
+    TIMER_STOP,
+    DEBUG_LOG,
+    TANKS_NONE,
 };
 
-struct Call {
-    Core core = Core::Host;
+struct Call
+{
+    Core core = Core::HOST;
     const NodeDecl* decl = nullptr;
-    ValueType t;                 // the node's wildcard type, if any
-    int variable = -1;           // var.get / var.set
-    bool perTank = false;        // ... of a per-tank variable
+    ValueType t;                   // the node's wildcard type, if any
+    int variable = -1;             // var.get / var.set
+    bool perTank = false;          // ... of a per-tank variable
     std::vector<std::int32_t> in;  // registers, one per data input in declared order
     std::vector<std::int32_t> out; // registers, one per data output in declared order
     std::uint32_t given = 0;       // bit k: data input k is linked or has a value in the file
     std::int32_t node = -1;
 };
 
-struct Loop {
+struct Loop
+{
     std::int32_t list = 0;    // register holding the list being walked (a private copy)
     std::int32_t counter = 0; // register holding the position
     std::int32_t item = 0;    // the node's "item" output
@@ -83,7 +120,8 @@ struct Loop {
     ValueType itemType;
 };
 
-struct Entry {
+struct Entry
+{
     std::int32_t pc = 0;
     std::vector<std::int32_t> args; // registers for the event's values, in declared order
     std::int32_t node = -1;
@@ -91,20 +129,23 @@ struct Entry {
 
 // A graph node's data pins and the registers that hold them, for debugging:
 // a trace reads a node's values from a run's registers.
-struct PinSlot {
+struct PinSlot
+{
     std::string pin;
     ValueType type;
     std::int32_t reg = -1;
 };
 
-struct NodeSlots {
+struct NodeSlots
+{
     std::string type;
     bool pure = false;
     std::vector<PinSlot> inputs;  // data inputs, in declared order
     std::vector<PinSlot> outputs; // data outputs, in declared order
 };
 
-struct Program {
+struct Program
+{
     std::string name;
     std::filesystem::path source; // the file it was compiled from, if any
     std::vector<Variable> variables;
@@ -112,33 +153,41 @@ struct Program {
     std::vector<Instr> code;
     std::vector<Call> calls;
     std::vector<Loop> loops;
-    std::vector<Value> registers;      // a run's registers as they start (constants filled in)
-    std::vector<bool> stateInitial;    // gates (open?) and do-once nodes (done?) at the start of a match
+    std::vector<Value> registers;   // a run's registers as they start (constants filled in)
+    std::vector<bool> stateInitial; // gates (open?) and do-once nodes (done?) at the start of a match
     std::map<std::string, std::vector<Entry>, std::less<>> events; // event type -> entries, in node order
     std::map<std::string, Entry, std::less<>> hooks;               // hook type -> entry
     std::vector<std::string> nodeIds;
     std::vector<NodeSlots> nodes; // [graph node]
 
-    [[nodiscard]] bool handlesEvent(std::string_view type) const { return events.find(type) != events.end(); }
-    [[nodiscard]] bool handlesHook(std::string_view type) const { return hooks.find(type) != hooks.end(); }
-    [[nodiscard]] int findVariable(std::string_view name) const;
+    [[nodiscard]] bool HandlesEvent(std::string_view type) const
+    {
+        return events.find(type) != events.end();
+    }
+    [[nodiscard]] bool HandlesHook(std::string_view type) const
+    {
+        return hooks.find(type) != hooks.end();
+    }
+    [[nodiscard]] int FindVariable(std::string_view name) const;
 };
 
-struct CompileOptions {
+struct CompileOptions
+{
     // Map entity ids to the indices the game uses; required if the script has entity literals.
     std::function<std::optional<int>(const Guid&)> entityIndex;
 };
 
-struct CompileResult {
+struct CompileResult
+{
     std::optional<Program> program;
     std::vector<Diagnostic> diagnostics;
 };
 
 // Compiles a graph that checked without errors.
-[[nodiscard]] CompileResult compile(const CheckResult& checked, const CompileOptions& options = {});
+[[nodiscard]] CompileResult Compile(const CheckResult& checked, const CompileOptions& options = {});
 
 // Checks and compiles a script file.
-[[nodiscard]] CompileResult compileFile(const std::filesystem::path& file, const CompileOptions& options = {},
+[[nodiscard]] CompileResult CompileFile(const std::filesystem::path& file, const CompileOptions& options = {},
                                         const CheckOptions& check = {});
 
 } // namespace tg::script

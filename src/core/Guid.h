@@ -11,23 +11,28 @@
 #include <string>
 #include <string_view>
 
-namespace tg {
+namespace tg
+{
 
 class BinaryWriter;
 class BinaryReader;
 
-struct Guid {
+struct Guid
+{
     std::uint64_t hi = 0;
     std::uint64_t lo = 0;
 
-    static Guid generate();
-    static std::optional<Guid> parse(std::string_view text);
+    static Guid Generate();
+    static std::optional<Guid> Parse(std::string_view text);
 
-    [[nodiscard]] bool isNull() const { return hi == 0 && lo == 0; }
-    [[nodiscard]] std::string toString() const;
+    [[nodiscard]] bool IsNull() const
+    {
+        return hi == 0 && lo == 0;
+    }
+    [[nodiscard]] std::string ToString() const;
 
-    void write(BinaryWriter& out) const;
-    static Guid read(BinaryReader& in);
+    void Write(BinaryWriter& out) const;
+    static Guid Read(BinaryReader& in);
 
     auto operator<=>(const Guid&) const = default;
 };
@@ -35,7 +40,8 @@ struct Guid {
 } // namespace tg
 
 template <>
-struct std::hash<tg::Guid> {
+struct std::hash<tg::Guid>
+{
     std::size_t operator()(const tg::Guid& g) const noexcept
     {
         return std::hash<std::uint64_t>{}(g.hi ^ (g.lo * 0x9E3779B97F4A7C15ull));

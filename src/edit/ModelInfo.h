@@ -13,23 +13,27 @@
 #include <string>
 #include <vector>
 
-namespace tg::edit {
+namespace tg::edit
+{
 
-struct ModelNodeInfo {
+struct ModelNodeInfo
+{
     std::string name;
     int parent = -1;
     std::vector<int> children;
-    std::string mesh;   // the mesh's name, if it has one
-    int primitives = 0; // drawn parts
+    std::string mesh;      // the mesh's name, if it has one
+    int primitives = 0;    // drawn parts
     bool collider = false; // a col_ node (never drawn)
 };
 
-struct ModelMaterialInfo {
+struct ModelMaterialInfo
+{
     std::string name;
     glm::vec4 color{1.0f}; // base colour
 };
 
-struct ModelInfo {
+struct ModelInfo
+{
     std::vector<ModelNodeInfo> nodes;
     std::vector<int> roots;
     std::vector<ModelMaterialInfo> materials;
@@ -41,6 +45,6 @@ struct ModelInfo {
     std::string nodeColliderError;
 };
 
-std::optional<ModelInfo> loadModelInfo(const std::filesystem::path& file, std::string* error = nullptr);
+std::optional<ModelInfo> LoadModelInfo(const std::filesystem::path& file, std::string* error = nullptr);
 
 } // namespace tg::edit

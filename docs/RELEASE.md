@@ -8,10 +8,10 @@ Linux).
 
 - [ ] Pick the version (`MAJOR.MINOR.PATCH`): a new minor for features, a
       patch for fixes only.
-- [ ] Set `kVersionString` in `src/core/Version.h`. The packages take their
+- [ ] Set `VERSION_STRING` in `src/core/Version.h`. The packages take their
       name from it and refuse any other (`--version` must match).
 - [ ] If anything on the wire changed since the last release (messages,
-      snapshots, the handshake, content manifests), raise `kProtocolVersion`
+      snapshots, the handshake, content manifests), raise `PROTOCOL_VERSION`
       in `src/net/Net.h` with a comment saying why. Old clients are then
       turned away with a clear message instead of misreading packets.
 - [ ] If defs, maps or scripts changed in a way old saves, maps or scripts

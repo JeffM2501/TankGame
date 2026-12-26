@@ -1,8 +1,9 @@
 #include "sim/SimConfig.h"
 
-namespace tg::sim {
+namespace tg::sim
+{
 
-const char* buildInfo()
+const char* BuildInfo()
 {
 #ifdef TG_DEBUG_BUILD
     return "sim (debug)";

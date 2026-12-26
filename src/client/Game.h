@@ -22,12 +22,11 @@
 #include "sim/World.h"
 #include "ui/Ui.h"
 
-#include <mutex>
-
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -36,142 +35,163 @@
 union SDL_Event;
 struct SDL_Window;
 
-namespace tg::client {
+namespace tg::client
+{
 
-struct GameOptions {
+struct GameOptions
+{
     // Build: a role preset, or a chassis' starter build with optional overrides.
     std::string preset;
     std::string chassis = "medium";
     std::optional<std::string> mainWeapon;
     std::optional<std::string> altWeapon; // "none" removes it
-    std::optional<std::string> active; // "none" removes it
+    std::optional<std::string> active;    // "none" removes it
     std::optional<std::vector<std::string>> passives;
 
     std::string map = "proving_ground"; // offline only; online the server picks
     std::string mode;                   // offline: ffa, tdm or ctf; empty = practice (no match rules)
     bool sound = true;
-    bool autopilot = false;             // drives and fires on its own (smoke tests, demos)
-    bool perfOverlay = false;           // start with the performance overlay (P) showing
-    bool openLoadoutScreen = false;     // show the loadout screen once spawned (UI work)
-    bool startInMenu = false;           // no --connect, --map or --mode: start at the main menu
-    bool nameSet = false;               // --name given (else the settings file's name)
-    bool reticleSet = false;            // --reticle given (else the settings file's choice)
+    bool autopilot = false;         // drives and fires on its own (smoke tests, demos)
+    bool perfOverlay = false;       // start with the performance overlay (P) showing
+    bool openLoadoutScreen = false; // show the loadout screen once spawned (UI work)
+    bool startInMenu = false;       // no --connect, --map or --mode: start at the main menu
+    bool nameSet = false;           // --name given (else the settings file's name)
+    bool reticleSet = false;        // --reticle given (else the settings file's choice)
     // The crosshair: on what the barrel's line hits (eased between near and
     // far hits), or at a fixed distance along it, so it only moves with the aim.
     bool reticleOnHit = true;
-    float reticleDistance = 50.0f;      // metres, for the fixed reticle
+    float reticleDistance = 50.0f; // metres, for the fixed reticle
 
     std::string connectHost; // empty = offline
     std::uint16_t port = 0;
     std::string playerName = "player";
-    std::string room;                // online: the room to join by name; empty = where the server puts newcomers
-    std::string centralUrl;          // --central: the account service (kept in the settings); empty = the settings'
-    bool noAuth = false;             // join connectHost directly, without a ticket (a local no-auth server)
-    std::int64_t serverId = 0;       // join this listed server (from the account service) instead of connectHost
-    std::string claimServer;         // --claim-server CODE: claim a game server for the signed-in account
-    bool noRemember = false;         // --no-remember: start signed out, keep no sign-in (a second test account)
+    std::string room;               // online: the room to join by name; empty = where the server puts newcomers
+    std::string centralUrl;         // --central: the account service (kept in the settings); empty = the settings'
+    bool noAuth = false;            // join connectHost directly, without a ticket (a local no-auth server)
+    std::int64_t serverId = 0;      // join this listed server (from the account service) instead of connectHost
+    std::string claimServer;        // --claim-server CODE: claim a game server for the signed-in account
+    bool noRemember = false;        // --no-remember: start signed out, keep no sign-in (a second test account)
     std::filesystem::path cacheDir; // downloaded maps and models; empty = the user's app data folder
     net::LinkSimulation link;
 };
 
-class Game {
+class Game
+{
 public:
     Game();
     ~Game();
 
-    bool init(SDL_Window* window, const GameOptions& options, std::string* error);
-    void handleEvent(const SDL_Event& event);
+    bool Init(SDL_Window* window, const GameOptions& options, std::string* error);
+    void HandleEvent(const SDL_Event& event);
     // Advances by real elapsed seconds and renders. Returns false on a fatal error.
-    bool frame(double elapsedSeconds);
-    [[nodiscard]] bool wantsQuit() const { return m_quit; }
-    [[nodiscard]] const char* backendName() const { return m_renderer.backendName(); }
+    bool Frame(double elapsedSeconds);
+    [[nodiscard]] bool WantsQuit() const
+    {
+        return m_quit;
+    }
+    [[nodiscard]] const char* BackendName() const
+    {
+        return m_renderer.BackendName();
+    }
     // Short status for the window title (build, network stats when online).
-    [[nodiscard]] std::string statusText() const;
+    [[nodiscard]] std::string StatusText() const;
 
 private:
-    struct Effect {
-        enum class Kind { Sphere, Beam, Glow } kind = Kind::Sphere;
+    struct Effect
+    {
+        enum class Kind
+        {
+            SPHERE,
+            BEAM,
+            GLOW
+        } kind = Kind::SPHERE;
         glm::vec3 position{0.0f};
         glm::vec3 end{0.0f}; // beams
         glm::vec4 color{1.0f};
-        float size = 1.0f;   // sphere diameter, beam thickness, glow size
+        float size = 1.0f; // sphere diameter, beam thickness, glow size
         float age = 0.0f;
         float duration = 0.2f;
-        render::BeamStyle beam = render::BeamStyle::Laser;
+        render::BeamStyle beam = render::BeamStyle::LASER;
     };
 
-    bool connect(std::string* error);
-    bool startOnline(std::string* error);  // connect, then play
-    bool startOffline(std::string* error); // m_options.map and mode
-    void enterPlay();                      // the world is ready: set up the view, take the mouse
-    void dropGame();                       // forgets the session or offline world
-    void openMainMenu(const std::string& status, bool bad);
-    void saveSettings();
+    bool Connect(std::string* error);
+    bool StartOnline(std::string* error);  // connect, then play
+    bool StartOffline(std::string* error); // m_options.map and mode
+    void EnterPlay();                      // the world is ready: set up the view, take the mouse
+    void DropGame();                       // forgets the session or offline world
+    void OpenMainMenu(const std::string& status, bool bad);
+    void SaveSettings();
     // Sets the renderer's shadow quality and what the in-game menu shows.
-    void applyGraphicsQuality(render::Quality quality);
-    void handleUiActions();
+    void ApplyGraphicsQuality(render::Quality quality);
+    void HandleUiActions();
     // Signing in (Phase 9): the central client, its events, the account strip.
-    void startCentral();
-    void pollCentral();
-    [[nodiscard]] bool inGame() const { return m_session || m_world; }
-    [[nodiscard]] bool inLobby() const;
+    void StartCentral();
+    void PollCentral();
+    [[nodiscard]] bool InGame() const
+    {
+        return m_session || m_world;
+    }
+    [[nodiscard]] bool InLobby() const;
     // The room browser: opens it (subscribing to the list), refreshes it.
-    void openRooms();
-    void refreshRoomBrowser();
-    void sendCreateRoom(const ui::CreateRoomForm& form);
+    void OpenRooms();
+    void RefreshRoomBrowser();
+    void SendCreateRoom(const ui::CreateRoomForm& form);
     // Chat: a line from the server; a line typed in the chat box (text or a /command).
-    void showChat(const net::ChatMessage& line);
-    void submitChat(const std::string& typed);
-    void chatNote(const std::string& text); // a local line in the chat feed
-    [[nodiscard]] bool blocked(const std::string& name) const;
+    void ShowChat(const net::ChatMessage& line);
+    void SubmitChat(const std::string& typed);
+    void ChatNote(const std::string& text); // a local line in the chat feed
+    [[nodiscard]] bool Blocked(const std::string& name) const;
     // After a Welcome (the first, or a new room's): fetch the room's content,
     // check it, send Ready and wait for our tank.
-    bool enterRoom(std::string* error);
+    bool EnterRoom(std::string* error);
     // Forgets what was drawn of the last room and sets up for the current one.
-    void resetRoomView();
+    void ResetRoomView();
     // Polls the network: content chunks go to the download, the rest to the
     // session. Returns false (with *error) if the server went away.
-    bool pumpNetwork(std::uint32_t waitMs, std::string* error);
+    bool PumpNetwork(std::uint32_t waitMs, std::string* error);
     // Trust on first use: remembers the server's key, warns if it changed.
-    void checkServerKey();
-    bool fetchContent(std::string* error);
+    void CheckServerKey();
+    bool FetchContent(std::string* error);
     // A frame of the loading screen: text, and a progress bar unless progress < 0.
-    void drawLoading(const std::string& text, float progress);
-    bool loadMap(const std::string& name, std::optional<sim::CompiledMap>& map, std::string* error);
-    std::optional<sim::Loadout> buildLoadout(std::string* error) const;
-    void requestLoadout(const sim::Loadout& loadout, const std::string& label);
-    void toggleLoadoutScreen();
-    [[nodiscard]] const sim::Tank* localTank() const;
-    void notify(ui::MessageKind kind, const std::string& text);
-    [[nodiscard]] const sim::World& world() const;
-    [[nodiscard]] std::uint32_t localTankId() const;
-    [[nodiscard]] int teamCount() const;
-    [[nodiscard]] bool isEnemy(const sim::Tank& me, std::uint32_t otherId, int otherTeam) const;
+    void DrawLoading(const std::string& text, float progress);
+    bool LoadMap(const std::string& name, std::optional<sim::CompiledMap>& map, std::string* error);
+    std::optional<sim::Loadout> BuildLoadout(std::string* error) const;
+    void RequestLoadout(const sim::Loadout& loadout, const std::string& label);
+    void ToggleLoadoutScreen();
+    [[nodiscard]] const sim::Tank* LocalTank() const;
+    void Notify(ui::MessageKind kind, const std::string& text);
+    [[nodiscard]] const sim::World& GetWorld() const;
+    [[nodiscard]] std::uint32_t LocalTankId() const;
+    [[nodiscard]] int TeamCount() const;
+    [[nodiscard]] bool IsEnemy(const sim::Tank& me, std::uint32_t otherId, int otherTeam) const;
 
-    sim::TankInput sampleInput();
-    void setMouseCaptured(bool captured);
-    void consumeEvents(const std::vector<sim::SimEvent>& events);
-    void playSound(const sim::SimEvent& e);
-    bool stepOnline(double elapsedSeconds);
-    void stepOffline(double elapsedSeconds);
-    game::ClientView offlineView(float alpha) const;
-    void draw(const game::ClientView& view);
+    sim::TankInput SampleInput();
+    void SetMouseCaptured(bool captured);
+    void ConsumeEvents(const std::vector<sim::SimEvent>& events);
+    void PlaySound(const sim::SimEvent& e);
+    bool StepOnline(double elapsedSeconds);
+    void StepOffline(double elapsedSeconds);
+    game::ClientView OfflineView(float alpha) const;
+    void Draw(const game::ClientView& view);
     double m_moverTick = 0.0; // the (fractional) tick movers are drawn at this frame
-    const render::Model& propModel(const std::string& name);
+    const render::Model& PropModel(const std::string& name);
     // A visuals.json entry's model, or nullptr if it names none or it didn't load.
-    const render::Model* visualModel(const sim::PartVisual& visual);
-    void drawTank(const sim::Tank& t);
-    void drawHud(const game::ClientView& view, const sim::Tank& player, glm::vec3 aimPoint);
-    [[nodiscard]] game::RadarView currentRadar() const;
-    void drawRadar(const game::ClientView& view, const game::RadarView& radar, const sim::Tank& player, float scale);
-    void drawFlags(const game::ClientView& view);
-    void fillMatchHud(const game::ClientView& view, const sim::Tank& player);
-    [[nodiscard]] bool matchPlaying() const;
-    [[nodiscard]] bool practice() const { return !m_session && m_options.mode.empty(); }
+    const render::Model* VisualModel(const sim::PartVisual& visual);
+    void DrawTank(const sim::Tank& t);
+    void DrawHud(const game::ClientView& view, const sim::Tank& player, glm::vec3 aimPoint);
+    [[nodiscard]] game::RadarView CurrentRadar() const;
+    void DrawRadar(const game::ClientView& view, const game::RadarView& radar, const sim::Tank& player, float scale);
+    void DrawFlags(const game::ClientView& view);
+    void FillMatchHud(const game::ClientView& view, const sim::Tank& player);
+    [[nodiscard]] bool MatchPlaying() const;
+    [[nodiscard]] bool Practice() const
+    {
+        return !m_session && m_options.mode.empty();
+    }
     // Player or bot name for messages ("tank 7" if unknown).
-    [[nodiscard]] std::string tankName(std::uint32_t id) const;
-    [[nodiscard]] std::optional<glm::vec2> project(const glm::vec3& world) const;
-    [[nodiscard]] glm::vec3 weaponColor(std::uint16_t weaponIndex) const;
+    [[nodiscard]] std::string TankName(std::uint32_t id) const;
+    [[nodiscard]] std::optional<glm::vec2> Project(const glm::vec3& world) const;
+    [[nodiscard]] glm::vec3 WeaponColor(std::uint16_t weaponIndex) const;
 
     SDL_Window* m_window = nullptr;
     GameOptions m_options;
@@ -188,20 +208,20 @@ private:
     std::unordered_map<std::uint32_t, sim::TrackMotion> m_trackMotion;
     float m_nextGpuTiming = 0.0f;
     std::vector<std::pair<std::string_view, double>> m_gpuTimes;
-    void fillPerfOverlay();
+    void FillPerfOverlay();
     std::vector<audio::EngineSource> m_engineSources; // this frame's
-    void applyVolumes();
-    render::MeshId m_cube = render::kInvalidMesh;
-    render::MeshId m_wedge = render::kInvalidMesh;
-    render::MeshId m_cylinder = render::kInvalidMesh;
-    render::MeshId m_sphere = render::kInvalidMesh;
-    render::MeshId m_puff = render::kInvalidMesh; // explosions' low-poly ball
-    render::MaterialId m_shinyMetal = render::kDefaultMaterial; // shell casings' polished brass
-    render::MeshId m_beamTube = render::kInvalidMesh;
-    render::MeshId m_shieldSphere = render::kInvalidMesh;   // a smooth ball for the Shield Projector's bubble
-    std::map<int, render::MeshId> m_shieldArcs;             // Directional Shield panels, by arc (degrees)
-    std::unordered_map<std::uint32_t, float> m_shieldHits;  // tank -> when its shield last stopped a shot
-    render::MeshId m_ground = render::kInvalidMesh;
+    void ApplyVolumes();
+    render::MeshId m_cube = render::INVALID_MESH;
+    render::MeshId m_wedge = render::INVALID_MESH;
+    render::MeshId m_cylinder = render::INVALID_MESH;
+    render::MeshId m_sphere = render::INVALID_MESH;
+    render::MeshId m_puff = render::INVALID_MESH;               // explosions' low-poly ball
+    render::MaterialId m_shinyMetal = render::DEFAULT_MATERIAL; // shell casings' polished brass
+    render::MeshId m_beamTube = render::INVALID_MESH;
+    render::MeshId m_shieldSphere = render::INVALID_MESH;  // a smooth ball for the Shield Projector's bubble
+    std::map<int, render::MeshId> m_shieldArcs;            // Directional Shield panels, by arc (degrees)
+    std::unordered_map<std::uint32_t, float> m_shieldHits; // tank -> when its shield last stopped a shot
+    render::MeshId m_ground = render::INVALID_MESH;
     render::MapLooks m_looks; // defs/materials.json: how map shapes and the ground look
     // Models (map props and the tank kit) by content hash, loaded the first
     // time they are drawn; an empty model if the file failed to load (logged
@@ -230,36 +250,36 @@ private:
     std::vector<net::TransportEvent> m_netEvents;
     std::uint32_t m_roomChangesSeen = 0;
     std::uint64_t m_roomListsSeen = 0;
-    std::string m_serverAddress; // as typed, for the menus and the recent list
+    std::string m_serverAddress;     // as typed, for the menus and the recent list
     std::string m_serverFingerprint; // the server's identity key, readable
     std::string m_keyWarning;        // shown once the game is up
-    std::string m_dropReason;    // why stepOnline() gave up
-    std::string m_lastDirect;    // who /r replies to
+    std::string m_dropReason;        // why StepOnline() gave up
+    std::string m_lastDirect;        // who /r replies to
     game::ClientSettings m_settings;
     std::unique_ptr<online::CentralClient> m_central;
     ui::AccountState m_account;
     std::map<std::string, std::string> m_providerIds; // button label -> provider
-    std::vector<online::ListedServer> m_servers; // the menu's server list
-    double m_serversAt = -1e9;                    // when it was last asked for
-    std::optional<online::JoinTicket> m_ticket;   // join(): what the account service sent
-    std::string m_joinFailure;                    // join(): why it sent none
+    std::vector<online::ListedServer> m_servers;      // the menu's server list
+    double m_serversAt = -1e9;                        // when it was last asked for
+    std::optional<online::JoinTicket> m_ticket;       // Join(): what the account service sent
+    std::string m_joinFailure;                        // Join(): why it sent none
     bool m_joinWaiting = false;
     // Asks the account service for a ticket to the server named by
     // m_options (serverId, or connectHost:port), waiting for the answer.
-    bool fetchTicket(const net::PublicKey& connectionKey, std::string* error);
+    bool FetchTicket(const net::PublicKey& connectionKey, std::string* error);
     std::int64_t m_serverId = 0; // the listed server we're on (from the ticket), or 0
 
     // Friends (GameFriends.cpp): the lists and chats from the account
     // service, the friends window, presence, and account blocks on servers.
-    void onFriendsEvent(online::CentralEvent& e);
-    void openFriends();
-    void refreshFriends();          // the window, from the state below
-    void handleFriendAction(const ui::UiAction& a);
-    void updatePresence();          // tells friends where we are (throttled)
-    void sendBlockList();           // to the game server, when signed in
-    void forgetFriends();           // signed out
-    [[nodiscard]] std::string friendStatus(const online::FriendInfo& f) const;
-    [[nodiscard]] bool accountBlocked(const std::string& name) const;
+    void OnFriendsEvent(online::CentralEvent& e);
+    void OpenFriends();
+    void RefreshFriends(); // the window, from the state below
+    void HandleFriendAction(const ui::UiAction& a);
+    void UpdatePresence(); // tells friends where we are (throttled)
+    void SendBlockList();  // to the game server, when signed in
+    void ForgetFriends();  // signed out
+    [[nodiscard]] std::string FriendStatus(const online::FriendInfo& f) const;
+    [[nodiscard]] bool AccountBlocked(const std::string& name) const;
     std::int64_t m_accountId = 0;
     std::string m_accountName;
     online::FriendLists m_friends;
@@ -272,9 +292,9 @@ private:
     double m_presenceAt = -1e9;
 
     // Stats and leaderboards (GameStats.cpp).
-    void onStatsEvent(const online::CentralEvent& e);
-    void handleStatsAction(const ui::UiAction& a);
-    void refreshStats();
+    void OnStatsEvent(const online::CentralEvent& e);
+    void HandleStatsAction(const ui::UiAction& a);
+    void RefreshStats();
     std::optional<online::StatsView> m_stats; // as last fetched
     std::string m_statsSeason;                // the season asked for (empty: the current one)
     bool m_statsLoading = false;
@@ -312,10 +332,10 @@ private:
     float m_shake = 0.0f;
     float m_frameDt = 0.0f; // this frame's seconds (effects that stream from tanks as they're drawn)
     // Shakes the camera by `strength` (0-1) at the blast, less with distance, none past `range` metres.
-    void shakeFrom(const glm::vec3& position, float strength, float range);
+    void ShakeFrom(const glm::vec3& position, float strength, float range);
     // One nozzle of Turbo Boost or Jump Jets, this frame: its flame and what streams off it.
-    void emitThrust(const glm::vec3& at, const glm::vec3& dir, render::Thrust style, float scale);
-    [[nodiscard]] glm::vec3 shakeOffset() const;
+    void EmitThrust(const glm::vec3& at, const glm::vec3& dir, render::Thrust style, float scale);
+    [[nodiscard]] glm::vec3 ShakeOffset() const;
     // Short-lived lights (muzzle flashes, explosions, burning wrecks) and
     // scorch marks, handed to the renderer each frame.
     render::LightPool m_lightPool{64};
@@ -323,7 +343,7 @@ private:
     std::vector<render::PointLight> m_frameLights;
     std::vector<render::Decal> m_frameDecals;
     // The effects the preset and the menu's switches give.
-    void applyEffects();
+    void ApplyEffects();
 };
 
 } // namespace tg::client

@@ -8,19 +8,24 @@
 #include <optional>
 #include <string>
 
-namespace tg::online {
+namespace tg::online
+{
 
-class CredentialStore {
+class CredentialStore
+{
 public:
     // `target` names the secret, e.g. "TankGame:https://central.example.org".
     explicit CredentialStore(std::string target);
 
-    [[nodiscard]] bool available() const;
-    bool save(const std::string& secret);
-    [[nodiscard]] std::optional<std::string> load() const;
-    bool remove();
+    [[nodiscard]] bool Available() const;
+    bool Save(const std::string& secret);
+    [[nodiscard]] std::optional<std::string> Load() const;
+    bool Remove();
 
-    [[nodiscard]] const std::string& target() const { return m_target; }
+    [[nodiscard]] const std::string& GetTarget() const
+    {
+        return m_target;
+    }
 
 private:
     std::string m_target;

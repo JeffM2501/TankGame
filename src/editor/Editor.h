@@ -47,67 +47,82 @@ struct SDL_Window;
 union SDL_Event;
 struct ImDrawList;
 
-namespace tg::editor {
+namespace tg::editor
+{
 
-struct EditorOptions {
+struct EditorOptions
+{
     std::string file; // a map, prefab or script to open, or a .glb to inspect; empty starts a new map
 };
 
-class Editor {
+class Editor
+{
 public:
     Editor();
     ~Editor();
     Editor(const Editor&) = delete;
     Editor& operator=(const Editor&) = delete;
 
-    bool init(SDL_Window* window, const EditorOptions& options, std::shared_ptr<LogSink> log, std::string* error);
-    void handleEvent(SDL_Event& event);
+    bool Init(SDL_Window* window, const EditorOptions& options, std::shared_ptr<LogSink> log, std::string* error);
+    void HandleEvent(SDL_Event& event);
     // One frame: the panels, the scene and drawing. False on a fatal GPU error.
-    bool frame(double dt);
-    [[nodiscard]] bool wantsQuit() const { return m_quit; }
-    [[nodiscard]] const char* backendName() const { return m_renderer.backendName(); }
+    bool Frame(double dt);
+    [[nodiscard]] bool WantsQuit() const
+    {
+        return m_quit;
+    }
+    [[nodiscard]] const char* BackendName() const
+    {
+        return m_renderer.BackendName();
+    }
 
 private:
-    struct DialogResult {
-        bool save = false;  // a Save As answer (else Open)
-        bool model = false; // an Open model answer
+    struct DialogResult
+    {
+        bool save = false;   // a Save As answer (else Open)
+        bool model = false;  // an Open model answer
         bool script = false; // an Open script answer
         std::string path;
     };
-    struct CachedPrefab {
+    struct CachedPrefab
+    {
         std::filesystem::file_time_type time;
         Json json;
     };
-    struct CachedColliders {
+    struct CachedColliders
+    {
         std::filesystem::file_time_type time;
         std::filesystem::file_time_type setupTime; // its sidecar's (none: the default)
         std::vector<sim::PlacedShape> shapes;
     };
     // A map put aside while one of its prefabs is edited.
-    struct Parked {
+    struct Parked
+    {
         edit::MapDocument doc;
         std::vector<std::string> selection;
         edit::OrbitCamera camera;
         std::string editingPrefab; // what was being edited then ("" for the map)
     };
     // A script open in the node-graph editor (the map is parked meanwhile).
-    struct GraphView {
+    struct GraphView
+    {
         std::string name;            // "maps/gatehouse", or the file's name
         std::string showNode;        // to centre on once laid out (the debugger opened it there)
         script::CheckResult checked; // as the game would load it, at checkedRevision
         std::uint64_t checkedRevision = ~0ull;
         std::map<std::string, std::pair<glm::vec2, glm::vec2>> boxes; // node id -> (position, size)
-        glm::vec2 pan{0.0f}; // the canvas point at the view's top-left
+        glm::vec2 pan{0.0f};                                          // the canvas point at the view's top-left
         float zoom = 1.0f;
-        bool framed = false;      // framed once the view's size is known
+        bool framed = false; // framed once the view's size is known
         int framesShown = 0;
-        bool laidOut = false;     // nodes the file doesn't place, placed (needs a frame: text sizes)
+        bool laidOut = false; // nodes the file doesn't place, placed (needs a frame: text sizes)
         // A link being drawn from a pin, and the verdict on the pin under the mouse.
         std::optional<edit::GraphPin> linking;
         std::string verdictFor;
         edit::GraphEdits verdict;
         // Dragging nodes and comments (or resizing a comment).
-        struct Drag {
+        struct Drag
+        {
             std::uint64_t token = 0;
             glm::vec2 mouseStart{0.0f};
             std::vector<std::pair<std::string, glm::vec2>> nodes;
@@ -142,24 +157,39 @@ private:
         std::set<std::size_t> hiddenComments; // frames around hidden nodes only
     };
     // What the Add panel hands the viewport: dragged, or clicked then placed.
-    struct Placeable {
+    struct Placeable
+    {
         std::string kind; // entity, prefab or model
         std::string name;
         bool operator==(const Placeable&) const = default;
     };
     // A preview of a placeable, built once at the origin and drawn where it would go.
-    struct Ghost {
+    struct Ghost
+    {
         Placeable what;
         edit::Scene scene;
     };
-    enum class Tool { Select, Move, Turn, Resize };
-    enum class CameraDrag { None, Orbit, Pan, Fly };
+    enum class Tool
+    {
+        SELECT,
+        MOVE,
+        TURN,
+        RESIZE
+    };
+    enum class CameraDrag
+    {
+        NONE,
+        ORBIT,
+        PAN,
+        FLY
+    };
     // A drag of the handles: the selection as it was when it started.
-    struct HandleDrag {
+    struct HandleDrag
+    {
         std::uint64_t token = 0;
-        glm::mat4 start{1.0f};  // the handles' matrix then
+        glm::mat4 start{1.0f}; // the handles' matrix then
         std::vector<edit::Placement> placements;
-        std::string component;  // resizing: "shape" or "trigger"
+        std::string component; // resizing: "shape" or "trigger"
         bool cylinder = false;
         glm::vec3 startSize{1.0f}; // a cylinder: (radius, height, radius)
         // The model inspector: the collider or point being dragged, as it was.
@@ -168,7 +198,8 @@ private:
         float startYaw = 0.0f;
     };
     // The model being inspected: its .glb, and its sidecar as the document.
-    struct ModelView {
+    struct ModelView
+    {
         std::filesystem::path file; // the .glb
         std::string name;           // as maps name it ("props/crate"), or the file's name
         render::Model model;
@@ -178,187 +209,193 @@ private:
     };
 
     // Start-up and the frame (Editor.cpp).
-    void setupStyle(float scale);
-    void renderUi(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, std::uint32_t width, std::uint32_t height);
-    void drawDockSpace();
-    void drawMenuBar();
-    void handleShortcuts();
-    void takeDialogResults();
+    void SetupStyle(float scale);
+    void RenderUi(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, std::uint32_t width, std::uint32_t height);
+    void DrawDockSpace();
+    void DrawMenuBar();
+    void HandleShortcuts();
+    void TakeDialogResults();
 
     // Files.
-    void newMap();
-    bool openFile(const std::filesystem::path& file);
-    bool saveFile(const std::filesystem::path& file);
-    void save();
-    void showOpenDialog();
-    void showOpenModelDialog();
-    void showOpenScriptDialog();
-    void showSaveDialog();
+    void NewMap();
+    bool OpenFile(const std::filesystem::path& file);
+    bool SaveFile(const std::filesystem::path& file);
+    void Save();
+    void ShowOpenDialog();
+    void ShowOpenModelDialog();
+    void ShowOpenScriptDialog();
+    void ShowSaveDialog();
     // If the document has unsaved changes, asks what to do. True: go on.
-    bool confirmDiscard();
-    void requestQuit();
-    void useFolders(); // where prefabs and models come from, for this document
-    void scanAssets();
-    void reloadAssets();
+    bool ConfirmDiscard();
+    void RequestQuit();
+    void UseFolders(); // where prefabs and models come from, for this document
+    void ScanAssets();
+    void ReloadAssets();
     // Saves the map and plays it on a local server (PlayTest).
-    void playTest();
-    void stopPlayTest();
-    [[nodiscard]] bool isPrefabDocument() const;
-    [[nodiscard]] std::string documentTitle() const;
+    void StartPlayTest();
+    void StopPlayTest();
+    [[nodiscard]] bool IsPrefabDocument() const;
+    [[nodiscard]] std::string DocumentTitle() const;
 
     // Commands.
-    bool applyEdits(const std::string& label, const edit::Edits& edits, const std::string& error,
+    bool ApplyEdits(const std::string& label, const edit::Edits& edits, const std::string& error,
                     std::uint64_t token = 0);
-    void undo();
-    void redo();
-    void deleteSelection();
-    void duplicateSelection();
-    void place(const Placeable& what, const glm::vec3& position);
-    void makePrefab(const std::string& name);
-    void editPrefab(const std::string& name);
-    void backToMap();
-    void setStatus(std::string text, bool bad = false);
+    void Undo();
+    void Redo();
+    void DeleteSelection();
+    void DuplicateSelection();
+    void Place(const Placeable& what, const glm::vec3& position);
+    void MakePrefab(const std::string& name);
+    void EditPrefab(const std::string& name);
+    void BackToMap();
+    void SetStatus(std::string text, bool bad = false);
 
     // The selection.
-    void selectOnly(std::optional<std::size_t> index);
-    void toggleSelected(std::size_t index);
-    void selectRange(std::size_t index);
-    void clickSelect(std::optional<std::size_t> index, bool ctrl, bool shift);
-    [[nodiscard]] bool isSelected(const std::string& id) const;
-    [[nodiscard]] std::vector<std::size_t> selectedIndices() const;
-    [[nodiscard]] std::optional<std::size_t> primaryIndex() const;
-    void frameSelection();
-    void frameMap();
+    void SelectOnly(std::optional<std::size_t> index);
+    void ToggleSelected(std::size_t index);
+    void SelectRange(std::size_t index);
+    void ClickSelect(std::optional<std::size_t> index, bool ctrl, bool shift);
+    [[nodiscard]] bool IsSelected(const std::string& id) const;
+    [[nodiscard]] std::vector<std::size_t> SelectedIndices() const;
+    [[nodiscard]] std::optional<std::size_t> PrimaryIndex() const;
+    void FrameSelection();
+    void FrameMap();
 
     // The scene.
-    void rebuildScene();
-    void checkProblems();
-    edit::Scene buildScene(const edit::DocJson& json, std::string* error);
+    void RebuildScene();
+    void CheckProblems();
+    edit::Scene BuildScene(const edit::DocJson& json, std::string* error);
 
     // The viewport (EditorViewport.cpp).
-    void drawViewport();
-    void drawViewportToolbar();
-    void viewportInput(glm::vec2 mouse, bool hovered);
-    void drawHandles();
-    void startHandleDrag(const glm::mat4& matrix);
-    void applyHandleDrag(const glm::mat4& matrix);
-    [[nodiscard]] std::optional<glm::mat4> handleMatrix() const;
-    [[nodiscard]] std::optional<glm::vec3> groundPoint(glm::vec2 mouse) const;
-    [[nodiscard]] std::optional<std::size_t> pickAt(glm::vec2 mouse) const;
-    [[nodiscard]] bool snapping() const;
-    void flyCamera(float dt);
-    void drawScene();
-    void drawMapEntity(const sim::MapEntity& e, const glm::vec3& offset, float alpha);
-    void drawHighlight(std::size_t source, const glm::vec4& color);
-    void drawGhost(const Placeable& what, const glm::vec3& at);
-    const render::Model& model(const std::string& name);
-    const render::Model& kitModel(const std::string& name); // from data/models, as the game draws pickups
-    [[nodiscard]] glm::mat4 viewProjection() const;
+    void DrawViewport();
+    void DrawViewportToolbar();
+    void ViewportInput(glm::vec2 mouse, bool hovered);
+    void DrawHandles();
+    void StartHandleDrag(const glm::mat4& matrix);
+    void ApplyHandleDrag(const glm::mat4& matrix);
+    [[nodiscard]] std::optional<glm::mat4> HandleMatrix() const;
+    [[nodiscard]] std::optional<glm::vec3> GroundPoint(glm::vec2 mouse) const;
+    [[nodiscard]] std::optional<std::size_t> PickAt(glm::vec2 mouse) const;
+    [[nodiscard]] bool Snapping() const;
+    void FlyCamera(float dt);
+    void DrawScene();
+    void DrawMapEntity(const sim::MapEntity& e, const glm::vec3& offset, float alpha);
+    void DrawHighlight(std::size_t source, const glm::vec4& color);
+    void DrawGhost(const Placeable& what, const glm::vec3& at);
+    const render::Model& GetModel(const std::string& name);
+    const render::Model& KitModel(const std::string& name); // from data/models, as the game draws pickups
+    [[nodiscard]] glm::mat4 ViewProjection() const;
 
     // The model inspector (EditorModel.cpp).
-    [[nodiscard]] bool inModel() const { return m_modelView.has_value(); }
-    void openModel(const std::filesystem::path& glb);
-    void refreshModelSetup();
-    void checkModel();
-    void drawModelOutliner();
-    void drawModelAddPanel();
-    void inspectModel();
-    void inspectCollider(std::size_t index);
-    void inspectPoint(const std::string& name);
-    void drawModelScene();
-    void drawModelLabels(ImDrawList* draw);
-    [[nodiscard]] std::optional<std::string> pickModelAt(glm::vec2 mouse) const;
-    [[nodiscard]] std::optional<glm::vec3> modelGroundPoint(glm::vec2 mouse) const;
-    void modelClickSelect(const std::optional<std::string>& item, bool ctrl, bool shift);
-    void placeInModel(const Placeable& what, const glm::vec3& position);
-    void deleteModelSelection();
-    void duplicateModelSelection();
-    [[nodiscard]] std::optional<glm::mat4> modelHandleMatrix() const;
-    [[nodiscard]] bool modelItemResizable() const;
-    void startModelDrag(HandleDrag& drag);
-    void applyModelDrag(const glm::mat4& matrix);
-    void frameModel();
+    [[nodiscard]] bool InModel() const
+    {
+        return m_modelView.has_value();
+    }
+    void OpenModel(const std::filesystem::path& glb);
+    void RefreshModelSetup();
+    void CheckModel();
+    void DrawModelOutliner();
+    void DrawModelAddPanel();
+    void InspectModel();
+    void InspectCollider(std::size_t index);
+    void InspectPoint(const std::string& name);
+    void DrawModelScene();
+    void DrawModelLabels(ImDrawList* draw);
+    [[nodiscard]] std::optional<std::string> PickModelAt(glm::vec2 mouse) const;
+    [[nodiscard]] std::optional<glm::vec3> ModelGroundPoint(glm::vec2 mouse) const;
+    void ModelClickSelect(const std::optional<std::string>& item, bool ctrl, bool shift);
+    void PlaceInModel(const Placeable& what, const glm::vec3& position);
+    void DeleteModelSelection();
+    void DuplicateModelSelection();
+    [[nodiscard]] std::optional<glm::mat4> ModelHandleMatrix() const;
+    [[nodiscard]] bool ModelItemResizable() const;
+    void StartModelDrag(HandleDrag& drag);
+    void ApplyModelDrag(const glm::mat4& matrix);
+    void FrameModel();
     // The colliders shown: the sidecar's when it lists them, else the .glb's nodes'.
-    [[nodiscard]] const std::vector<sim::PlacedShape>& shownColliders() const;
-    [[nodiscard]] bool sidecarHasColliders() const;
+    [[nodiscard]] const std::vector<sim::PlacedShape>& ShownColliders() const;
+    [[nodiscard]] bool SidecarHasColliders() const;
     // Edits that put the .glb's colliders in the sidecar (none if it has its own).
-    [[nodiscard]] std::vector<edit::DocEdit> adoptNodeColliders() const;
-    [[nodiscard]] std::optional<std::string> primaryModelItem() const;
-    void selectAllModel(); // Ctrl+A in the model inspector: its colliders and points
-    void selectAll();      // Ctrl+A and Edit > Select all, in whichever mode is open
-    [[nodiscard]] std::optional<std::size_t> primaryModelCollider() const;
+    [[nodiscard]] std::vector<edit::DocEdit> AdoptNodeColliders() const;
+    [[nodiscard]] std::optional<std::string> PrimaryModelItem() const;
+    void SelectAllModel(); // Ctrl+A in the model inspector: its colliders and points
+    void SelectAll();      // Ctrl+A and Edit > Select all, in whichever mode is open
+    [[nodiscard]] std::optional<std::size_t> PrimaryModelCollider() const;
 
     // The node-graph editor (EditorGraph.cpp).
-    [[nodiscard]] bool inGraph() const { return m_graphView.has_value(); }
-    void openScript(const std::filesystem::path& file, const std::string& name);
-    void newScript();
-    [[nodiscard]] static bool isScriptJson(const edit::DocJson& json);
-    void refreshGraph();
-    [[nodiscard]] script::CheckOptions graphCheckOptions() const;
-    [[nodiscard]] glm::vec2 graphNodeSize(const script::NodeDecl* decl, const edit::DocJson& node) const;
-    void drawGraphToolbar();
-    void drawGraphCanvas();
-    void drawGraphPalette();
-    void drawGraphLiteralPopup();
-    void drawGraphOutliner();
-    void drawGraphAddPanel();
-    void inspectGraph();
-    void inspectGraphNode(const std::string& id);
-    void inspectGraphComment(std::size_t index);
-    void inspectGraphLink(std::size_t index);
+    [[nodiscard]] bool InGraph() const
+    {
+        return m_graphView.has_value();
+    }
+    void OpenScript(const std::filesystem::path& file, const std::string& name);
+    void NewScript();
+    [[nodiscard]] static bool IsScriptJson(const edit::DocJson& json);
+    void RefreshGraph();
+    [[nodiscard]] script::CheckOptions GraphCheckOptions() const;
+    [[nodiscard]] glm::vec2 GraphNodeSize(const script::NodeDecl* decl, const edit::DocJson& node) const;
+    void DrawGraphToolbar();
+    void DrawGraphCanvas();
+    void DrawGraphPalette();
+    void DrawGraphLiteralPopup();
+    void DrawGraphOutliner();
+    void DrawGraphAddPanel();
+    void InspectGraph();
+    void InspectGraphNode(const std::string& id);
+    void InspectGraphComment(std::size_t index);
+    void InspectGraphLink(std::size_t index);
     // A widget for a literal of this type; true when it changed `value`.
-    bool graphLiteralWidget(const char* id, script::ValueType type, const std::vector<std::string>& options,
+    bool GraphLiteralWidget(const char* id, script::ValueType type, const std::vector<std::string>& options,
                             edit::DocJson& value);
-    [[nodiscard]] std::string graphLiteralText(script::ValueType type, const edit::DocJson& value) const;
-    void placeGraphNode(const std::string& type, glm::vec2 at, const std::optional<edit::GraphPin>& linkFrom = {});
-    void deleteGraphSelection();
-    void duplicateGraphSelection();
-    void selectAllGraph();
-    void frameGraph(bool selectionOnly);
-    void centerGraphOn(const std::string& node);
-    void setGraphFocus(const std::string& root); // "" shows every event
-    [[nodiscard]] std::vector<std::string> selectedGraphNodes() const;
-    bool applyGraph(const std::string& label, const edit::GraphEdits& edits, std::uint64_t token = 0);
+    [[nodiscard]] std::string GraphLiteralText(script::ValueType type, const edit::DocJson& value) const;
+    void PlaceGraphNode(const std::string& type, glm::vec2 at, const std::optional<edit::GraphPin>& linkFrom = {});
+    void DeleteGraphSelection();
+    void DuplicateGraphSelection();
+    void SelectAllGraph();
+    void FrameGraph(bool selectionOnly);
+    void CenterGraphOn(const std::string& node);
+    void SetGraphFocus(const std::string& root); // "" shows every event
+    [[nodiscard]] std::vector<std::string> SelectedGraphNodes() const;
+    bool ApplyGraph(const std::string& label, const edit::GraphEdits& edits, std::uint64_t token = 0);
 
     // The panels (EditorPanels.cpp).
-    void drawOutliner();
-    void drawAddPanel();
-    void drawInspector();
-    void drawProblems();
-    void drawLog();
-    void drawPlayTestPanel();
+    void DrawOutliner();
+    void DrawAddPanel();
+    void DrawInspector();
+    void DrawProblems();
+    void DrawLog();
+    void DrawPlayTestPanel();
     // Map materials (EditorMaterials.cpp): defs/materials.json, edited in the
     // Materials panel; the viewport draws shapes in them as they change.
-    void loadMaterials();     // from the file (dropping unsaved edits)
-    void materialsChanged();  // after an edit: the looks follow
-    bool saveMaterials();
-    bool confirmDiscardMaterials(); // asks to save unsaved material edits; false: cancelled
-    void reloadTextures();    // the texture list and images, read again
-    void drawMaterialsPanel();
-    void drawMaterialFields(sim::MapMaterialDef& m);
-    [[nodiscard]] std::vector<std::string> materialNames() const;
+    void LoadMaterials();    // from the file (dropping unsaved edits)
+    void MaterialsChanged(); // after an edit: the looks follow
+    bool SaveMaterials();
+    bool ConfirmDiscardMaterials(); // asks to save unsaved material edits; false: cancelled
+    void ReloadTextures();          // the texture list and images, read again
+    void DrawMaterialsPanel();
+    void DrawMaterialFields(sim::MapMaterialDef& m);
+    [[nodiscard]] std::vector<std::string> MaterialNames() const;
     // How many shapes in the map name the material (no material: "box").
-    [[nodiscard]] std::size_t materialUses(const std::string& material) const;
+    [[nodiscard]] std::size_t MaterialUses(const std::string& material) const;
     // Script debugging (EditorDebug.cpp).
-    void updateDebugger();
-    void drawDebugPanel();
-    void drawDebugControls(bool compact);
-    void debugCommand(const char* command);
+    void UpdateDebugger();
+    void DrawDebugPanel();
+    void DrawDebugControls(bool compact);
+    void DebugCommand(const char* command);
     // A script's key as the debug server names it (see game/ScriptDebug.h).
-    [[nodiscard]] std::string debugKeyFor(const std::filesystem::path& file) const;
-    [[nodiscard]] std::string graphDebugKey() const;
-    void toggleGraphBreakpoints();
-    void showDebugStop();
-    void openDebugScript(const ScriptDebugClient::Script& script, const std::string& node);
-    void drawMakePrefabPopup();
-    void inspectMap();
-    void inspectEntity(std::size_t index);
-    void inspectComponent(std::size_t index, const sim::ComponentSpec& spec);
+    [[nodiscard]] std::string DebugKeyFor(const std::filesystem::path& file) const;
+    [[nodiscard]] std::string GraphDebugKey() const;
+    void ToggleGraphBreakpoints();
+    void ShowDebugStop();
+    void OpenDebugScript(const ScriptDebugClient::Script& script, const std::string& node);
+    void DrawMakePrefabPopup();
+    void InspectMap();
+    void InspectEntity(std::size_t index);
+    void InspectComponent(std::size_t index, const sim::ComponentSpec& spec);
     // A text field that hands back its text when the user is done with it.
-    std::optional<std::string> textField(const char* label, const std::string& value, std::size_t maxLength);
+    std::optional<std::string> TextField(const char* label, const std::string& value, std::size_t maxLength);
     // A token for the item just drawn: the same while it is being dragged, so
     // its changes merge into one undo step.
-    std::uint64_t itemToken();
+    std::uint64_t ItemToken();
 
     SDL_Window* m_window = nullptr;
     render::Renderer m_renderer;
@@ -381,10 +418,10 @@ private:
     std::map<std::string, CachedColliders> m_colliderCache;
     std::map<std::string, render::Model> m_models;
     std::map<std::string, render::Model> m_kitModels;
-    sim::TankVisuals m_visuals; // defs/visuals.json: how pickups look
-    std::vector<Parked> m_parked; // maps whose prefab is being edited, innermost last
-    std::string m_editingPrefab;  // its name, while one is
-    std::optional<ModelView> m_modelView; // while a model is inspected (the map is parked)
+    sim::TankVisuals m_visuals;              // defs/visuals.json: how pickups look
+    std::vector<Parked> m_parked;            // maps whose prefab is being edited, innermost last
+    std::string m_editingPrefab;             // its name, while one is
+    std::optional<ModelView> m_modelView;    // while a model is inspected (the map is parked)
     std::optional<std::string> m_modelHover; // the collider or point under the mouse
     bool m_modelXray = true;                 // the model drawn see-through
     ScriptDebugClient m_debugger;
@@ -392,7 +429,7 @@ private:
     bool m_debugFollowPlayTest = true; // connect to the play-test's server and debug its room
     bool m_debugTriedPlayTest = false; // ... once per server start
     int m_debugRoomPick = 0;
-    std::optional<GraphView> m_graphView;    // while a script is edited (the map is parked)
+    std::optional<GraphView> m_graphView; // while a script is edited (the map is parked)
 
     std::vector<std::string> m_selection; // entity ids; the last is the one the inspector shows
     std::optional<std::size_t> m_hover;
@@ -403,19 +440,19 @@ private:
     edit::OrbitCamera m_camera;
     glm::vec2 m_viewMin{0.0f}, m_viewMax{1.0f}; // the 3D area, in ImGui points
     bool m_viewHovered = false;
-    CameraDrag m_cameraDrag = CameraDrag::None;
+    CameraDrag m_cameraDrag = CameraDrag::NONE;
     bool m_clickPending = false; // a left press in the view that may still become a click
     glm::vec2 m_clickStart{0.0f};
-    Tool m_tool = Tool::Move;
+    Tool m_tool = Tool::MOVE;
     bool m_snap = true;
     bool m_fog = false; // the game's distance fog, in the map view (off: the far side stays clear)
     float m_grid = 1.0f;
     bool m_angleSnap = true;
     float m_angleStep = 15.0f;
     std::optional<HandleDrag> m_handleDrag;
-    glm::mat4 m_gizmoMatrix{1.0f}; // what ImGuizmo moves (kept through a drag)
-    bool m_handlesHot = false; // the mouse is over a handle (or one is held)
-    std::optional<Placeable> m_placing; // clicked in the Add panel: the next click places it
+    glm::mat4 m_gizmoMatrix{1.0f};       // what ImGuizmo moves (kept through a drag)
+    bool m_handlesHot = false;           // the mouse is over a handle (or one is held)
+    std::optional<Placeable> m_placing;  // clicked in the Add panel: the next click places it
     std::optional<Placeable> m_dragging; // being dragged from the Add panel, over the viewport
     std::optional<glm::vec3> m_ghostAt;
     std::optional<Ghost> m_ghost;
@@ -423,22 +460,22 @@ private:
     std::uint64_t m_itemToken = 0;
     unsigned m_tokenItem = 0;
 
-    // Text fields (textField): the one being typed in keeps its own copy.
+    // Text fields (TextField): the one being typed in keeps its own copy.
     unsigned m_textItem = 0;
     std::string m_textBuffer;
     bool m_openMakePrefab = false;
     char m_prefabName[128] = {};
 
     render::ShapeMeshes m_shapes;
-    render::MeshId m_ground = render::kInvalidMesh;
-    render::MapLooks m_looks; // defs/materials.json: how shapes and the ground look
+    render::MeshId m_ground = render::INVALID_MESH;
+    render::MapLooks m_looks;      // defs/materials.json: how shapes and the ground look
     sim::MapMaterials m_materials; // as edited in the Materials panel
     std::string m_materialsError;  // why the file didn't load
     bool m_materialsDirty = false;
     bool m_showMaterials = true;
-    std::string m_material;                 // selected in the panel
+    std::string m_material;                  // selected in the panel
     std::vector<std::string> m_textureNames; // data/textures/*.png, without ".png"
-    char m_materialName[64] = {};           // the Add and Rename box
+    char m_materialName[64] = {};            // the Add and Rename box
     bool m_renameInMap = true;
 
     std::mutex m_dialogMutex;
@@ -447,7 +484,7 @@ private:
 
     std::unique_ptr<PlayTest> m_playTest;
     PlayTestSettings m_playSettings;
-    bool m_playAfterSave = false; // Play asked for a Save As first
+    bool m_playAfterSave = false;            // Play asked for a Save As first
     bool m_logShows[3] = {true, true, true}; // editor, server, client lines
 };
 

@@ -15,22 +15,29 @@
 #include <cstdlib>
 #include <span>
 
-namespace tg::fuzz {
+namespace tg::fuzz
+{
 
-inline void quiet() { spdlog::set_level(spdlog::level::off); }
+inline void Quiet()
+{
+    spdlog::set_level(spdlog::level::off);
+}
 
 // The game's data (for targets that need the defs or maps): found from the
 // working directory like the game finds it.
-inline const sim::Defs& defs()
+inline const sim::Defs& GetDefs()
 {
-    static const sim::Defs d = [] {
-        const auto dir = findDataDir();
-        if (!dir) {
+    static const sim::Defs d = []
+    {
+        const auto dir = FindDataDir();
+        if (!dir)
+        {
             std::fprintf(stderr, "fuzz: data/ not found (run from the repository)\n");
             std::abort();
         }
-        auto loaded = sim::loadDefs(*dir);
-        if (!loaded) {
+        auto loaded = sim::LoadDefs(*dir);
+        if (!loaded)
+        {
             std::fprintf(stderr, "fuzz: data/ doesn't load\n");
             std::abort();
         }
@@ -40,9 +47,10 @@ inline const sim::Defs& defs()
 }
 
 // A failed property: abort, so libFuzzer keeps the input.
-inline void require(bool ok, const char* what)
+inline void Require(bool ok, const char* what)
 {
-    if (!ok) {
+    if (!ok)
+    {
         std::fprintf(stderr, "fuzz: property failed: %s\n", what);
         std::abort();
     }

@@ -14,44 +14,47 @@
 #include <array>
 #include <vector>
 
-namespace tg::render {
+namespace tg::render
+{
 
-struct SkyParams {
+struct SkyParams
+{
     glm::vec3 zenith{0.0f};
     glm::vec3 horizon{0.0f};
     glm::vec3 ground{0.0f};
     glm::vec3 toSun{0.0f, 1.0f, 0.0f}; // normalised, towards the sun
-    glm::vec3 sunColor{0.0f};           // the sun's light: irradiance on a surface facing it
-    float sunDisc = 0.0f;                 // radiance of the disc as drawn (not lighting)
+    glm::vec3 sunColor{0.0f};          // the sun's light: irradiance on a surface facing it
+    float sunDisc = 0.0f;              // radiance of the disc as drawn (not lighting)
 };
 
 // The sky for a display (sRGB) colour, the one the map or editor chooses, and
 // the direction sunlight travels.
-[[nodiscard]] SkyParams makeSky(const glm::vec3& displayColor, const glm::vec3& lightDirection);
+[[nodiscard]] SkyParams MakeSky(const glm::vec3& displayColor, const glm::vec3& lightDirection);
 
 // Radiance from direction `dir` (normalised), without the sun disc: the
 // gradient and the glow around the sun. What fog fades to, and what
 // reflections and ambient light see.
-[[nodiscard]] glm::vec3 skyRadiance(const SkyParams& sky, const glm::vec3& dir);
+[[nodiscard]] glm::vec3 SkyRadiance(const SkyParams& sky, const glm::vec3& dir);
 
 // Irradiance on a surface facing `n`, as SH9 (already convolved with the
-// cosine lobe): evaluate with evalIrradiance.
+// cosine lobe): evaluate with EvalIrradiance.
 using IrradianceSH = std::array<glm::vec3, 9>;
-[[nodiscard]] IrradianceSH skyIrradiance(const SkyParams& sky);
-[[nodiscard]] glm::vec3 evalIrradiance(const IrradianceSH& sh, const glm::vec3& n);
+[[nodiscard]] IrradianceSH SkyIrradiance(const SkyParams& sky);
+[[nodiscard]] glm::vec3 EvalIrradiance(const IrradianceSH& sh, const glm::vec3& n);
 
-// A cube map of skyRadiance, prefiltered with the GGX lobe: level l is
+// A cube map of SkyRadiance, prefiltered with the GGX lobe: level l is
 // (size >> l) texels a side, for roughness l / (levels - 1). Faces in the
 // order +X, -X, +Y, -Y, +Z, -Z; texels row by row from the top (RGBA, A = 1).
-struct SkyCube {
+struct SkyCube
+{
     int size = 0;
     int levels = 0;
     // [level][face] -> size_l * size_l texels
     std::vector<std::array<std::vector<glm::vec4>, 6>> texels;
 };
-[[nodiscard]] SkyCube prefilterSky(const SkyParams& sky, int size, int levels, int samples = 64);
+[[nodiscard]] SkyCube PrefilterSky(const SkyParams& sky, int size, int levels, int samples = 64);
 
 // The direction through texel (x, y) of a cube face of `size` texels.
-[[nodiscard]] glm::vec3 cubeTexelDirection(int face, int x, int y, int size);
+[[nodiscard]] glm::vec3 CubeTexelDirection(int face, int x, int y, int size);
 
 } // namespace tg::render

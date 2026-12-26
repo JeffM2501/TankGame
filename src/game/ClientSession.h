@@ -1,13 +1,13 @@
 #pragma once
 
 // Client side of a networked game. Transport-agnostic: feed it server packets,
-// call tick() at the simulation rate (send what it returns), advanceTime()
-// every frame, and draw view().
+// call Tick() at the simulation rate (send what it returns), AdvanceTime()
+// every frame, and draw View().
 //
 // - The local tank is predicted: inputs are applied immediately, then replayed
 //   on top of each authoritative snapshot (reconciliation). Small corrections
 //   are smoothed out visually.
-// - Everything else is interpolated between snapshots, kInterpolationDelayTicks
+// - Everything else is interpolated between snapshots, INTERPOLATION_DELAY_TICKS
 //   behind the newest one, so it moves smoothly despite jitter and loss.
 
 #include "game/Snapshot.h"
@@ -26,9 +26,11 @@
 #include <utility>
 #include <vector>
 
-namespace tg::game {
+namespace tg::game
+{
 
-struct ClientView {
+struct ClientView
+{
     std::vector<sim::Tank> tanks; // includes the predicted local tank
     std::vector<sim::Projectile> projectiles;
     std::vector<sim::Drone> drones;
@@ -39,21 +41,24 @@ struct ClientView {
 
 // What the radar shows: contacts placed at render time (interpolated between
 // the server's radar updates, like everything else drawn).
-struct RadarBlip {
+struct RadarBlip
+{
     std::uint32_t id = 0;
     glm::vec3 position{0.0f}; // ground plane (y = 0)
     float heading = 0.0f;     // hull yaw, radians
     std::uint8_t flags = 0;   // sim::ContactFlags
 };
-struct RadarView {
+struct RadarView
+{
     bool valid = false;  // a radar update has arrived
     bool jammed = false; // show static
     std::vector<RadarBlip> blips;
 };
 // One radar update as it stands (no interpolation): offline play, tests.
-RadarView toRadarView(const net::RadarUpdate& update);
+RadarView ToRadarView(const net::RadarUpdate& update);
 
-struct ClientStats {
+struct ClientStats
+{
     std::uint32_t newestSnapshotTick = 0;
     double renderTick = 0.0;
     std::size_t pendingInputs = 0;
@@ -62,89 +67,139 @@ struct ClientStats {
     std::uint64_t snapshotsDropped = 0; // undecodable (missing baseline) or out of order
 };
 
-class ClientSession {
+class ClientSession
+{
 public:
     // Connecting -> Welcomed (fetch the manifest's content) -> start() -> Joining -> Joined -> Playing.
-    // Moving to another room (joinRoom / leaveRoom, answered by a RoomResult)
+    // Moving to another room (JoinRoom / LeaveRoom, answered by a RoomResult)
     // goes back to Welcomed with the new room's Welcome: the old room's world
     // and everything learned about it are dropped, and the owner fetches the
-    // new room's content and calls start() again. roomChanges() counts the moves.
-    enum class State { Connecting, Welcomed, Joining, Playing, Rejected };
+    // new room's content and calls start() again. RoomChanges() counts the moves.
+    enum class State
+    {
+        CONNECTING,
+        WELCOMED,
+        JOINING,
+        PLAYING,
+        REJECTED
+    };
 
     ClientSession(const sim::Defs& defs, net::Hello hello);
 
-    [[nodiscard]] std::vector<std::uint8_t> helloPacket() const;
-    void onPacket(std::span<const std::uint8_t> bytes);
+    [[nodiscard]] std::vector<std::uint8_t> HelloPacket() const;
+    void OnPacket(std::span<const std::uint8_t> bytes);
 
-    [[nodiscard]] State state() const { return m_state; }
-    [[nodiscard]] const net::Welcome& welcome() const { return m_welcome; }
-    [[nodiscard]] const std::string& rejectReason() const { return m_rejectReason; }
+    [[nodiscard]] State GetState() const
+    {
+        return m_state;
+    }
+    [[nodiscard]] const net::Welcome& GetWelcome() const
+    {
+        return m_welcome;
+    }
+    [[nodiscard]] const std::string& RejectReason() const
+    {
+        return m_rejectReason;
+    }
 
     // After the Welcome: the owner fetches the manifest's content (see
     // game/Content.h), checks the content hash, then starts with the map.
     // Returns the Ready packet to send (reliably); play begins when the
     // server answers with our tank.
-    [[nodiscard]] std::vector<std::uint8_t> start(const sim::Map& map);
+    [[nodiscard]] std::vector<std::uint8_t> Start(const sim::Map& map);
 
     // Asks the server for a new build (send reliably). The answer arrives
-    // through takeLoadoutResult().
-    [[nodiscard]] std::vector<std::uint8_t> loadoutRequest(const sim::Loadout& loadout) const;
-    std::optional<net::LoadoutResult> takeLoadoutResult() { return std::exchange(m_loadoutResult, std::nullopt); }
+    // through TakeLoadoutResult().
+    [[nodiscard]] std::vector<std::uint8_t> LoadoutRequest(const sim::Loadout& loadout) const;
+    std::optional<net::LoadoutResult> TakeLoadoutResult()
+    {
+        return std::exchange(m_loadoutResult, std::nullopt);
+    }
     // Messages the room's scripts showed this player, oldest first.
-    std::vector<std::string> takeHudMessages() { return std::exchange(m_hudMessages, {}); }
+    std::vector<std::string> TakeHudMessages()
+    {
+        return std::exchange(m_hudMessages, {});
+    }
     // Chat lines from the server (kept across room changes), oldest first.
-    std::vector<net::ChatMessage> takeChat() { return std::exchange(m_chat, {}); }
-    [[nodiscard]] std::vector<std::uint8_t> chatSend(net::ChatChannel channel, const std::string& text,
+    std::vector<net::ChatMessage> TakeChat()
+    {
+        return std::exchange(m_chat, {});
+    }
+    [[nodiscard]] std::vector<std::uint8_t> ChatSend(net::ChatChannel channel, const std::string& text,
                                                      const std::string& to = {}) const;
 
-    // Rooms (send reliably). The list arrives through roomList(); answers
-    // to a move through takeRoomResult().
-    [[nodiscard]] std::vector<std::uint8_t> roomListRequest(bool subscribe) const;
-    [[nodiscard]] std::vector<std::uint8_t> joinRoom(std::uint32_t roomId) const;
-    [[nodiscard]] std::vector<std::uint8_t> leaveRoom() const;
-    [[nodiscard]] std::vector<std::uint8_t> createRoom(const net::CreateRoom& room) const;
-    [[nodiscard]] const std::optional<net::RoomList>& roomList() const { return m_roomList; }
-    [[nodiscard]] std::uint64_t roomListsReceived() const { return m_roomListsReceived; }
-    std::optional<net::RoomResult> takeRoomResult() { return std::exchange(m_roomResult, std::nullopt); }
-    [[nodiscard]] std::uint32_t roomChanges() const { return m_roomChanges; }
+    // Rooms (send reliably). The list arrives through GetRoomList(); answers
+    // to a move through TakeRoomResult().
+    [[nodiscard]] std::vector<std::uint8_t> RoomListRequest(bool subscribe) const;
+    [[nodiscard]] std::vector<std::uint8_t> JoinRoom(std::uint32_t roomId) const;
+    [[nodiscard]] std::vector<std::uint8_t> LeaveRoom() const;
+    [[nodiscard]] std::vector<std::uint8_t> CreateRoom(const net::CreateRoom& room) const;
+    [[nodiscard]] const std::optional<net::RoomList>& GetRoomList() const
+    {
+        return m_roomList;
+    }
+    [[nodiscard]] std::uint64_t RoomListsReceived() const
+    {
+        return m_roomListsReceived;
+    }
+    std::optional<net::RoomResult> TakeRoomResult()
+    {
+        return std::exchange(m_roomResult, std::nullopt);
+    }
+    [[nodiscard]] std::uint32_t RoomChanges() const
+    {
+        return m_roomChanges;
+    }
 
     // One client simulation tick. Returns the Input packet to send (unreliable).
-    std::vector<std::uint8_t> tick(const sim::TankInput& input);
+    std::vector<std::uint8_t> Tick(const sim::TankInput& input);
     // Real time passing; drives the estimate of the server's clock.
-    void advanceTime(double seconds);
+    void AdvanceTime(double seconds);
 
     // What to draw. `alpha` (0..1) interpolates the local tank between client ticks.
-    [[nodiscard]] ClientView view(float alpha) const;
-    [[nodiscard]] RadarView radar() const;
+    [[nodiscard]] ClientView View(float alpha) const;
+    [[nodiscard]] RadarView Radar() const;
     // Events whose time has come (server events are released at render time;
     // the local tank's own shots are predicted and released immediately).
-    std::vector<sim::SimEvent> takeEvents();
+    std::vector<sim::SimEvent> TakeEvents();
 
-    [[nodiscard]] const sim::World* world() const { return m_world.get(); }
-    [[nodiscard]] std::uint32_t localTankId() const { return m_tankId; }
-    [[nodiscard]] const sim::Tank* predictedTank() const { return m_hasPredicted ? &m_predicted : nullptr; }
+    [[nodiscard]] const sim::World* GetWorld() const
+    {
+        return m_world.get();
+    }
+    [[nodiscard]] std::uint32_t LocalTankId() const
+    {
+        return m_tankId;
+    }
+    [[nodiscard]] const sim::Tank* PredictedTank() const
+    {
+        return m_hasPredicted ? &m_predicted : nullptr;
+    }
     // The tick movers are drawn at: the predicted tank's, so a platform and
-    // the tank on it agree. `alpha` as for view().
+    // the tank on it agree. `alpha` as for View().
     // The server tick the predicted tank stands for.
-    [[nodiscard]] std::uint64_t predictedTick() const { return m_predictTick; }
-    [[nodiscard]] double moverTick(float alpha) const
+    [[nodiscard]] std::uint64_t PredictedTick() const
+    {
+        return m_predictTick;
+    }
+    [[nodiscard]] double MoverTick(float alpha) const
     {
         return std::max(0.0, static_cast<double>(m_predictTick) - 1.0 + static_cast<double>(alpha));
     }
-    [[nodiscard]] ClientStats stats() const;
+    [[nodiscard]] ClientStats Stats() const;
 
 private:
-    void handleSnapshot(std::span<const std::uint8_t> bytes);
-    void forgetRoom(); // drops what belongs to the room we are leaving
-    void handleRadar(std::span<const std::uint8_t> bytes);
-    void reconcile(const WorldSnapshot& snapshot, std::uint32_t ackInputSeq);
-    void predictShot(int slot);
-    [[nodiscard]] const WorldSnapshot* findSnapshot(std::uint32_t tick) const;
-    [[nodiscard]] double renderTick() const;
+    void HandleSnapshot(std::span<const std::uint8_t> bytes);
+    void ForgetRoom(); // drops what belongs to the room we are leaving
+    void HandleRadar(std::span<const std::uint8_t> bytes);
+    void Reconcile(const WorldSnapshot& snapshot, std::uint32_t ackInputSeq);
+    void PredictShot(int slot);
+    [[nodiscard]] const WorldSnapshot* FindSnapshot(std::uint32_t tick) const;
+    [[nodiscard]] double RenderTick() const;
 
     const sim::Defs& m_defs;
     net::Hello m_hello;
-    State m_state = State::Connecting;
+    State m_state = State::CONNECTING;
     net::Welcome m_welcome;
     std::uint32_t m_tankId = 0;
     std::string m_rejectReason;
@@ -165,7 +220,7 @@ private:
 
     std::uint32_t m_nextSeq = 1;
     std::deque<std::pair<std::uint32_t, net::InputFrame>> m_pendingInputs; // not yet applied by server
-    std::uint64_t m_predictTick = 0; // the server tick m_predicted stands for
+    std::uint64_t m_predictTick = 0;                                       // the server tick m_predicted stands for
     sim::Tank m_predicted;
     sim::Tank m_prevPredicted;
     bool m_hasPredicted = false;

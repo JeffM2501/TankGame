@@ -18,45 +18,55 @@
 #include <string>
 #include <vector>
 
-namespace tg::game {
+namespace tg::game
+{
 
 // What a server offers: the manifest (entry 0 the map) and each entry's bytes.
-struct ContentPackage {
+struct ContentPackage
+{
     std::vector<net::ManifestEntry> manifest;
     std::vector<std::vector<std::uint8_t>> files;
 
-    [[nodiscard]] std::uint64_t totalBytes() const;
+    [[nodiscard]] std::uint64_t TotalBytes() const;
 };
 
 // The compiled map, named mapName, and the model files its manifest lists,
 // read from modelDir and checked against the manifest; then the tank models
-// (sim::TankVisuals::modelNames) from tankModelDir, those the map doesn't already list.
-std::optional<ContentPackage> buildContentPackage(const sim::CompiledMap& map, const std::string& mapName,
+// (sim::TankVisuals::ModelNames) from tankModelDir, those the map doesn't already list.
+std::optional<ContentPackage> BuildContentPackage(const sim::CompiledMap& map, const std::string& mapName,
                                                   const std::filesystem::path& modelDir, std::string* error = nullptr,
                                                   std::span<const std::string> tankModels = {},
                                                   const std::filesystem::path& tankModelDir = {});
 
 // Checks a manifest a server sent: entry 0 and only entry 0 is the map, valid
 // names, no duplicates, sizes within the limits. Returns an empty string or why not.
-std::string checkManifest(const std::vector<net::ManifestEntry>& manifest);
+std::string CheckManifest(const std::vector<net::ManifestEntry>& manifest);
 
 // Files in a folder named by their hash (<hex>.tgmap, <hex>.glb). Reading
 // checks the hash, so a damaged file is a miss (and is removed).
-class ContentCache {
+class ContentCache
+{
 public:
-    explicit ContentCache(std::filesystem::path dir) : m_dir(std::move(dir)) {}
+    explicit ContentCache(std::filesystem::path dir) : m_dir(std::move(dir))
+    {
+    }
 
-    [[nodiscard]] std::optional<std::vector<std::uint8_t>> read(const net::ManifestEntry& entry) const;
-    bool store(const net::ManifestEntry& entry, std::span<const std::uint8_t> bytes, std::string* error = nullptr) const;
-    [[nodiscard]] std::filesystem::path pathOf(const net::ManifestEntry& entry) const;
-    [[nodiscard]] const std::filesystem::path& dir() const { return m_dir; }
+    [[nodiscard]] std::optional<std::vector<std::uint8_t>> Read(const net::ManifestEntry& entry) const;
+    bool Store(const net::ManifestEntry& entry, std::span<const std::uint8_t> bytes,
+               std::string* error = nullptr) const;
+    [[nodiscard]] std::filesystem::path PathOf(const net::ManifestEntry& entry) const;
+    [[nodiscard]] const std::filesystem::path& Dir() const
+    {
+        return m_dir;
+    }
 
 private:
     std::filesystem::path m_dir;
 };
 
 // A client fetching a Welcome's manifest.
-class ContentDownload {
+class ContentDownload
+{
 public:
     // An entry's bytes from the client's own data, or nullopt (they are checked
     // against the manifest's hash, so a different local file just doesn't count).
@@ -67,33 +77,60 @@ public:
 
     // Checks the manifest and finds what it can without the network. Returns
     // the ContentRequest to send (reliably), empty when nothing is missing, or
-    // nullopt if the manifest is unacceptable (see error()).
+    // nullopt if the manifest is unacceptable (see Error()).
     std::optional<std::vector<std::uint8_t>> begin();
     // Takes a ContentChunk packet; returns false for any other packet. A chunk
     // out of order, past the entry's size or for an entry not requested, or a
     // finished file whose hash differs, fails the download.
-    bool onPacket(std::span<const std::uint8_t> bytes);
+    bool OnPacket(std::span<const std::uint8_t> bytes);
 
-    [[nodiscard]] bool done() const { return !m_failed && m_begun && m_missing == 0; }
-    [[nodiscard]] bool failed() const { return m_failed; }
-    [[nodiscard]] const std::string& error() const { return m_error; }
+    [[nodiscard]] bool Done() const
+    {
+        return !m_failed && m_begun && m_missing == 0;
+    }
+    [[nodiscard]] bool Failed() const
+    {
+        return m_failed;
+    }
+    [[nodiscard]] const std::string& Error() const
+    {
+        return m_error;
+    }
     // Something that went wrong without failing the download (a file that couldn't be cached).
-    [[nodiscard]] const std::string& warning() const { return m_warning; }
+    [[nodiscard]] const std::string& Warning() const
+    {
+        return m_warning;
+    }
 
-    [[nodiscard]] std::size_t filesToDownload() const { return m_requested.size(); }
-    [[nodiscard]] std::uint64_t bytesToDownload() const { return m_bytesToDownload; }
-    [[nodiscard]] std::uint64_t bytesDownloaded() const { return m_bytesDownloaded; }
-    [[nodiscard]] float progress() const;
+    [[nodiscard]] std::size_t FilesToDownload() const
+    {
+        return m_requested.size();
+    }
+    [[nodiscard]] std::uint64_t BytesToDownload() const
+    {
+        return m_bytesToDownload;
+    }
+    [[nodiscard]] std::uint64_t BytesDownloaded() const
+    {
+        return m_bytesDownloaded;
+    }
+    [[nodiscard]] float Progress() const;
 
-    [[nodiscard]] const std::vector<net::ManifestEntry>& manifest() const { return m_manifest; }
-    // An entry's verified bytes (once done()).
-    [[nodiscard]] const std::vector<std::uint8_t>& file(std::size_t entry) const { return m_files[entry]; }
+    [[nodiscard]] const std::vector<net::ManifestEntry>& Manifest() const
+    {
+        return m_manifest;
+    }
+    // An entry's verified bytes (once Done()).
+    [[nodiscard]] const std::vector<std::uint8_t>& File(std::size_t entry) const
+    {
+        return m_files[entry];
+    }
     // A model's bytes by name, or null.
-    [[nodiscard]] const std::vector<std::uint8_t>* model(const std::string& name) const;
+    [[nodiscard]] const std::vector<std::uint8_t>* GetModel(const std::string& name) const;
 
 private:
-    bool fail(std::string message);
-    void finish(std::size_t entry);
+    bool Fail(std::string message);
+    void Finish(std::size_t entry);
 
     std::vector<net::ManifestEntry> m_manifest;
     LocalSource m_local;

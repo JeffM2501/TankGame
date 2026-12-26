@@ -10,17 +10,19 @@
 #include <cstdint>
 #include <cmath>
 
-namespace tg::render {
+namespace tg::render
+{
 
-namespace {
+namespace
+{
 
-float srgbToLinear(float c)
+float SrgbToLinear(float c)
 {
     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
 
 // The real SH basis, bands 0..2.
-std::array<float, 9> shBasis(const glm::vec3& d)
+std::array<float, 9> ShBasis(const glm::vec3& d)
 {
     return {0.282095f,
             0.488603f * d.y,
@@ -33,7 +35,7 @@ std::array<float, 9> shBasis(const glm::vec3& d)
             0.546274f * (d.x * d.x - d.y * d.y)};
 }
 
-glm::vec2 hammersley(std::uint32_t i, std::uint32_t n)
+glm::vec2 Hammersley(std::uint32_t i, std::uint32_t n)
 {
     std::uint32_t bits = i;
     bits = (bits << 16u) | (bits >> 16u);
@@ -45,7 +47,7 @@ glm::vec2 hammersley(std::uint32_t i, std::uint32_t n)
 }
 
 // A half vector around `n` drawn from the GGX distribution of `alpha`.
-glm::vec3 sampleGgx(const glm::vec2& xi, const glm::vec3& n, float alpha)
+glm::vec3 SampleGgx(const glm::vec2& xi, const glm::vec3& n, float alpha)
 {
     const float phi = glm::two_pi<float>() * xi.x;
     const float cosTheta = std::sqrt((1.0f - xi.y) / (1.0f + (alpha * alpha - 1.0f) * xi.y));
@@ -59,9 +61,9 @@ glm::vec3 sampleGgx(const glm::vec2& xi, const glm::vec3& n, float alpha)
 
 } // namespace
 
-SkyParams makeSky(const glm::vec3& displayColor, const glm::vec3& lightDirection)
+SkyParams MakeSky(const glm::vec3& displayColor, const glm::vec3& lightDirection)
 {
-    const glm::vec3 c{srgbToLinear(displayColor.r), srgbToLinear(displayColor.g), srgbToLinear(displayColor.b)};
+    const glm::vec3 c{SrgbToLinear(displayColor.r), SrgbToLinear(displayColor.g), SrgbToLinear(displayColor.b)};
     SkyParams s;
     s.zenith = c * glm::vec3(0.75f, 0.85f, 1.0f);
     s.horizon = glm::mix(c, glm::vec3(1.0f), 0.25f);
@@ -73,107 +75,142 @@ SkyParams makeSky(const glm::vec3& displayColor, const glm::vec3& lightDirection
     return s;
 }
 
-// Keep in step with skyRadiance in sky.hlsl and world.hlsl.
-glm::vec3 skyRadiance(const SkyParams& sky, const glm::vec3& dir)
+// Keep in step with SkyRadiance in sky.hlsl and world.hlsl.
+glm::vec3 SkyRadiance(const SkyParams& sky, const glm::vec3& dir)
 {
     glm::vec3 c;
     if (dir.y >= 0.0f)
+    {
         c = glm::mix(sky.horizon, sky.zenith, std::pow(dir.y, 0.6f));
+    }
     else
+    {
         c = glm::mix(sky.horizon, sky.ground, std::sqrt(std::min(-dir.y * 3.0f, 1.0f)));
+    }
     const float toward = std::max(glm::dot(dir, sky.toSun), 0.0f);
     c += sky.sunColor * (0.02f * std::pow(toward, 8.0f) + 0.06f * std::pow(toward, 64.0f));
     return c;
 }
 
-IrradianceSH skyIrradiance(const SkyParams& sky)
+IrradianceSH SkyIrradiance(const SkyParams& sky)
 {
     // Project the radiance on the SH basis over a latitude-longitude grid.
     IrradianceSH sh{};
-    constexpr int kTheta = 64, kPhi = 128;
-    const float dTheta = glm::pi<float>() / kTheta, dPhi = glm::two_pi<float>() / kPhi;
-    for (int t = 0; t < kTheta; ++t) {
+    constexpr int THETA = 64, PHI = 128;
+    const float dTheta = glm::pi<float>() / THETA, dPhi = glm::two_pi<float>() / PHI;
+    for (int t = 0; t < THETA; ++t)
+    {
         const float theta = (static_cast<float>(t) + 0.5f) * dTheta;
         const float solidAngle = std::sin(theta) * dTheta * dPhi;
-        for (int p = 0; p < kPhi; ++p) {
+        for (int p = 0; p < PHI; ++p)
+        {
             const float phi = (static_cast<float>(p) + 0.5f) * dPhi;
             // y up: theta from +Y.
             const glm::vec3 d{std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)};
-            const glm::vec3 l = skyRadiance(sky, d) * solidAngle;
-            const auto y = shBasis(d);
+            const glm::vec3 l = SkyRadiance(sky, d) * solidAngle;
+            const auto y = ShBasis(d);
             for (int i = 0; i < 9; ++i)
+            {
                 sh[static_cast<std::size_t>(i)] += l * y[static_cast<std::size_t>(i)];
+            }
         }
     }
     // Convolve with the cosine lobe: radiance -> irradiance.
-    constexpr float kBand[3] = {glm::pi<float>(), glm::two_pi<float>() / 3.0f, glm::pi<float>() / 4.0f};
+    constexpr float BAND[3] = {glm::pi<float>(), glm::two_pi<float>() / 3.0f, glm::pi<float>() / 4.0f};
     for (int i = 0; i < 9; ++i)
-        sh[static_cast<std::size_t>(i)] *= kBand[i == 0 ? 0 : (i < 4 ? 1 : 2)];
+    {
+        sh[static_cast<std::size_t>(i)] *= BAND[i == 0 ? 0 : (i < 4 ? 1 : 2)];
+    }
     return sh;
 }
 
-glm::vec3 evalIrradiance(const IrradianceSH& sh, const glm::vec3& n)
+glm::vec3 EvalIrradiance(const IrradianceSH& sh, const glm::vec3& n)
 {
-    const auto y = shBasis(n);
+    const auto y = ShBasis(n);
     glm::vec3 e(0.0f);
     for (int i = 0; i < 9; ++i)
+    {
         e += sh[static_cast<std::size_t>(i)] * y[static_cast<std::size_t>(i)];
+    }
     return glm::max(e, glm::vec3(0.0f));
 }
 
-glm::vec3 cubeTexelDirection(int face, int x, int y, int size)
+glm::vec3 CubeTexelDirection(int face, int x, int y, int size)
 {
     const float u = 2.0f * (static_cast<float>(x) + 0.5f) / static_cast<float>(size) - 1.0f;
     const float v = 2.0f * (static_cast<float>(y) + 0.5f) / static_cast<float>(size) - 1.0f;
     glm::vec3 d;
-    switch (face) {
-    case 0: d = {1.0f, -v, -u}; break;
-    case 1: d = {-1.0f, -v, u}; break;
-    case 2: d = {u, 1.0f, v}; break;
-    case 3: d = {u, -1.0f, -v}; break;
-    case 4: d = {u, -v, 1.0f}; break;
-    default: d = {-u, -v, -1.0f}; break;
+    switch (face)
+    {
+    case 0:
+        d = {1.0f, -v, -u};
+        break;
+    case 1:
+        d = {-1.0f, -v, u};
+        break;
+    case 2:
+        d = {u, 1.0f, v};
+        break;
+    case 3:
+        d = {u, -1.0f, -v};
+        break;
+    case 4:
+        d = {u, -v, 1.0f};
+        break;
+    default:
+        d = {-u, -v, -1.0f};
+        break;
     }
     return glm::normalize(d);
 }
 
-SkyCube prefilterSky(const SkyParams& sky, int size, int levels, int samples)
+SkyCube PrefilterSky(const SkyParams& sky, int size, int levels, int samples)
 {
     SkyCube cube;
     cube.size = size;
     cube.levels = levels;
     cube.texels.resize(static_cast<std::size_t>(levels));
-    for (int level = 0; level < levels; ++level) {
+    for (int level = 0; level < levels; ++level)
+    {
         const int s = std::max(size >> level, 1);
         const float roughness = levels > 1 ? static_cast<float>(level) / static_cast<float>(levels - 1) : 0.0f;
         const float alpha = roughness * roughness;
-        for (int face = 0; face < 6; ++face) {
+        for (int face = 0; face < 6; ++face)
+        {
             auto& out = cube.texels[static_cast<std::size_t>(level)][static_cast<std::size_t>(face)];
             out.resize(static_cast<std::size_t>(s) * static_cast<std::size_t>(s));
             for (int y = 0; y < s; ++y)
-                for (int x = 0; x < s; ++x) {
-                    const glm::vec3 n = cubeTexelDirection(face, x, y, s);
+            {
+                for (int x = 0; x < s; ++x)
+                {
+                    const glm::vec3 n = CubeTexelDirection(face, x, y, s);
                     glm::vec3 sum(0.0f);
                     float weight = 0.0f;
-                    if (level == 0) {
-                        sum = skyRadiance(sky, n);
+                    if (level == 0)
+                    {
+                        sum = SkyRadiance(sky, n);
                         weight = 1.0f;
-                    } else {
+                    }
+                    else
+                    {
                         // N = V = R, as is usual for prefiltered environments.
-                        for (int i = 0; i < samples; ++i) {
-                            const glm::vec3 h = sampleGgx(
-                                hammersley(static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(samples)), n,
+                        for (int i = 0; i < samples; ++i)
+                        {
+                            const glm::vec3 h = SampleGgx(
+                                Hammersley(static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(samples)), n,
                                 alpha);
                             const glm::vec3 l = 2.0f * glm::dot(n, h) * h - n;
                             const float ndl = glm::dot(n, l);
-                            if (ndl > 0.0f) {
-                                sum += skyRadiance(sky, l) * ndl;
+                            if (ndl > 0.0f)
+                            {
+                                sum += SkyRadiance(sky, l) * ndl;
                                 weight += ndl;
                             }
                         }
                     }
                     out[static_cast<std::size_t>(y * s + x)] = glm::vec4(sum / std::max(weight, 1e-6f), 1.0f);
                 }
+            }
         }
     }
     return cube;

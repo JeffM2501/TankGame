@@ -28,19 +28,29 @@
 #include <string_view>
 #include <vector>
 
-namespace tg::script {
+namespace tg::script
+{
 
-enum class NodeKind : std::uint8_t { Event, Hook, Action, Flow, Pure };
-
-enum class NodeSpecial : std::uint8_t {
-    None,
-    VariableGet,  // var.get: setting "variable"; T = its type; a tank input when per-tank
-    VariableSet,  // var.set: likewise
-    HookReturn,   // hook.return: T = the hook's result type
-    CallPrevious, // hook.call_previous: likewise
+enum class NodeKind : std::uint8_t
+{
+    EVENT,
+    HOOK,
+    ACTION,
+    FLOW,
+    PURE_VALUE
 };
 
-struct PinDecl {
+enum class NodeSpecial : std::uint8_t
+{
+    NONE,
+    VARIABLE_GET,  // var.get: setting "variable"; T = its type; a tank input when per-tank
+    VARIABLE_SET,  // var.set: likewise
+    HOOK_RETURN,   // hook.return: T = the hook's result type
+    CALL_PREVIOUS, // hook.call_previous: likewise
+};
+
+struct PinDecl
+{
     std::string name;
     ValueType type;
     std::string description;
@@ -49,19 +59,19 @@ struct PinDecl {
     bool optional = false;            // may be left unset: its zero value (or none)
     std::vector<std::string> options; // a string pin restricted to these values
 
-    PinDecl def(Json value) const
+    PinDecl Def(Json value) const
     {
         PinDecl p = *this;
         p.defaultValue = std::move(value);
         return p;
     }
-    PinDecl opt() const
+    PinDecl Opt() const
     {
         PinDecl p = *this;
         p.optional = true;
         return p;
     }
-    PinDecl oneOf(std::vector<std::string> values) const
+    PinDecl OneOf(std::vector<std::string> values) const
     {
         PinDecl p = *this;
         p.options = std::move(values);
@@ -69,13 +79,14 @@ struct PinDecl {
     }
 };
 
-struct NodeDecl {
+struct NodeDecl
+{
     std::string type;     // "flow.branch"
     std::string category; // "Flow"
     std::string title;    // "Branch"
     std::string description;
-    NodeKind kind = NodeKind::Pure;
-    NodeSpecial special = NodeSpecial::None;
+    NodeKind kind = NodeKind::PURE_VALUE;
+    NodeSpecial special = NodeSpecial::NONE;
     std::vector<PinDecl> inputs;
     std::vector<PinDecl> outputs;
     std::vector<ValueType> wildcardAllowed; // T must be one of these; empty: any non-list type
@@ -83,18 +94,18 @@ struct NodeDecl {
     bool latent = false;                    // continues on a later tick (flow.delay)
 
     // Index of a pin by name, or -1.
-    [[nodiscard]] int inputIndex(std::string_view name) const;
-    [[nodiscard]] int outputIndex(std::string_view name) const;
-    [[nodiscard]] bool hasWildcard() const;
+    [[nodiscard]] int InputIndex(std::string_view name) const;
+    [[nodiscard]] int OutputIndex(std::string_view name) const;
+    [[nodiscard]] bool HasWildcard() const;
 };
 
-[[nodiscard]] const char* kindName(NodeKind kind);
+[[nodiscard]] const char* KindName(NodeKind kind);
 
 // All node types, in a stable order.
-[[nodiscard]] const std::vector<NodeDecl>& nodeRegistry();
-[[nodiscard]] const NodeDecl* findNode(std::string_view type);
+[[nodiscard]] const std::vector<NodeDecl>& NodeRegistry();
+[[nodiscard]] const NodeDecl* FindNode(std::string_view type);
 
 // The registry as JSON (for the editor and documentation).
-[[nodiscard]] Json registryJson();
+[[nodiscard]] Json RegistryJson();
 
 } // namespace tg::script
