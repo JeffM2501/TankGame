@@ -59,6 +59,23 @@ enum class Material : std::uint8_t {
     Lit = 0,
     Grid = 1,  // auto-repeating world-space grid (architecture)
     Unlit = 2, // flat colour (effects)
+    Tiled = 3, // the surface's textures repeated in world space, every gridCellSize metres (map shapes)
+    // A forcefield, unlit and glowing: a hexagon lattice in the mesh's own space
+    // (gridCellSize hexagons per unit), bright where seen edge-on. uvOffset.x is
+    // the time (it shimmers), uvOffset.y > 0 fades it out at the mesh's UV
+    // border (a panel; 0 for closed shapes); teamMask flashes it (0..1).
+    Shield = 4,
+    // An energy beam on a tube along Z (makeBeamTube), unlit and glowing: soft
+    // edges round a hot core, from any side. gridCellSize is its length (m),
+    // uvOffset.x the time, uvOffset.y its style (BeamStyle).
+    Beam = 5,
+};
+
+// What a beam looks like (Material::Beam).
+enum class BeamStyle : std::uint8_t {
+    Laser = 0,      // a white-hot core in a coloured sheath, streaks racing along
+    Designator = 1, // a thin line of marching dashes
+    Repair = 2,     // a wide, wavy stream, strands twisting along it toward the target
 };
 
 using MeshId = std::uint32_t;
@@ -103,6 +120,13 @@ void generateTangents(MeshData& mesh);
 // Generated meshes have UVs (0..1 across each face) and tangents.
 // Unit cube centred on the origin (-0.5..0.5), outward CCW faces.
 MeshData makeCube();
+// An open tube along Z, radius 0.5, from z -0.5 to 0.5, with UVs (u round,
+// v along), in `rings` sections along it (room for a wave). Beams.
+MeshData makeBeamTube(int segments = 12, int rings = 96);
+// A curved panel: the part of the unit sphere (radius 1, centred on the
+// origin) facing +Z, `arcDegrees` wide, from `lowDegrees` to `highDegrees`
+// up; UVs 0..1 across it. Directional shields.
+MeshData makeShieldArc(float arcDegrees, float lowDegrees = -25.0f, float highDegrees = 40.0f);
 // Ramp in the unit cube: bottom at y = -0.5, its top rising from the -Z edge
 // (y = -0.5) to the +Z edge (y = 0.5).
 MeshData makeWedge();
@@ -127,6 +151,8 @@ public:
     // RGBA8 pixels, rows top to bottom; mipmapped. `srgb` for colour images.
     TextureId createTexture(const std::uint8_t* rgba, int width, int height, bool srgb);
     MaterialId createMaterial(const PbrMaterial& material);
+    // Changes a material in place (the editor, as a material is edited).
+    void updateMaterial(MaterialId id, const PbrMaterial& material);
 
     [[nodiscard]] const char* backendName() const;
     // Drawable size in pixels.

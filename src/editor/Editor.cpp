@@ -4,6 +4,7 @@
 #include "core/Paths.h"
 #include "core/Version.h"
 #include "edit/EntityFields.h"
+#include "sim/Defs.h"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -90,6 +91,16 @@ bool Editor::init(SDL_Window* window, const EditorOptions& options, std::shared_
     if (!m_renderer.init(window, shaderDir, error))
         return false;
     m_renderer.skyColor = {0.42f, 0.52f, 0.62f};
+    // How pickups and flags look, as the game draws them (without the defs: boxes).
+    {
+        std::string why;
+        if (const auto defs = sim::loadDefs(m_dataDir, &why))
+            m_visuals = defs->visuals;
+        else
+            TG_WARN("defs: {} (pickups and flags are drawn as boxes)", why);
+        reloadTextures();
+        loadMaterials();
+    }
 
     // Dear ImGui, docking on, its layout kept in the user's settings folder.
     IMGUI_CHECKVERSION();
@@ -252,6 +263,7 @@ bool Editor::frame(double dt)
     drawProblems();
     drawLog();
     drawPlayTestPanel();
+    drawMaterialsPanel();
     drawDebugPanel();
     drawViewport();
     drawMakePrefabPopup();
@@ -288,6 +300,7 @@ void Editor::drawDockSpace()
         ImGui::DockBuilderDockWindow("Entities", left);
         ImGui::DockBuilderDockWindow("Add", leftBottom);
         ImGui::DockBuilderDockWindow("Inspector", right);
+        ImGui::DockBuilderDockWindow("Materials", right);
         ImGui::DockBuilderDockWindow("Problems", bottom);
         ImGui::DockBuilderDockWindow("Log", bottom);
         ImGui::DockBuilderDockWindow("Play-test", bottom);
@@ -338,8 +351,10 @@ void Editor::drawMenuBar()
         ImGui::Separator();
         if (ImGui::MenuItem("Back to the map", nullptr, false, !m_parked.empty()))
             backToMap();
-        if (ImGui::MenuItem("Reload prefabs and models", "Ctrl+R"))
+        if (ImGui::MenuItem("Reload prefabs, models and textures", "Ctrl+R")) {
             reloadAssets();
+            reloadTextures();
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Quit"))
             requestQuit();
@@ -380,8 +395,11 @@ void Editor::drawMenuBar()
         if (ImGui::MenuItem("Whole map", "H"))
             frameMap();
         ImGui::Separator();
-        if (ImGui::MenuItem("Reset layout"))
+        ImGui::MenuItem("Materials", nullptr, &m_showMaterials);
+        if (ImGui::MenuItem("Reset layout")) {
             m_resetLayout = true;
+            m_showMaterials = true;
+        }
         ImGui::EndMenu();
     }
     // The document and where it stands, on the right.
@@ -421,6 +439,7 @@ void Editor::handleShortcuts()
             selectAll();
         } else if (pressed(ImGuiKey_R)) {
             reloadAssets();
+            reloadTextures();
         }
         return;
     }
@@ -709,6 +728,8 @@ bool Editor::confirmDiscard()
 
 void Editor::requestQuit()
 {
+    if (!confirmDiscardMaterials())
+        return;
     // Each prefab being edited, then the maps under it.
     while (true) {
         if (!confirmDiscard())

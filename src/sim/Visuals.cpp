@@ -32,9 +32,12 @@ std::vector<std::string> TankVisuals::modelNames() const
     std::set<std::string> names;
     for (const auto& [id, c] : chassis)
         names.insert(c.hull);
-    for (const auto* parts : {&weapons, &accessories})
+    for (const auto* parts : {&weapons, &accessories, &pickups, &projectiles})
         for (const auto& [id, p] : *parts)
             names.insert(p.model);
+    for (const PartVisual* p : {&drone, &flag, &marker})
+        if (!p->model.empty())
+            names.insert(p->model);
     return {names.begin(), names.end()};
 }
 
@@ -62,12 +65,12 @@ TankLook assembleTank(const TankVisuals& visuals, const Loadout& loadout)
     look.chassis = &hull;
 
     std::set<std::string> taken;
-    auto place = [&](const PartVisual& part, const std::string& mount) {
+    auto place = [&](const std::string& item, const PartVisual& part, const std::string& mount) {
         const auto point = hull.points.find(mount);
         const auto def = visuals.mounts.find(mount);
         if (point == hull.points.end() || def == visuals.mounts.end() || !taken.insert(mount).second)
             return false;
-        TankPart p{part.model, mount, def->second.node, point->second, part.scale * def->second.scale};
+        TankPart p{part.model, mount, def->second.node, point->second, part.scale * def->second.scale, item, &part};
         if (p.node == MountNode::Turret)
             p.offset -= hull.turretPivot;
         else if (p.node == MountNode::Barrel)
@@ -77,7 +80,7 @@ TankLook assembleTank(const TankVisuals& visuals, const Loadout& loadout)
     };
     auto weapon = [&](const std::string& id, const char* mount) {
         const auto it = visuals.weapons.find(id);
-        return !id.empty() && it != visuals.weapons.end() && place(it->second, mount);
+        return !id.empty() && it != visuals.weapons.end() && place(id, it->second, mount);
     };
     look.hideBarrel = weapon(loadout.main, "main");
     weapon(loadout.alt, "alt");
@@ -90,7 +93,7 @@ TankLook assembleTank(const TankVisuals& visuals, const Loadout& loadout)
         if (it == visuals.accessories.end())
             continue;
         for (const std::string& mount : it->second.mounts)
-            if (place(it->second, mount))
+            if (place(id, it->second, mount))
                 break;
     }
     return look;

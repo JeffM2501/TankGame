@@ -15,7 +15,7 @@
 // homing: turn rate in deg/s. lock: "designated" (marked targets only) or
 //   "any" (marked targets first, else the enemy nearest the crosshair).
 // explodeOnExpire: grenades and mortar shells burst at the end of their fuse.
-// color: placeholder visual for shots and beams.
+// color: beams, lights, and shots without a model (visuals.json "projectiles").
 {
   "weapons": {
     "blaster": {
@@ -59,7 +59,7 @@
       "slots": { "light": "alt", "medium": "alt", "heavy": "alt" },
       "chargeCost": 1, "specialAmmo": 0, "cooldown": 0.5,
       "damage": 0, "range": 300, "designate": 6,
-      "color": [0.3, 1.0, 0.3]
+      "color": [0.3, 0.6, 1.0]
     },
     "shotgun": {
       "name": "Shotgun", "type": "projectile",
@@ -89,7 +89,7 @@
       "slots": { "medium": "alt", "heavy": "alt" },
       "chargeCost": 25, "specialAmmo": 0, "cooldown": 1.0,
       "damage": 0, "heal": 25, "range": 60,
-      "color": [0.3, 0.6, 1.0]
+      "color": [0.3, 1.0, 0.45]
     },
     "repairfield": {
       "name": "Repair Field", "type": "area",

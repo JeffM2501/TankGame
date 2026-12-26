@@ -210,7 +210,7 @@ int main(int argc, char** argv)
                    "       server [--port N] [--workers N] [--config FILE]   (rooms from a config file; see game/RoomManager.h)\n"
                    "       server [--port N] [--room-name NAME] [--lobby-map NAME|FILE] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]\n"
                    "              [--score-limit N] [--time-limit MINUTES]   (0 = no limit)\n"
-                   "              [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill easy|normal|hard] [--ticks N]\n"
+                   "              [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill training|easy|normal|hard] [--ticks N]\n"
                    "              [--script NAME|FILE]...   (room rules layered over the mode's and map's scripts)\n"
                    "              [--content-rate KB/S]   (map downloads, per client; default 256)\n"
                    "              [--max-per-address N]   (connections from one IP address; default 8)\n"

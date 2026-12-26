@@ -155,6 +155,56 @@ MeshData makeSphere(int segments, int rings)
     return m;
 }
 
+MeshData makeBeamTube(int segments, int rings)
+{
+    MeshData m;
+    rings = std::max(rings, 1);
+    for (int s = 0; s <= segments; ++s) {
+        const float u = static_cast<float>(s) / static_cast<float>(segments);
+        const float a = u * glm::two_pi<float>();
+        const glm::vec3 n{std::cos(a), std::sin(a), 0.0f};
+        for (int r = 0; r <= rings; ++r) {
+            const float v = static_cast<float>(r) / static_cast<float>(rings);
+            m.vertices.push_back({n * 0.5f + glm::vec3(0, 0, v - 0.5f), n, {u, v}});
+        }
+    }
+    const auto column = static_cast<std::uint32_t>(rings + 1);
+    for (int s = 0; s < segments; ++s)
+        for (int r = 0; r < rings; ++r) {
+            const std::uint32_t a = static_cast<std::uint32_t>(s) * column + static_cast<std::uint32_t>(r);
+            const std::uint32_t b = a + column;
+            m.indices.insert(m.indices.end(), {a, b, a + 1, a + 1, b, b + 1});
+        }
+    generateTangents(m);
+    return m;
+}
+
+MeshData makeShieldArc(float arcDegrees, float lowDegrees, float highDegrees)
+{
+    MeshData m;
+    const int columns = std::max(8, static_cast<int>(arcDegrees / 4.0f));
+    const int rows = std::max(6, static_cast<int>((highDegrees - lowDegrees) / 4.0f));
+    for (int r = 0; r <= rows; ++r) {
+        const float v = static_cast<float>(r) / static_cast<float>(rows);
+        const float pitch = glm::radians(glm::mix(highDegrees, lowDegrees, v));
+        for (int c = 0; c <= columns; ++c) {
+            const float u = static_cast<float>(c) / static_cast<float>(columns);
+            const float yaw = glm::radians((u - 0.5f) * arcDegrees);
+            const glm::vec3 n{std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+            m.vertices.push_back({n, n, {u, v}});
+        }
+    }
+    const auto row = static_cast<std::uint32_t>(columns + 1);
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < columns; ++c) {
+            const std::uint32_t a = static_cast<std::uint32_t>(r) * row + static_cast<std::uint32_t>(c);
+            const std::uint32_t b = a + row;
+            m.indices.insert(m.indices.end(), {a, b, a + 1, a + 1, b, b + 1});
+        }
+    generateTangents(m);
+    return m;
+}
+
 MeshData makeCube()
 {
     MeshData m;
@@ -748,6 +798,12 @@ MaterialId Renderer::createMaterial(const PbrMaterial& material)
     return static_cast<MaterialId>(m_materials.size() - 1);
 }
 
+void Renderer::updateMaterial(MaterialId id, const PbrMaterial& material)
+{
+    if (id != kDefaultMaterial && id < m_materials.size())
+        m_materials[id] = material;
+}
+
 void Renderer::bindMaterial(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, MaterialId id)
 {
     const PbrMaterial& m = m_materials[id < m_materials.size() ? id : kDefaultMaterial];
@@ -1178,7 +1234,7 @@ bool Renderer::render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
         std::vector<CasterSphere> casters;
         for (std::size_t i = 0; i < m_draws.size(); ++i) {
             const DrawItem& d = m_draws[i];
-            if (d.material == Material::Unlit)
+            if (d.material == Material::Unlit || d.material == Material::Shield || d.material == Material::Beam)
                 continue;
             const GpuMesh& mesh = m_meshes[d.mesh];
             const float scale = std::max({glm::length(glm::vec3(d.model[0])), glm::length(glm::vec3(d.model[1])),

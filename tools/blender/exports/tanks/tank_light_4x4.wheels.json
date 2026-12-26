@@ -1,0 +1,18 @@
+[
+  {
+    "node": "wheel_L_0",
+    "radius": 0.503
+  },
+  {
+    "node": "wheel_L_1",
+    "radius": 0.462
+  },
+  {
+    "node": "wheel_R_0",
+    "radius": 0.503
+  },
+  {
+    "node": "wheel_R_1",
+    "radius": 0.462
+  }
+]

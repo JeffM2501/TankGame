@@ -91,14 +91,26 @@ Shapes are:
 - `ramp`, with the same `size`;
 - `cylinder`, with `radius` and `height` in place of `size`.
 
-The `material` sets how a shape looks:
+The `material` sets how a shape looks, and nothing else. The shipped
+materials are:
 
 | Material | Looks |
 |---|---|
-| `wall` | Grey concrete, with a large grid |
-| `box` (the default) | Tan |
+| `wall` | Stone blocks |
+| `box` (the default) | Brick, for cover |
+| `crate` | An explosive crate, one picture across each face: best on crate-sized boxes |
 | `metal` | Blue-grey, for doors and moving parts |
 | `hazard` | Yellow, for lift pads |
+
+The ground is grass.
+
+`data/defs/materials.json` defines them: each material's colour, grid,
+or textures from `data/textures/`. It also sets the ground's look and
+the shooting targets'. A name that isn't listed looks like `box`. The
+editor's Materials panel edits the file (see
+[EDITOR.md](../EDITOR.md#materials)). You can add materials, but
+`data/defs` is part of the game rules, so players need the same file:
+see [WEAPONS.md](WEAPONS.md#releasing-it).
 
 ### A plateau and two ramps
 

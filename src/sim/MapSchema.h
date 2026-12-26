@@ -23,6 +23,7 @@ enum class FieldType {
     Choice,  // one of `choices`
     Prefab,  // a prefab name (data/prefabs/)
     Model,   // a model name (data/models/)
+    Material, // a map material's name (defs/materials.json); an unknown one looks like the fallback
     Keys,    // mover keyframes: [{ "time", "position", "yaw" }, ...]
     Movers,  // ids of triggered movers
 };

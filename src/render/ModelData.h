@@ -30,6 +30,9 @@ struct ImageData {
     std::vector<std::uint8_t> rgba; // width * height * 4, rows top to bottom
 };
 
+// PNG bytes -> RGBA. False (with why) if it isn't a PNG or won't decode.
+bool decodePng(const std::uint8_t* bytes, std::size_t size, ImageData& out, std::string* why);
+
 // glTF's metallic-roughness material. Image indices are into ModelData::images
 // (-1: none). Colour factors are linear, as glTF defines them.
 struct MaterialData {

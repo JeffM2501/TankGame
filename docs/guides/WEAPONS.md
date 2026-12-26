@@ -52,7 +52,10 @@ Add the weapon to `data/defs/weapons.json`, under `"weapons"`. Its key,
 ```
 
 - `name` is what players see.
-- `hitscan` hits at once, along the aim, out to `range` metres.
+- `hitscan` hits at once, along the aim, out to `range` metres. Its
+  beam takes the weapon's `color`, and its look follows what it does:
+  a laser if it does damage, marching dashes if it only marks
+  (`designate`), a wide wavy stream if it only repairs (`heal`).
 - It mounts as the main weapon on medium and heavy tanks, not on the
   light.
 - Each shot costs 45 J and one of its 12 rounds, and it fires at most
@@ -81,6 +84,12 @@ found at once:
 ```
 defs: weapon 'railgun' has no visual (defs/visuals.json)
 ```
+
+A `projectile` weapon can also name a model for its shots, under
+`"projectiles"`, such as `"railgun": { "model": "projectiles/proj_bolt" }`.
+The shot is drawn nose first along its flight. Without one, it shoots
+cubes of its `color`. [MODELS.md](MODELS.md#projectiles-the-drone-the-flag-and-the-marker)
+says how to make one.
 
 ### A preset (optional)
 
@@ -126,7 +135,8 @@ inside your spawn zone, otherwise when you next spawn. Things to watch:
   - shotguns for several pellets;
   - cannons otherwise.
 
-  Shots and beams take `color`. Explosions come from splash.
+  Beams take `color`, as do shots with no model. Explosions come from
+  splash.
 
 ## Every field
 
@@ -141,7 +151,7 @@ inside your spawn zone, otherwise when you next spawn. Things to watch:
 | `cooldown` | all | Required. Seconds between shots |
 | `specialAmmo` | all | Rounds carried; 0 (default) for unlimited |
 | `damage` | all | Damage of a direct hit |
-| `color` | all | Shots, beams and their light, [r, g, b] |
+| `color` | all | Beams, light, and shots with no model, [r, g, b] |
 | `speed` | projectile | Metres per second (default 80) |
 | `lifetime` | projectile | Seconds before it vanishes (default 1.5) |
 | `radius` | projectile | Size of the shot, metres (default 0.15) |

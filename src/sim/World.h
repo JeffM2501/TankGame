@@ -426,6 +426,8 @@ public:
 
     // True if nothing that blocks shots (map boxes, live targets) lies between a and b.
     [[nodiscard]] bool lineOfSight(const glm::vec3& a, const glm::vec3& b) const;
+    // Like lineOfSight, but tells what blocked it (one of the shapes, if more than one).
+    [[nodiscard]] bool lineOfSight(const glm::vec3& a, const glm::vec3& b, CollisionShape* blocker) const;
 
     [[nodiscard]] bool isEnemy(int teamA, std::uint32_t idA, int teamB, std::uint32_t idB) const;
 

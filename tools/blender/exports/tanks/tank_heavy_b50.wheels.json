@@ -1,0 +1,42 @@
+[
+  {
+    "node": "wheel_L_0",
+    "radius": 0.44
+  },
+  {
+    "node": "wheel_L_1",
+    "radius": 0.42
+  },
+  {
+    "node": "wheel_L_2",
+    "radius": 0.42
+  },
+  {
+    "node": "wheel_L_3",
+    "radius": 0.42
+  },
+  {
+    "node": "wheel_L_4",
+    "radius": 0.44
+  },
+  {
+    "node": "wheel_R_0",
+    "radius": 0.44
+  },
+  {
+    "node": "wheel_R_1",
+    "radius": 0.42
+  },
+  {
+    "node": "wheel_R_2",
+    "radius": 0.42
+  },
+  {
+    "node": "wheel_R_3",
+    "radius": 0.42
+  },
+  {
+    "node": "wheel_R_4",
+    "radius": 0.44
+  }
+]

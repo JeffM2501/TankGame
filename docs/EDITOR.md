@@ -24,8 +24,8 @@ from start to finish.
 
 ## The window
 
-Entities and Add are on the left, the inspector on the right, and Problems
-and Log under the viewport. Panels dock anywhere; View > Reset layout puts
+Entities and Add are on the left, the inspector and Materials on the
+right, and Problems and Log under the viewport. Panels dock anywhere; View > Reset layout puts
 them back. The title bar shows the open file, marked `*` while it has
 unsaved changes. New, Open and quitting ask before they drop them.
 
@@ -111,7 +111,37 @@ Make prefab writes the selection to `data/prefabs/<name>.json` and leaves
 one instance of it in its place. Edit prefab, on an instance, opens the
 prefab in place of the map. Save it, then File > Back to the map: every
 instance shows the change. Ctrl+R
-reloads prefabs and models changed outside the editor.
+reloads prefabs, models and textures changed outside the editor.
+
+### Materials
+
+A shape's Material, in the inspector, is picked from the materials in
+`data/defs/materials.json`. The Materials panel, beside the inspector
+(View > Materials), edits that file. The viewport shows each change as
+you make it.
+
+- **The list** shows each material, with its colour, and on the right how
+  many shapes in this map use it. Add, Duplicate, Rename and Delete work
+  on the selected one. `ground` (the ground) and `target` (shooting
+  targets) can't be renamed or deleted, and nor can the fallback.
+  **Fallback** picks what a shape whose material isn't listed looks like.
+- **Rename** can also rename the material on this map's shapes, as one
+  undoable edit. Other maps that use the old name aren't changed: they
+  look like the fallback until you change them too.
+- **Colour, Metallic and Roughness** multiply the textures, or are the
+  whole look without them. **Grid** draws lines every so many metres on a
+  material with no textures.
+- **Textures** come from `data/textures/`. **Texture set** fills all four
+  from files named `<set>_albedo`, `_normal`, `_roughness` and `_metallic`.
+  Each slot can also be picked on its own. **Tile** repeats them in world
+  space every **Tile (m)** metres, which suits walls and floors of any
+  size. **Face** stretches them once across each face, which suits crates.
+  Reload textures (or Ctrl+R) picks up PNGs added or changed since.
+
+Material edits aren't map edits: Ctrl+Z doesn't undo them. **Save** writes
+the file, and **Revert** goes back to it. Quitting asks before it drops
+unsaved changes. `data/defs` is part of the game rules, so players need
+the same file, and the play-test uses the saved file.
 
 ### Saving
 

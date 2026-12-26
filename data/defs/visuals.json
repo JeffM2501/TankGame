@@ -8,7 +8,24 @@
 // straight. "mounts" says which node each rides on: the hull, the turret (it
 // turns with the aim) or the barrel (it also pitches). The main weapon goes on
 // "main" and replaces the hull's own barrel; the alt weapon goes on "alt";
-// each accessory takes the first of its mounts still free.
+// each accessory takes the first of its mounts still free. An accessory with
+// jets lists "exhausts": each nozzle's mouth ("at") and the way its flame
+// points ("dir", default [0, 0, 1], out of the back), in the part model's own
+// space; or, with "mount", from that hull mount point instead (kit space), for
+// jets away from the part. Turbo Boost and Jump Jets fire from them.
+//
+// "pickups" gives each pickup type a model (origin at its bottom centre, front
+// +Z), drawn spinning and bobbing above the pickup; one without is a cube.
+//
+// "projectiles" gives each projectile weapon's shots a model (origin at its
+// centre, nose +Z), turned to face where the shot flies; a weapon without one
+// shoots cubes of its colour. "drone" is the Drone Turret (origin at its
+// bottom centre, front +Z, a "turret" node that turns to aim) and "flag" the
+// capture-the-flag flag (a pole with its origin at its foot, a "cloth" node
+// that sways). Both take team colours; without one they are boxes. "marker"
+// spins over every tank in team modes, in its team's colour (origin at its
+// bottom); without one it is a diamond.
+// tools/blender/make_gameplay_models.py builds these.
 {
   "chassis": {
     "light":  { "hull": "tanks/tank_light_4x4", "scale": 0.85 },
@@ -51,11 +68,35 @@
     "ammorack":        { "part": "accessories/acc_ammo_rack",        "mounts": ["deck", "rear", "turret_back"] },
     "scavenger":       { "part": "accessories/acc_jerry_rack",       "mounts": ["turret_back", "rear", "deck"] },
     "shieldprojector": { "part": "accessories/acc_shield_projector", "mounts": ["turret_top", "turret_back"] },
-    "turbo":           { "part": "accessories/acc_turbo_jumpjets",   "mounts": ["rear", "deck"] },
-    "jumpjets":        { "part": "accessories/acc_turbo_jumpjets",   "mounts": ["rear", "deck"] },
+    "turbo":           { "part": "accessories/acc_turbo_jumpjets",   "mounts": ["rear", "deck"],
+                         "exhausts": [ { "at": [0.34, 0.26, 0.54] }, { "at": [-0.34, 0.26, 0.54] } ] },
+    "jumpjets":        { "part": "accessories/acc_turbo_jumpjets",   "mounts": ["rear", "deck"],
+                         "exhausts": [ { "at": [0.34, 0.26, 0.54], "dir": [0, -1, 0.35] },
+                                       { "at": [-0.34, 0.26, 0.54], "dir": [0, -1, 0.35] },
+                                       { "mount": "front", "at": [0.7, -0.05, 0.3], "dir": [0, -1, -0.2] },
+                                       { "mount": "front", "at": [-0.7, -0.05, 0.3], "dir": [0, -1, -0.2] } ] },
     "sensors":         { "part": "accessories/acc_sensors_radar",    "mounts": ["turret_back", "turret_top"] },
     "zoom":            { "part": "accessories/acc_sensors_radar",    "mounts": ["turret_back", "turret_top"] },
     "jamming":         { "part": "accessories/acc_jamming_aps",      "mounts": ["turret_top", "turret_back"] },
     "droneturret":     { "part": "weapons/turret_droneturret",       "mounts": ["deck", "rear"] }
-  }
+  },
+  "pickups": {
+    "armor": { "model": "pickups/pickup_armor" },
+    "ammo":  { "model": "pickups/pickup_ammo" }
+  },
+  "projectiles": {
+    "blaster":      { "model": "projectiles/proj_bolt" },
+    "cannon":       { "model": "projectiles/proj_shell" },
+    "machinegun":   { "model": "projectiles/proj_bullet" },
+    "chaingun":     { "model": "projectiles/proj_bullet" },
+    "shotgun":      { "model": "projectiles/proj_bullet", "scale": 0.7 },
+    "mortar":       { "model": "projectiles/proj_mortar" },
+    "rockets":      { "model": "projectiles/proj_rocket" },
+    "missiles":     { "model": "projectiles/proj_missile" },
+    "grenade":      { "model": "projectiles/proj_grenade" },
+    "heavygrenade": { "model": "projectiles/proj_grenade", "scale": 1.5 }
+  },
+  "drone": { "model": "objects/drone_turret" },
+  "flag":  { "model": "objects/flag" },
+  "marker": { "model": "objects/team_marker" }
 }

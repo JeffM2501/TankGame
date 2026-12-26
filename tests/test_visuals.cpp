@@ -1,5 +1,6 @@
 // Tank visuals (defs/visuals.json): every chassis, weapon and accessory has a
-// look whose models load; each hull's sidecar has every mount point; a tank
+// look whose models load, as do pickups, projectiles, the drone, the flag and
+// the team marker; each hull's sidecar has every mount point; a tank
 // is assembled from its loadout onto the right mounts; and a server's content
 // manifest carries the kit.
 
@@ -67,6 +68,40 @@ TEST_CASE("Every chassis, weapon and accessory has a visual, and its models load
         CHECK_MESSAGE(v.weapons.contains(id), "weapon " << id);
     for (const auto& [id, a] : defs().accessories)
         CHECK_MESSAGE(v.accessories.contains(id), "accessory " << id);
+    // Both pickup types have a model (they are in the kit, so loaded and sent like the rest).
+    for (const char* type : {"armor", "ammo"}) {
+        CAPTURE(type);
+        REQUIRE(v.pickups.contains(type));
+        const auto names = v.modelNames();
+        CHECK(std::find(names.begin(), names.end(), v.pickups.at(type).model) != names.end());
+    }
+    // So do every projectile weapon's shots, the Drone Turret and the flag.
+    const auto names = v.modelNames();
+    const auto listed = [&](const std::string& model) {
+        return std::find(names.begin(), names.end(), model) != names.end();
+    };
+    for (const auto& [id, w] : defs().weapons)
+        if (w.type == WeaponType::Projectile) {
+            CAPTURE(id);
+            REQUIRE(v.projectiles.contains(id));
+            CHECK(listed(v.projectiles.at(id).model));
+        }
+    REQUIRE_FALSE(v.drone.model.empty());
+    REQUIRE_FALSE(v.flag.model.empty());
+    REQUIRE_FALSE(v.marker.model.empty());
+    CHECK(listed(v.drone.model));
+    CHECK(listed(v.flag.model));
+    CHECK(listed(v.marker.model));
+    // Turbo Boost and Jump Jets say where their nozzles are; jets point down.
+    REQUIRE(v.accessories.at("turbo").exhausts.size() == 2);
+    // Jump jets: two on the booster and two under the nose, all pointing down.
+    const auto& jj = v.accessories.at("jumpjets").exhausts;
+    REQUIRE(jj.size() == 4);
+    CHECK(std::count_if(jj.begin(), jj.end(), [](const PartExhaust& ex) { return ex.mount == "front"; }) == 2);
+    for (const PartExhaust& ex : jj)
+        CHECK(ex.dir.y < -0.5f);
+    for (const PartExhaust& ex : v.accessories.at("turbo").exhausts)
+        CHECK(ex.dir.z > 0.9f); // out of the back (kit space faces -Z)
 
     // Every model the visuals name reads cleanly; hulls have a turret and a barrel to articulate.
     std::set<std::string> hulls;
@@ -86,6 +121,13 @@ TEST_CASE("Every chassis, weapon and accessory has a visual, and its models load
             CHECK(has("turret"));
             CHECK(has("barrel"));
         }
+        // The drone's head turns and the flag's cloth sways: they need those nodes.
+        if (name == v.drone.model)
+            CHECK(std::any_of(model->nodes.begin(), model->nodes.end(),
+                              [](const render::NodeData& n) { return n.name == "turret"; }));
+        if (name == v.flag.model)
+            CHECK(std::any_of(model->nodes.begin(), model->nodes.end(),
+                              [](const render::NodeData& n) { return n.name == "cloth"; }));
     }
 
     // Each hull's sidecar has every mount point, and its turret point is the chassis's pivot.
@@ -114,6 +156,44 @@ TEST_CASE("Every chassis, weapon and accessory has a visual, and its models load
     }
 }
 
+TEST_CASE("Projectile, drone and flag visuals must name real projectile weapons and fit")
+{
+    // A copy of the data loadDefs reads, with visuals.json edited.
+    const auto root = std::filesystem::temp_directory_path() / "tankgame_projectile_visuals";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    for (const char* dir : {"defs", "scripts", "textures"})
+        std::filesystem::copy(dataDir() / dir, root / dir, std::filesystem::copy_options::recursive);
+    std::ifstream in(dataDir() / "defs" / "visuals.json", std::ios::binary);
+    const std::string shipped((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string cannon = "\"cannon\":       { \"model\": \"projectiles/proj_shell\" },";
+    const std::string drone = "\"drone\": { \"model\": \"objects/drone_turret\" }";
+    REQUIRE(shipped.find(cannon) != std::string::npos);
+    REQUIRE(shipped.find(drone) != std::string::npos);
+    const auto tryWith = [&](const std::string& from, const std::string& to) {
+        std::string text = shipped;
+        text.replace(text.find(from), from.size(), to);
+        std::ofstream(root / "defs" / "visuals.json", std::ios::binary) << text;
+        std::string error;
+        const bool loaded = loadDefs(root, &error).has_value();
+        return loaded ? std::string() : error;
+    };
+    CHECK(tryWith(cannon, cannon).empty());
+    CHECK(tryWith(cannon, cannon + " \"laser\": { \"model\": \"projectiles/proj_bolt\" },")
+              .find("doesn't fire projectiles") != std::string::npos);
+    CHECK(tryWith(cannon, cannon + " \"zap\": { \"model\": \"projectiles/proj_bolt\" },")
+              .find("unknown weapon 'zap'") != std::string::npos);
+    CHECK(tryWith(drone, "\"drone\": { \"model\": \"objects/drone_turret\", \"scale\": 0 }")
+              .find("scale must be positive") != std::string::npos);
+    CHECK(tryWith("\"dir\": [0, -1, 0.35]", "\"dir\": [0, 0, 0]").find("exhaust dir must not be zero") !=
+          std::string::npos);
+    CHECK(tryWith("\"mount\": \"front\"", "\"mount\": \"nose\"").find("unknown mount 'nose'") !=
+          std::string::npos);
+    CHECK(tryWith("\"mount\": \"front\"", "\"mount\": \"turret_top\"").find("must be on the hull") !=
+          std::string::npos);
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE("A tank is assembled from its loadout onto the right mounts")
 {
     const TankVisuals& v = defs().visuals;
@@ -134,6 +214,10 @@ TEST_CASE("A tank is assembled from its loadout onto the right mounts")
     REQUIRE(alt);
     CHECK(alt->model == v.weapons.at("rockets").model);
     CHECK(alt->node == MountNode::Turret);
+    // Each part knows what it shows and its visual (jets find their nozzles there).
+    CHECK(main->item == "cannon");
+    CHECK(main->visual == &v.weapons.at("cannon"));
+    CHECK(alt->item == "rockets");
     CHECK(glm::distance(alt->offset + heavy.turretPivot, heavy.points.at("alt")) < 1e-6f);
     CHECK(alt->scale == doctest::Approx(v.mounts.at("alt").scale));
 
@@ -194,4 +278,115 @@ TEST_CASE("A server's content manifest carries the tank kit")
     CHECK_FALSE(game::buildContentPackage(*compiled, "proving_ground", modelDirForMap(file), &error, missing,
                                           dataDir() / "models"));
     CHECK(error.find("no_such_tank") != std::string::npos);
+}
+
+TEST_CASE("Map materials come from defs/materials.json, and the shipped maps name only listed ones")
+{
+    const MapMaterials& m = defs().materials;
+    for (const char* needed : {"ground", "target", "wall", "box", "crate", "metal", "hazard"})
+        CHECK_MESSAGE(m.materials.contains(needed), needed);
+    CHECK(&m.find("no such material") == &m.find(m.fallback));
+    CHECK(m.find("wall").textured());
+    CHECK(m.find("crate").faceMapped);
+
+    // Every texture they name is a PNG that decodes, square and a power of two in size (it tiles and mipmaps).
+    for (const auto& [name, def] : m.materials)
+        for (const std::string* texture : {&def.albedo, &def.normal, &def.roughnessMap, &def.metallicMap}) {
+            if (texture->empty())
+                continue;
+            INFO(name, ": ", *texture);
+            std::ifstream in(dataDir() / "textures" / (*texture + ".png"), std::ios::binary);
+            const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
+            render::ImageData image;
+            std::string why;
+            REQUIRE_MESSAGE(render::decodePng(bytes.data(), bytes.size(), image, &why), why);
+            CHECK(image.width == image.height);
+            CHECK((image.width & (image.width - 1)) == 0);
+        }
+
+    // What the editor saves reads back the same.
+    {
+        std::string current;
+        const MapMaterials again =
+            parseMapMaterials(Json::parse(writeMapMaterials(m), nullptr, true, true), dataDir(), current);
+        CHECK(again.fallback == m.fallback);
+        REQUIRE(again.materials.size() == m.materials.size());
+        for (const auto& [name, a] : m.materials) {
+            INFO(name);
+            REQUIRE(again.materials.contains(name));
+            const MapMaterialDef& b = again.materials.at(name);
+            CHECK(a.color == b.color);
+            CHECK(a.metallic == b.metallic);
+            CHECK(a.roughness == b.roughness);
+            CHECK(a.albedo == b.albedo);
+            CHECK(a.normal == b.normal);
+            CHECK(a.roughnessMap == b.roughnessMap);
+            CHECK(a.metallicMap == b.metallicMap);
+            CHECK(a.faceMapped == b.faceMapped);
+            if (!a.faceMapped && a.textured())
+                CHECK(a.tile == b.tile);
+            if (!a.textured())
+                CHECK(a.grid == b.grid);
+        }
+    }
+
+    // Every shape in the shipped maps and prefabs names a listed material.
+    for (const char* folder : {"maps", "prefabs"})
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(dataDir() / folder)) {
+            if (entry.path().extension() != ".json")
+                continue;
+            std::string error;
+            const auto json = loadJsonFile(entry.path(), &error);
+            REQUIRE_MESSAGE(json, error);
+            if (!json->contains("entities"))
+                continue;
+            for (const Json& e : json->at("entities"))
+                if (e.contains("shape") && e["shape"].contains("material")) {
+                    const std::string material = e["shape"]["material"].get<std::string>();
+                    INFO(entry.path().filename().string(), ": ", material);
+                    CHECK(m.materials.contains(material));
+                }
+        }
+
+    // Textures, tiled or across each face; and what is refused.
+    const auto dir = std::filesystem::temp_directory_path() / "tg_materials_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "textures");
+    { std::ofstream(dir / "textures" / "brick.png", std::ios::binary) << "not read here"; }
+    const auto parse = [&](const char* text) {
+        std::string current;
+        return parseMapMaterials(Json::parse(text), dir, current);
+    };
+    const MapMaterials ok = parse(R"({"fallback": "box", "materials": {
+        "ground": {"color": [0.5, 0.5, 0.5], "grid": 4},
+        "target": {},
+        "box":    {"textures": {"albedo": "brick", "tile": 3}, "roughness": 0.5},
+        "crate":  {"textures": {"albedo": "brick", "normal": "brick", "mapping": "face"}}}})");
+    CHECK(ok.find("box").textured());
+    CHECK_FALSE(ok.find("box").faceMapped);
+    CHECK(ok.find("box").tile == doctest::Approx(3.0f));
+    CHECK(ok.find("box").roughness == doctest::Approx(0.5f));
+    CHECK(ok.find("crate").faceMapped);
+    CHECK(ok.find("crate").normal == "brick");
+    CHECK_FALSE(ok.find("ground").textured());
+    CHECK(ok.find("ground").color.x == doctest::Approx(0.5f));
+    const auto refused = [&](const char* text, const char* why) {
+        CAPTURE(text);
+        std::string message;
+        try {
+            parse(text);
+        } catch (const std::exception& e) {
+            message = e.what();
+        }
+        CHECK_MESSAGE(message.find(why) != std::string::npos, message);
+    };
+    refused(R"({"fallback": "box", "materials": {"box": {}, "target": {}}})", "no material 'ground'");
+    refused(R"({"fallback": "box", "materials": {"ground": {}, "target": {}}})", "no material 'box'");
+    refused(R"({"fallback": "box", "materials": {"ground": {}, "target": {}, "box": {"textures": {"albedo": "nope"}}}})",
+            "no texture 'nope'");
+    refused(R"({"fallback": "box", "materials": {"ground": {}, "target": {}, "box": {"textures": {"albedo": "brick", "mapping": "wrap"}}}})",
+            "mapping must be tile or face");
+    refused(R"({"fallback": "box", "materials": {"ground": {}, "target": {}, "box": {"color": [1, 0]}}})", "color must be");
+    refused(R"({"fallback": "box", "materials": {"ground": {}, "target": {}, "box": {"roughness": 2}}})", "roughness");
+    std::filesystem::remove_all(dir);
 }

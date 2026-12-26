@@ -196,7 +196,7 @@ struct CreateRoom {
     std::int32_t scoreLimit = -1; // -1: the mode's default; 0 = none
     float timeLimit = -1.0f;      // seconds; -1: the mode's default; 0 = none
     std::uint8_t bots = 0;
-    std::uint8_t botSkill = 1;    // game::BotSkill: easy, normal, hard
+    std::uint8_t botSkill = 1;    // game::BotSkill: easy, normal, hard (training is for local servers)
     std::vector<std::string> scripts;
 
     bool operator==(const CreateRoom&) const = default;

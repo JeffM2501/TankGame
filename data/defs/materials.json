@@ -1,0 +1,43 @@
+// How map shapes look (sim/MapMaterials.h). A shape's "material" names one of
+// these; a name that isn't here looks like the "fallback". "ground" is the
+// ground and "target" is what shooting targets look like. Materials only
+// change how things are drawn. The editor's Materials panel edits this file.
+//
+//   "color":     [r, g, b], a display (sRGB) colour, 0-1; it multiplies the
+//                albedo texture (default white)
+//   "grid":      metres between grid lines, drawn without textures (0: none)
+//   "metallic", "roughness": 0-1 (defaults 0 and 1); they multiply the
+//                metallic and roughness textures
+//   "textures":  { "albedo", "normal", "roughness", "metallic": names under
+//                data/textures without ".png" (each optional);
+//                "mapping": "tile" (default: repeats every "tile" metres, in
+//                world space, so any size of shape looks right) or "face"
+//                (stretches once across each face of the shape) }
+//
+{
+  "fallback": "box",
+  "materials": {
+    "box": { "textures": {
+      "albedo": "wall_brick_albedo", "normal": "wall_brick_normal",
+      "roughness": "wall_brick_roughness", "metallic": "wall_brick_metallic",
+      "tile": 3 } },
+    "crate": { "textures": {
+      "albedo": "box_explosive_albedo", "normal": "box_explosive_normal",
+      "roughness": "box_explosive_roughness", "metallic": "box_explosive_metallic",
+      "mapping": "face" } },
+    "ground": { "textures": {
+      "albedo": "ground_grass_albedo", "normal": "ground_grass_normal",
+      "roughness": "ground_grass_roughness", "metallic": "ground_grass_metallic",
+      "tile": 6 } },
+    "hazard": { "color": [0.85, 0.66, 0.14], "grid": 1 },
+    "metal": { "color": [0.4, 0.46, 0.53], "grid": 1 },
+    "target": { "textures": {
+      "albedo": "box_explosive_albedo", "normal": "box_explosive_normal",
+      "roughness": "box_explosive_roughness", "metallic": "box_explosive_metallic",
+      "mapping": "face" } },
+    "wall": { "textures": {
+      "albedo": "wall_stone_albedo", "normal": "wall_stone_normal",
+      "roughness": "wall_stone_roughness", "metallic": "wall_stone_metallic",
+      "tile": 4 } }
+  }
+}

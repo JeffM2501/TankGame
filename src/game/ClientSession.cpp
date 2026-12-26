@@ -474,6 +474,18 @@ ClientView ClientSession::view(float alpha) const
         }
         return position;
     };
+    // The same, with its velocity then (lobbed shots tip over as they fall), so
+    // it can be drawn facing where it flies.
+    auto placed = [&](const sim::Projectile& p, std::uint64_t tick, double at) -> std::optional<sim::Projectile> {
+        const auto position = place(p, tick, at);
+        if (!position)
+            return std::nullopt;
+        sim::Projectile q = p;
+        q.position = *position;
+        if (p.weapon && p.weapon->gravity > 0.0f)
+            q.velocity.y -= gravity * p.weapon->gravity * static_cast<float>((at - static_cast<double>(tick)) * tickSeconds);
+        return q;
+    };
 
     // Our own projectiles live on the predicted timeline, like our tank, so they
     // leave the muzzle as drawn instead of trailing ~100 ms behind it. The
@@ -487,11 +499,8 @@ ClientView ClientSession::view(float alpha) const
         for (const sim::Projectile& p : newest.projectiles) {
             if (p.owner != me)
                 continue;
-            if (const auto position = place(p, newest.tick, predictedTick)) {
-                sim::Projectile q = p;
-                q.position = *position;
-                v.projectiles.push_back(q);
-            }
+            if (const auto q = placed(p, newest.tick, predictedTick))
+                v.projectiles.push_back(*q);
         }
     }
 
@@ -503,8 +512,9 @@ ClientView ClientSession::view(float alpha) const
         sim::Projectile p = pb;
         if (const sim::Projectile* pa = a->findProjectile(pb.id)) {
             p.position = glm::mix(pa->position, pb.position, std::clamp(t, 0.0f, 1.0f));
-        } else if (const auto position = place(pb, b->tick, rt)) {
-            p.position = *position;
+            p.velocity = glm::mix(pa->velocity, pb.velocity, std::clamp(t, 0.0f, 1.0f));
+        } else if (const auto q = placed(pb, b->tick, rt)) {
+            p = *q;
         } else {
             continue;
         }

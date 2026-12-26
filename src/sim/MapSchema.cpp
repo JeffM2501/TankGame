@@ -56,6 +56,13 @@ FieldSpec text(std::string key, std::string label, Json fallback, std::string he
     return f;
 }
 
+FieldSpec material(std::string key, std::string label, Json fallback, std::string help)
+{
+    FieldSpec f = text(std::move(key), std::move(label), std::move(fallback), std::move(help));
+    f.type = FieldType::Material;
+    return f;
+}
+
 FieldSpec choice(std::string key, std::string label, std::vector<std::string> choices, std::string fallback,
                  std::string help = {})
 {
@@ -108,7 +115,8 @@ std::vector<ComponentSpec> buildSchema()
                                         {"box", "ramp"})),
                      required(whenShape(number("radius", "Radius", 0, kMax / 2, 2, {}, true), {"cylinder"})),
                      required(whenShape(number("height", "Height", 0, kMax, 2, {}, true), {"cylinder"})),
-                     text("material", "Material", "box", "wall, metal, hazard, box... (its colour and impact effects)"),
+                     material("material", "Material", "box",
+                              "How it looks: a material from data/defs/materials.json (the editor's Materials panel)"),
                  },
                  {},
                  {}});
@@ -275,6 +283,7 @@ std::string checkValue(const FieldSpec& field, const Json& value)
         return {};
     }
     case FieldType::Text:
+    case FieldType::Material:
         if (!value.is_string())
             return "must be text";
         if (static_cast<double>(value.get_ref<const std::string&>().size()) > field.max)

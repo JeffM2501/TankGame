@@ -15,8 +15,8 @@ rem Close the server console (or press Ctrl+C in it) to stop the server.
 setlocal
 cd /d "%~dp0"
 
-set "MODE=ctf"
-set "BOTS=7"
+set "MODE=ffa"
+set "BOTS=2"
 set "MAP=twin_bases"
 set "CONFIG=Release"
 if not "%~1"=="" set "MODE=%~1"

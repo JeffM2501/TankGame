@@ -1589,11 +1589,19 @@ void World::stepProjectiles(float dt)
 
 bool World::lineOfSight(const glm::vec3& a, const glm::vec3& b) const
 {
+    return lineOfSight(a, b, nullptr);
+}
+
+bool World::lineOfSight(const glm::vec3& a, const glm::vec3& b, CollisionShape* blocker) const
+{
     bool clear = true;
     forEachBlockerAlong(a, b, 0.0f, [&](const CollisionShape& shape) {
         if (clear)
-            if (const auto h = sweepSphereShape(a, b, 0.0f, shape); h && h->t < 0.98f)
+            if (const auto h = sweepSphereShape(a, b, 0.0f, shape); h && h->t < 0.98f) {
                 clear = false;
+                if (blocker)
+                    *blocker = shape;
+            }
     });
     return clear;
 }

@@ -56,8 +56,9 @@ struct CameraPose {
 // in when a wall is in the way. Shared so the server's sight checks match it.
 CameraPose thirdPersonCamera(const World& world, const Tank& tank);
 
-// The points on a tank that count for line of sight: the hitbox centre, the
-// top, and the middle of each side.
+// The points on a tank that count for line of sight: the hitbox centre and
+// top, the middle of each side, its eight corners (inset a little), the
+// turret pivot and the barrel's tip. Seeing any one of them sees the tank.
 std::vector<glm::vec3> sightPoints(const Tank& tank);
 
 // True if a listener at `listener` hears a shot fired at `shot`.

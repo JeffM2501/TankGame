@@ -70,7 +70,8 @@ bool readPrimitive(const cgltf_primitive& prim, MeshData& out, std::string* erro
     return true;
 }
 
-// PNG bytes -> RGBA. False (with why) if it isn't a PNG or won't decode.
+} // namespace
+
 bool decodePng(const std::uint8_t* bytes, std::size_t size, ImageData& out, std::string* why)
 {
     static constexpr std::uint8_t kSignature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
@@ -99,6 +100,8 @@ bool decodePng(const std::uint8_t* bytes, std::size_t size, ImageData& out, std:
     SDL_DestroySurface(rgba);
     return true;
 }
+
+namespace {
 
 // `dir`: where outside image files are found; empty (downloaded content) refuses them.
 void readImages(const cgltf_data* data, const std::filesystem::path& dir, bool allowFiles, ModelData& model)

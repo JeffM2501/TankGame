@@ -40,7 +40,10 @@ const BotSkillParams& skillParams(BotSkill skill)
     static const BotSkillParams kEasy{1.0f, 1.6f, 0.10f, 0.20f, 0.8f, 1.4f, 45.0f};
     static const BotSkillParams kNormal{0.6f, 2.6f, 0.06f, 0.14f, 1.2f, 0.9f, 55.0f};
     static const BotSkillParams kHard{0.3f, 4.5f, 0.03f, 0.10f, 2.0f, 0.4f, 70.0f};
+    static const BotSkillParams kTraining{1.8f, 0.9f, 0.20f, 0.28f, 0.5f, 2.4f, 32.0f};
     switch (skill) {
+    case BotSkill::Training:
+        return kTraining;
     case BotSkill::Easy:
         return kEasy;
     case BotSkill::Hard:
@@ -83,6 +86,8 @@ float horizontalDistance(const glm::vec3& a, const glm::vec3& b)
 
 std::optional<BotSkill> parseBotSkill(std::string_view text)
 {
+    if (text == "training")
+        return BotSkill::Training;
     if (text == "easy")
         return BotSkill::Easy;
     if (text == "normal")
@@ -95,6 +100,8 @@ std::optional<BotSkill> parseBotSkill(std::string_view text)
 const char* botSkillName(BotSkill skill)
 {
     switch (skill) {
+    case BotSkill::Training:
+        return "training";
     case BotSkill::Easy:
         return "easy";
     case BotSkill::Hard:

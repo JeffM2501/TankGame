@@ -603,10 +603,14 @@ void Editor::inspectComponent(std::size_t index, const sim::ComponentSpec& spec)
         }
         case sim::FieldType::Choice:
         case sim::FieldType::Model:
+        case sim::FieldType::Material:
         case sim::FieldType::Prefab: {
-            const std::vector<std::string>& options = f.type == sim::FieldType::Choice  ? f.choices
-                                                      : f.type == sim::FieldType::Model ? m_modelNames
-                                                                                        : m_prefabNames;
+            const std::vector<std::string> materials = f.type == sim::FieldType::Material ? materialNames()
+                                                                                          : std::vector<std::string>();
+            const std::vector<std::string>& options = f.type == sim::FieldType::Choice     ? f.choices
+                                                      : f.type == sim::FieldType::Model    ? m_modelNames
+                                                      : f.type == sim::FieldType::Material ? materials
+                                                                                           : m_prefabNames;
             std::string chosen;
             if (combo("##v", text(value), options, &chosen))
                 set(edit::DocJson(chosen), 0);
@@ -807,12 +811,12 @@ void Editor::drawPlayTestPanel()
         row("Bots");
         ImGui::SliderInt("##bots", &m_playSettings.bots, 0, 15);
         row("Bot skill");
-        static const char* const kSkills[] = {"easy", "normal", "hard"};
-        int skill = 1;
-        for (int i = 0; i < 3; ++i)
+        static const char* const kSkills[] = {"training", "easy", "normal", "hard"};
+        int skill = 2;
+        for (int i = 0; i < 4; ++i)
             if (m_playSettings.botSkill == kSkills[i])
                 skill = i;
-        if (ImGui::Combo("##skill", &skill, kSkills, 3))
+        if (ImGui::Combo("##skill", &skill, kSkills, 4))
             m_playSettings.botSkill = kSkills[skill];
         row("Your name", "Blank: your user name.");
         if (const auto name = textField("##name", m_playSettings.playerName, 31))

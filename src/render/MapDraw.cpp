@@ -1,20 +1,129 @@
 #include "render/MapDraw.h"
 
+#include "render/ModelData.h"
+
 #include <glm/ext/matrix_transform.hpp>
+
+#include <fstream>
+#include <optional>
+#include <iterator>
 
 namespace tg::render {
 
-glm::vec4 materialColor(const std::string& material)
+namespace {
+
+// A PNG from data/textures, or nothing (with why).
+std::optional<ImageData> loadTextureImage(const std::filesystem::path& dataDir, const std::string& name, std::string* why)
 {
-    if (material == "wall")
-        return {0.58f, 0.58f, 0.62f, 1.0f};
-    if (material == "target")
-        return {0.80f, 0.24f, 0.18f, 1.0f};
-    if (material == "metal") // doors and moving parts
-        return {0.40f, 0.46f, 0.53f, 1.0f};
-    if (material == "hazard") // lift pads
-        return {0.85f, 0.66f, 0.14f, 1.0f};
-    return {0.66f, 0.55f, 0.40f, 1.0f};
+    std::ifstream in(dataDir / "textures" / (name + ".png"), std::ios::binary);
+    const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (bytes.empty()) {
+        *why = "cannot read it";
+        return std::nullopt;
+    }
+    ImageData image;
+    if (!decodePng(bytes.data(), bytes.size(), image, why))
+        return std::nullopt;
+    return image;
+}
+
+} // namespace
+
+void MapLooks::create(Renderer& renderer, const sim::MapMaterials& materials, const std::filesystem::path& dataDir,
+                      std::vector<std::string>* warnings)
+{
+    m_looks.clear();
+    m_fallback = materials.fallback;
+    // Images read this time (each file once), for textures not uploaded yet.
+    std::map<std::string, std::optional<ImageData>> images;
+    const auto image = [&](const std::string& material, const std::string& name) -> const ImageData* {
+        if (name.empty())
+            return nullptr;
+        auto it = images.find(name);
+        if (it == images.end()) {
+            std::string why;
+            it = images.emplace(name, loadTextureImage(dataDir, name, &why)).first;
+            if (!it->second && warnings)
+                warnings->push_back("material '" + material + "': texture '" + name + "': " + why);
+        }
+        return it->second ? &*it->second : nullptr;
+    };
+    // A texture by key, made (once) by `make`, which returns its image or nothing.
+    const auto texture = [&](const std::string& key, bool srgb, const auto& make) {
+        if (const auto it = m_textures.find(key); it != m_textures.end())
+            return it->second;
+        TextureId id = kInvalidTexture;
+        if (const std::optional<ImageData> img = make())
+            id = renderer.createTexture(img->rgba.data(), img->width, img->height, srgb);
+        m_textures.emplace(key, id);
+        return id;
+    };
+    const auto single = [&](const std::string& material, const std::string& name) {
+        return [&, name]() -> std::optional<ImageData> {
+            const ImageData* img = image(material, name);
+            return img ? std::optional<ImageData>(*img) : std::nullopt;
+        };
+    };
+    for (const auto& [name, def] : materials.materials) {
+        ShapeLook look;
+        look.color = glm::vec4(def.color, 1.0f);
+        PbrMaterial pbr;
+        pbr.metallic = def.metallic;
+        pbr.roughness = def.roughness;
+        if (def.textured()) {
+            if (!def.albedo.empty())
+                pbr.baseColorTexture = texture("albedo:" + def.albedo, true, single(name, def.albedo));
+            if (!def.normal.empty())
+                pbr.normalTexture = texture("normal:" + def.normal, false, single(name, def.normal));
+            // Roughness (its red) and metallic (its red) into one image: G roughness, B metallic.
+            if (!def.roughnessMap.empty() || !def.metallicMap.empty())
+                pbr.metallicRoughnessTexture =
+                    texture("mr:" + def.roughnessMap + "+" + def.metallicMap, false, [&]() -> std::optional<ImageData> {
+                        const ImageData* rough = image(name, def.roughnessMap);
+                        const ImageData* metal = image(name, def.metallicMap);
+                        if (rough && metal && (rough->width != metal->width || rough->height != metal->height)) {
+                            if (warnings)
+                                warnings->push_back("material '" + name +
+                                                    "': its roughness and metallic textures differ in size; "
+                                                    "the metallic one is left out");
+                            metal = nullptr;
+                        }
+                        const ImageData* size = rough ? rough : metal;
+                        if (!size)
+                            return std::nullopt;
+                        ImageData mr;
+                        mr.width = size->width;
+                        mr.height = size->height;
+                        mr.rgba.assign(size->rgba.size(), 255);
+                        for (std::size_t p = 0; p < mr.rgba.size(); p += 4) {
+                            mr.rgba[p + 1] = rough ? rough->rgba[p] : 255;
+                            mr.rgba[p + 2] = metal ? metal->rgba[p] : 255;
+                        }
+                        return mr;
+                    });
+            look.shading = def.faceMapped ? Material::Lit : Material::Tiled;
+            look.cell = def.tile;
+        } else {
+            look.shading = def.grid > 0.0f ? Material::Grid : Material::Lit;
+            look.cell = def.grid;
+        }
+        if (const auto it = m_surfaces.find(name); it != m_surfaces.end()) {
+            renderer.updateMaterial(it->second, pbr);
+            look.surface = it->second;
+        } else {
+            look.surface = renderer.createMaterial(pbr);
+            m_surfaces.emplace(name, look.surface);
+        }
+        m_looks.emplace(name, look);
+    }
+}
+
+const ShapeLook& MapLooks::look(const std::string& material) const
+{
+    if (const auto it = m_looks.find(material); it != m_looks.end())
+        return it->second;
+    const auto it = m_looks.find(m_fallback);
+    return it != m_looks.end() ? it->second : m_plain;
 }
 
 glm::vec3 teamColor(int team)
@@ -52,11 +161,16 @@ MeshId ShapeMeshes::forKind(sim::ShapeKind kind) const
     return kind == sim::ShapeKind::Ramp ? wedge : kind == sim::ShapeKind::Cylinder ? cylinder : cube;
 }
 
-void drawShape(Renderer& renderer, const ShapeMeshes& meshes, const sim::CollisionShape& shape, const glm::vec4& color,
-               const std::string& material, bool grid)
+void drawShape(Renderer& renderer, const ShapeMeshes& meshes, const sim::CollisionShape& shape, const ShapeLook& look,
+               const glm::vec4& tint)
 {
-    renderer.drawMesh(meshes.forKind(shape.kind), boxMatrix(shape.bounds()), color,
-                      grid ? Material::Grid : Material::Unlit, material == "wall" ? 2.0f : 1.0f);
+    renderer.drawMesh(meshes.forKind(shape.kind), boxMatrix(shape.bounds()), look.color * tint, look.shading, look.cell,
+                      look.surface);
+}
+
+void drawShape(Renderer& renderer, const ShapeMeshes& meshes, const sim::CollisionShape& shape, const glm::vec4& color)
+{
+    renderer.drawMesh(meshes.forKind(shape.kind), boxMatrix(shape.bounds()), color, Material::Unlit);
 }
 
 } // namespace tg::render

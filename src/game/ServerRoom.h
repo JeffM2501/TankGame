@@ -62,7 +62,9 @@ struct MatchResult {
                                           std::int64_t endedUnix);
 
 // How well server bots fight: reaction time, turret speed, aim error, bursts.
-enum class BotSkill { Easy, Normal, Hard };
+// Training is for testing: below easy, it is slow to aim, misses and rests often.
+// It comes last so the network values of the others (net::RoomRequest) stay put.
+enum class BotSkill { Easy, Normal, Hard, Training };
 std::optional<BotSkill> parseBotSkill(std::string_view text);
 const char* botSkillName(BotSkill skill);
 

@@ -11,6 +11,7 @@
 #include "game/Content.h"
 #include "net/Transport.h"
 #include "online/CentralClient.h"
+#include "render/Explosions.h"
 #include "render/MapDraw.h"
 #include "render/Model.h"
 #include "render/Renderer.h"
@@ -89,13 +90,14 @@ public:
 
 private:
     struct Effect {
-        enum class Kind { Flash, Sphere, Beam } kind = Kind::Flash;
+        enum class Kind { Sphere, Beam, Glow } kind = Kind::Sphere;
         glm::vec3 position{0.0f};
         glm::vec3 end{0.0f}; // beams
         glm::vec4 color{1.0f};
-        float size = 1.0f;   // flash size, sphere diameter, beam thickness
+        float size = 1.0f;   // sphere diameter, beam thickness, glow size
         float age = 0.0f;
         float duration = 0.2f;
+        render::BeamStyle beam = render::BeamStyle::Laser;
     };
 
     bool connect(std::string* error);
@@ -156,6 +158,8 @@ private:
     void draw(const game::ClientView& view);
     double m_moverTick = 0.0; // the (fractional) tick movers are drawn at this frame
     const render::Model& propModel(const std::string& name);
+    // A visuals.json entry's model, or nullptr if it names none or it didn't load.
+    const render::Model* visualModel(const sim::PartVisual& visual);
     void drawTank(const sim::Tank& t);
     void drawHud(const game::ClientView& view, const sim::Tank& player, glm::vec3 aimPoint);
     [[nodiscard]] game::RadarView currentRadar() const;
@@ -191,7 +195,13 @@ private:
     render::MeshId m_wedge = render::kInvalidMesh;
     render::MeshId m_cylinder = render::kInvalidMesh;
     render::MeshId m_sphere = render::kInvalidMesh;
+    render::MeshId m_puff = render::kInvalidMesh; // explosions' low-poly ball
+    render::MeshId m_beamTube = render::kInvalidMesh;
+    render::MeshId m_shieldSphere = render::kInvalidMesh;   // a smooth ball for the Shield Projector's bubble
+    std::map<int, render::MeshId> m_shieldArcs;             // Directional Shield panels, by arc (degrees)
+    std::unordered_map<std::uint32_t, float> m_shieldHits;  // tank -> when its shield last stopped a shot
     render::MeshId m_ground = render::kInvalidMesh;
+    render::MapLooks m_looks; // defs/materials.json: how map shapes and the ground look
     // Models (map props and the tank kit) by content hash, loaded the first
     // time they are drawn; an empty model if the file failed to load (logged
     // once). Online they come from the server's manifest, so two servers'
@@ -295,6 +305,15 @@ private:
     float m_damageFlash = 0.0f;
     std::vector<float> m_targetFlash; // per target, seconds remaining
     std::vector<Effect> m_effects;
+    render::Explosions m_explosions;
+    // Camera shake from nearby blasts, 0-1; it dies away.
+    float m_shake = 0.0f;
+    float m_frameDt = 0.0f; // this frame's seconds (effects that stream from tanks as they're drawn)
+    // Shakes the camera by `strength` (0-1) at the blast, less with distance, none past `range` metres.
+    void shakeFrom(const glm::vec3& position, float strength, float range);
+    // One nozzle of Turbo Boost or Jump Jets, this frame: its flame and what streams off it.
+    void emitThrust(const glm::vec3& at, const glm::vec3& dir, render::Thrust style, float scale);
+    [[nodiscard]] glm::vec3 shakeOffset() const;
     // Short-lived lights (muzzle flashes, explosions, burning wrecks) and
     // scorch marks, handed to the renderer each frame.
     render::LightPool m_lightPool{64};

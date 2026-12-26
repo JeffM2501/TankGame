@@ -24,6 +24,8 @@ import bpy
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 OUT = ROOT / "data" / "models" / "props"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pbr_style
 
 
 def g2b(x, y, z):
@@ -47,12 +49,15 @@ def reset():
 def material(name, rgb):
     if name in _materials:
         return _materials[name]
-    m = bpy.data.materials.new(name)
-    if m.node_tree is None:  # new materials have nodes by default since Blender 5
-        m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
-    bsdf.inputs["Roughness"].default_value = 0.8
+    if "wood" in name:
+        kind, wear, nscale, bump = "wood", 0.08, 12.0, 0.10
+    elif "concrete" in name:
+        kind, wear, nscale, bump = "concrete", 0.14, 16.0, 0.14
+    elif "metal" in name:
+        kind, wear, nscale, bump = "metal", 0.08, 22.0, 0.07
+    else:  # painted stripe, roof
+        kind, wear, nscale, bump = "paint", 0.10, 18.0, 0.08
+    m = pbr_style.make_styled_material(name, rgb, kind=kind, wear_dist=wear, noise_scale=nscale, bump_strength=bump)
     _materials[name] = m
     return m
 
@@ -128,6 +133,7 @@ def collider(kind, index, center, size, yaw=0.0):
 
 
 def export(name):
+    pbr_style.bake_scene_meshes(name, res=512, exclude_glow=False)
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / f"{name}.glb"
     bpy.ops.export_scene.gltf(

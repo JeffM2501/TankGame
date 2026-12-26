@@ -225,6 +225,7 @@ TEST_CASE("Chassis take the turret pivot and muzzle from their model's sidecar")
     Scratch s("tankgame_chassis_setup");
     std::filesystem::copy(dataDir() / "defs", s.root / "defs", std::filesystem::copy_options::recursive);
     std::filesystem::copy(dataDir() / "scripts", s.root / "scripts", std::filesystem::copy_options::recursive);
+    std::filesystem::copy(dataDir() / "textures", s.root / "textures", std::filesystem::copy_options::recursive);
     std::string error;
     {
         const auto plain = loadDefs(s.root, &error);

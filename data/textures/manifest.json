@@ -1,0 +1,31 @@
+{
+  "generator": "tools/blender/make_world_textures.py",
+  "resolution": 1024,
+  "style": "matte stylized chunky TankGame PBR (matched to tanks)",
+  "sets": [
+    {
+      "name": "ground_grass",
+      "usage": "Ground plane (repeat U/V)",
+      "tileable": true,
+      "normal_map": true
+    },
+    {
+      "name": "wall_stone",
+      "usage": "Outer boundary walls (repeat U/V)",
+      "tileable": true,
+      "normal_map": true
+    },
+    {
+      "name": "wall_brick",
+      "usage": "Inner walls / cover (repeat U/V)",
+      "tileable": true,
+      "normal_map": true
+    },
+    {
+      "name": "box_explosive",
+      "usage": "Destructible / explodable crates (per-face 0..1)",
+      "tileable": false,
+      "normal_map": true
+    }
+  ]
+}

@@ -199,7 +199,9 @@ TEST_CASE("A client downloads what it lacks over a lossy link, at the server's r
 {
     const Data& d = data();
     RoomConfig config = roomConfig();
-    config.contentBytesPerSecond = 32 * 1024; // slow, so the download spans a few seconds
+    // Slow, so the download spans about four seconds, whatever the shipped props weigh.
+    config.contentBytesPerSecond =
+        std::max<std::uint32_t>(32 * 1024, static_cast<std::uint32_t>(d.package->totalBytes() / 4));
     ServerRoom room(d.defs, d.map.map, config);
     ClientSession client(d.defs, hello());
     const ContentCache cache(freshCache("download"));

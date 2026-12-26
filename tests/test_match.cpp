@@ -479,15 +479,19 @@ TEST_CASE("Bots need to see a target, and take a moment to react")
 {
     CHECK(game::parseBotSkill("easy") == game::BotSkill::Easy);
     CHECK(game::parseBotSkill("hard") == game::BotSkill::Hard);
+    CHECK(game::parseBotSkill("training") == game::BotSkill::Training);
+    CHECK(std::string(game::botSkillName(game::BotSkill::Training)) == "training");
     CHECK_FALSE(game::parseBotSkill("godlike"));
 
     // Behind a tall wall they never see each other in the first two seconds.
     CHECK(firstBotShot(true, game::BotSkill::Hard, 2) < 0.0);
     // In the open they fire, but not before reacting.
-    for (const auto skill : {game::BotSkill::Easy, game::BotSkill::Normal, game::BotSkill::Hard}) {
+    for (const auto skill : {game::BotSkill::Training, game::BotSkill::Easy, game::BotSkill::Normal, game::BotSkill::Hard}) {
         const double first = firstBotShot(false, skill, 10);
         INFO("skill ", game::botSkillName(skill), ": first shot at ", first, " s");
         CHECK(first >= 0.2);
+        if (skill == game::BotSkill::Training)
+            CHECK(first >= 1.3); // reacts in 1.35 s at the quickest
     }
 }
 

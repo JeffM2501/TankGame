@@ -632,7 +632,7 @@ void Editor::drawModelScene()
             color = glm::vec4(1.0f, 0.78f, 0.25f, 0.5f);
         else if (hovered)
             color.a += 0.14f;
-        render::drawShape(m_renderer, m_shapes, collisionOf(colliders[i]), color, "", false);
+        render::drawShape(m_renderer, m_shapes, collisionOf(colliders[i]), color);
     }
     // Points: small cubes (labelled over the view).
     if (v.setup)
@@ -655,7 +655,7 @@ void Editor::drawModelScene()
                            : ghost->name == "cylinder" ? sim::ShapeType::Cylinder
                                                        : sim::ShapeType::Box;
             c.transform.position = *m_ghostAt;
-            render::drawShape(m_renderer, m_shapes, collisionOf(c), {1.0f, 0.6f, 0.2f, 0.35f}, "", false);
+            render::drawShape(m_renderer, m_shapes, collisionOf(c), {1.0f, 0.6f, 0.2f, 0.35f});
         } else {
             m_renderer.drawMesh(m_shapes.cube, glm::scale(glm::translate(glm::mat4(1.0f), *m_ghostAt), glm::vec3(0.14f)),
                                 {0.35f, 0.95f, 0.55f, 0.6f}, render::Material::Unlit);

@@ -1,0 +1,357 @@
+{
+  "generator": "TankGame Blender MCP export batch",
+  "coordinate_system": "glTF +Y up, metres",
+  "total_glbs": 36,
+  "assets": [
+    {
+      "file": "tanks/tank_heavy_b50.glb",
+      "category": "tanks",
+      "milestone_hint": "chassis:heavy (baked 1024p PBR)",
+      "size_kb": 3074.9,
+      "hierarchy": "hull -> turret -> barrel",
+      "baked_pbr": true
+    },
+    {
+      "file": "tanks/tank_heavy_quad.glb",
+      "category": "tanks",
+      "milestone_hint": "chassis:heavy_alt (baked 1024p PBR)",
+      "size_kb": 2787.5,
+      "hierarchy": "hull -> turret -> barrel",
+      "baked_pbr": true
+    },
+    {
+      "file": "tanks/tank_medium_camo.glb",
+      "category": "tanks",
+      "milestone_hint": "chassis:medium (baked 1024p PBR)",
+      "size_kb": 2910.9,
+      "hierarchy": "hull -> turret -> barrel",
+      "baked_pbr": true
+    },
+    {
+      "file": "tanks/tank_medium_8x8.glb",
+      "category": "tanks",
+      "milestone_hint": "chassis:medium_alt (baked 1024p PBR)",
+      "size_kb": 2771.0,
+      "hierarchy": "hull -> turret -> barrel",
+      "baked_pbr": true
+    },
+    {
+      "file": "tanks/tank_light_4x4.glb",
+      "category": "tanks",
+      "milestone_hint": "chassis:light (baked 1024p PBR)",
+      "size_kb": 2565.8,
+      "hierarchy": "hull -> turret -> barrel",
+      "baked_pbr": true
+    },
+    {
+      "file": "accessories/acc_shield_projector.glb",
+      "source": "Acc_ShieldGen",
+      "category": "accessories",
+      "milestone_hint": "accessory:shieldprojector",
+      "size_kb": 27.4,
+      "verts": 765,
+      "polys": 519,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_turbo_jumpjets.glb",
+      "source": "Acc_BoostThruster",
+      "category": "accessories",
+      "milestone_hint": "accessory:turbo/jumpjets",
+      "size_kb": 21.9,
+      "verts": 604,
+      "polys": 402,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_sensors_radar.glb",
+      "source": "Acc_RadarMast",
+      "category": "accessories",
+      "milestone_hint": "accessory:sensors",
+      "size_kb": 17.9,
+      "verts": 448,
+      "polys": 252,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_jamming_aps.glb",
+      "source": "Acc_APSTurret",
+      "category": "accessories",
+      "milestone_hint": "accessory:jamming",
+      "size_kb": 26.0,
+      "verts": 691,
+      "polys": 469,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_ammo_rack.glb",
+      "source": "Acc_CargoRack",
+      "category": "accessories",
+      "milestone_hint": "accessory:ammorack",
+      "size_kb": 26.5,
+      "verts": 784,
+      "polys": 450,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_fuel_drums.glb",
+      "source": "Acc_FuelDrums",
+      "category": "accessories",
+      "milestone_hint": "accessory:generator/fuel",
+      "size_kb": 42.3,
+      "verts": 1344,
+      "polys": 844,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_jerry_rack.glb",
+      "source": "Acc_JerryRack",
+      "category": "accessories",
+      "milestone_hint": "accessory:scavenger/cargo",
+      "size_kb": 21.8,
+      "verts": 672,
+      "polys": 378,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_smoke_bank.glb",
+      "source": "Acc_SmokeBank",
+      "category": "accessories",
+      "milestone_hint": "cosmetic/smoke",
+      "size_kb": 29.1,
+      "verts": 864,
+      "polys": 550,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_spare_wheel.glb",
+      "source": "Acc_SpareWheel",
+      "category": "accessories",
+      "milestone_hint": "cosmetic/armor",
+      "size_kb": 68.9,
+      "verts": 2272,
+      "polys": 896,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_dozer_blade.glb",
+      "source": "Acc_DozerLight",
+      "category": "accessories",
+      "milestone_hint": "accessory:armor",
+      "size_kb": 13.9,
+      "verts": 384,
+      "polys": 216,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_exhaust_quad.glb",
+      "source": "Acc_ExhaustQuad",
+      "category": "accessories",
+      "milestone_hint": "accessory:motors",
+      "size_kb": 32.1,
+      "verts": 992,
+      "polys": 630,
+      "baked_pbr": false
+    },
+    {
+      "file": "accessories/acc_aux_missile.glb",
+      "source": "Acc_AuxMissile",
+      "category": "accessories",
+      "milestone_hint": "weapon:rockets_aux",
+      "size_kb": 32.4,
+      "verts": 992,
+      "polys": 598,
+      "baked_pbr": false
+    },
+    {
+      "file": "weapons/wpn_cannon_ribbed.glb",
+      "source": "Hero_Heavy_B50_Barrel",
+      "category": "weapons",
+      "milestone_hint": "weapon:cannon",
+      "size_kb": 66.9,
+      "verts": 2112,
+      "polys": 1338,
+      "baked_pbr": false
+    },
+    {
+      "file": "weapons/wpn_howitzer_mortar.glb",
+      "source": "Heavy_VarC_BarrelHowitzer",
+      "category": "weapons",
+      "milestone_hint": "weapon:mortar",
+      "size_kb": 32.1,
+      "verts": 960,
+      "polys": 612,
+      "baked_pbr": false
+    },
+    {
+      "file": "weapons/wpn_plasma_coil.glb",
+      "source": "Heavy_VarD_BarrelPlasma",
+      "category": "weapons",
+      "milestone_hint": "weapon:laser/plasma",
+      "size_kb": 36.2,
+      "verts": 1152,
+      "polys": 714,
+      "baked_pbr": false
+    },
+    {
+      "file": "weapons/wpn_twinflak.glb",
+      "source": "Medium_VarC_BarrelTwinFlak",
+      "category": "weapons",
+      "milestone_hint": "weapon:flak",
+      "size_kb": 28.4,
+      "verts": 832,
+      "polys": 546,
+      "baked_pbr": false
+    },
+    {
+      "file": "weapons/wpn_flamer.glb",
+      "source": "Medium_VarD_BarrelFlamer",
+      "category": "weapons",
+      "milestone_hint": "weapon:flamer",
+      "size_kb": 19.2,
+      "verts": 496,
+      "polys": 318,
+      "baked_pbr": false
+    },
+    {
+      "file": "weapons/wpn_minigun.glb",
+      "source": "Light_VarC_BarrelMinigun",
+      "category": "weapons",
+      "milestone_hint": "weapon:chaingun/machinegun",
+      "size_kb": 36.4,
+      "verts": 1072,
+      "polys": 686,
+      "baked_pbr": false
+    },
+    {
+      "file": "weapons/wpn_lance.glb",
+      "source": "Light_VarD_BarrelLance",
+      "category": "weapons",
+      "milestone_hint": "weapon:blaster/designator",
+      "size_kb": 18.3,
+      "verts": 512,
+      "polys": 306,
+      "baked_pbr": false
+    },
+    {
+      "file": "weapons/wpn_railtriple.glb",
+      "source": "Exotic_Barrel_RailTriple",
+      "category": "weapons",
+      "milestone_hint": "weapon:railgun",
+      "size_kb": 18.8,
+      "verts": 528,
+      "polys": 308,
+      "baked_pbr": false
+    },
+    {
+      "file": "weapons/turret_mortar.glb",
+      "source": "Exotic_Turret_Mortar",
+      "category": "weapons",
+      "milestone_hint": "weapon:mortar_turret",
+      "size_kb": 33.1,
+      "verts": 944,
+      "polys": 586,
+      "baked_pbr": false
+    },
+    {
+      "file": "weapons/turret_droneturret.glb",
+      "source": "Light_VarC_TurretRadar",
+      "category": "weapons",
+      "milestone_hint": "accessory:droneturret",
+      "size_kb": 21.2,
+      "verts": 544,
+      "polys": 314,
+      "baked_pbr": false
+    },
+    {
+      "file": "mobility/mob_heavy_geardrive.glb",
+      "source": "Heavy_VarB_Treads",
+      "category": "mobility",
+      "milestone_hint": "chassis:heavy",
+      "size_kb": 701.3,
+      "verts": 27040,
+      "polys": 10068,
+      "baked_pbr": false
+    },
+    {
+      "file": "mobility/mob_heavy_wheels_6x6.glb",
+      "source": "Heavy_VarC_Wheels6x6",
+      "category": "mobility",
+      "milestone_hint": "chassis:heavy_wheeled",
+      "size_kb": 450.2,
+      "verts": 17376,
+      "polys": 6738,
+      "baked_pbr": false
+    },
+    {
+      "file": "mobility/mob_medium_rounded.glb",
+      "source": "Medium_VarB_Treads",
+      "category": "mobility",
+      "milestone_hint": "chassis:medium",
+      "size_kb": 426.8,
+      "verts": 16880,
+      "polys": 4996,
+      "baked_pbr": false
+    },
+    {
+      "file": "mobility/mob_medium_halftrack.glb",
+      "source": "Medium_VarC_HalfTrack",
+      "category": "mobility",
+      "milestone_hint": "chassis:medium_halftrack",
+      "size_kb": 527.3,
+      "verts": 20064,
+      "polys": 7388,
+      "baked_pbr": false
+    },
+    {
+      "file": "mobility/mob_light_compact.glb",
+      "source": "Light_VarA_Treads",
+      "category": "mobility",
+      "milestone_hint": "chassis:light_tracked",
+      "size_kb": 574.4,
+      "verts": 22112,
+      "polys": 8112,
+      "baked_pbr": false
+    },
+    {
+      "file": "mobility/mob_light_pods.glb",
+      "source": "Light_VarB_Treads",
+      "category": "mobility",
+      "milestone_hint": "chassis:light_pods",
+      "size_kb": 424.7,
+      "verts": 16376,
+      "polys": 5544,
+      "baked_pbr": false
+    },
+    {
+      "file": "mobility/mob_light_wheels_6x6.glb",
+      "source": "Light_VarC_Wheels6x6",
+      "category": "mobility",
+      "milestone_hint": "chassis:light_wheeled",
+      "size_kb": 364.8,
+      "verts": 13840,
+      "polys": 5546,
+      "baked_pbr": false
+    },
+    {
+      "file": "mobility/mob_exotic_hoverskirt.glb",
+      "source": "Exotic_HoverSkirt",
+      "category": "mobility",
+      "milestone_hint": "chassis:exotic_hover",
+      "size_kb": 36.4,
+      "verts": 1120,
+      "polys": 726,
+      "baked_pbr": false
+    },
+    {
+      "file": "mobility/mob_exotic_triwheel.glb",
+      "source": "Exotic_TriWheel",
+      "category": "mobility",
+      "milestone_hint": "chassis:exotic_triwheel",
+      "size_kb": 202.4,
+      "verts": 7504,
+      "polys": 2892,
+      "baked_pbr": false
+    }
+  ]
+}

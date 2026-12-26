@@ -1,16 +1,20 @@
 # Making models
 
 Everything drawn in the game, apart from a map's plain shapes, is a glTF
-model in `data/models/`. There are three kinds:
+model in `data/models/`. There are six kinds:
 
 | Kind | Folder | Used by | Collides by |
 |---|---|---|---|
 | Props | `props/` | Maps, as `model` entities | Colliders authored with the model |
 | Tank hulls | `tanks/` | A chassis, in `defs/visuals.json` | The chassis' hitbox in `defs/chassis.json` |
 | Kit parts | `weapons/`, `accessories/` | A weapon or accessory, in `defs/visuals.json` | Nothing: they are only drawn |
+| Pickups | `pickups/` | A pickup type, in `defs/visuals.json` | Nothing: a pickup is collected by touch |
+| Projectiles | `projectiles/` | A projectile weapon's shots, in `defs/visuals.json` | Nothing: the weapon's `radius` |
+| Drone, flag and marker | `objects/` | The Drone Turret, the capture-the-flag flag and the team marker over tanks, in `defs/visuals.json` | Nothing: the game's own sizes |
 
 This guide makes a prop from start to finish, a sandbag wall, and then
-covers what hulls and kit parts need.
+covers what hulls, kit parts, pickups, projectiles, the drone, the
+flag and the team marker need.
 
 ## What every model needs
 
@@ -258,11 +262,97 @@ A weapon or accessory is drawn as a kit part on its mount point:
 - Every weapon and accessory needs a visual, and every visual must name
   a real one. The game checks both at start-up. [WEAPONS.md](WEAPONS.md)
   adds a weapon.
+- Turbo Boost and Jump Jets fire from their part's nozzles, listed as
+  `exhausts`: each nozzle's mouth (`at`) and the way its flame points
+  (`dir`, default `[0, 0, 1]`, out of the back), in the part's own
+  space. The flames follow the part wherever it is mounted:
+
+  ```json
+  "jumpjets": { "part": "accessories/acc_turbo_jumpjets", "mounts": ["rear", "deck"],
+                "exhausts": [ { "at": [0.34, 0.26, 0.54], "dir": [0, -1, 0.35] },
+                              { "at": [-0.34, 0.26, 0.54], "dir": [0, -1, 0.35] } ] }
+  ```
+
+  The model inspector shows a node's position: put `at` where a
+  nozzle's opening is. Without `exhausts`, the flames come from the
+  back of the hull.
+- An exhaust with `"mount"` sits on that hull mount point instead, `at`
+  being its offset from the point in the hull's kit space. Jump Jets
+  use this for a second pair under the nose:
+  `{ "mount": "front", "at": [0.7, -0.05, 0.3], "dir": [0, -1, -0.2] }`.
+  Each hull's own `front` point keeps them in place on every chassis.
+
+## Pickups
+
+Each pickup type, `armor` and `ammo`, is drawn as a model, spinning and
+bobbing above the pickup:
+
+```json
+"pickups": {
+  "armor": { "model": "pickups/pickup_armor" },
+  "ammo":  { "model": "pickups/pickup_ammo" }
+}
+```
+
+- A pickup model's **origin is at its bottom centre** and its front is
+  **+Z**, like a prop. Keep it under a metre: as it bobs, its bottom
+  rises and falls between the ground and 0.4 m above it, and it turns
+  about its origin.
+- It has no colliders. A tank collects a pickup by touching it.
+- Make it read from every side and at a distance, because players see it
+  spinning, often from far away. Emissive materials (Blender's Emission
+  Color and Strength) glow in the game.
+- `scale` sizes it, as for kit parts. A type with no entry is drawn as a
+  plain coloured cube.
+- `tools/blender/make_pickups.py` builds the two shipped pickups. Run it
+  with `blender -b --factory-startup --python tools/blender/make_pickups.py`.
+  The editor draws the same models, standing still, at each pickup.
+
+## Projectiles, the drone, the flag and the marker
+
+```json
+"projectiles": {
+  "rockets":      { "model": "projectiles/proj_rocket" },
+  "heavygrenade": { "model": "projectiles/proj_grenade", "scale": 1.5 }
+},
+"drone": { "model": "objects/drone_turret" },
+"flag":  { "model": "objects/flag" },
+"marker": { "model": "objects/team_marker" }
+```
+
+- **Projectiles** are keyed by weapon id, and only weapons of type
+  `projectile` may have one. A projectile model's **origin is at its
+  centre** and its **nose points +Z**: the game turns it to face the
+  way the shot is flying, so lobbed shells tip over as they fall. Hits
+  still use the weapon's `radius`, whatever the model's size. Shots move
+  fast, so give them something glowing (a tracer, an exhaust) to read
+  at speed. A weapon with no entry shoots cubes of its `color`.
+- **The drone** is the Drone Turret accessory. Its origin is at its
+  bottom centre, front +Z, and it should be about 1.2 m across, like its
+  hitbox. A node named **`turret`** turns to aim. Put its pivot 1 m up,
+  where the shots start.
+- **The flag** is a pole with its origin at its foot, about 4 m tall.
+  A node named **`cloth`**, pivoting on the pole, sways. The game turns
+  the whole flag slowly, and draws it smaller on a tank that carries it.
+  The translucent pad under it is the capture zone, sized by the
+  match rules, so it isn't part of the model.
+- **The marker** floats over every tank in team modes so players can
+  tell teams apart at a distance. Its origin is at its bottom, which sits
+  0.75 m above the tank's hitbox, and the game spins it slowly. Keep it
+  under a metre.
+- The drone, flag and marker take their **team's colour** (see
+  [Team colours](#team-colours)), the drone only in team modes. Keep the
+  parts that shouldn't change metal. The flag's cloth and the marker are
+  light grey, so the colour comes through bright.
+- Without an entry, the drone and flag are drawn as boxes and the marker
+  as a diamond.
+- `tools/blender/make_gameplay_models.py` builds the shipped ones. Run
+  it with `blender -b --factory-startup --python tools/blender/make_gameplay_models.py`.
 
 ## How models reach players
 
 A room offers its players the compiled map, the props it places and the
-whole tank kit (every hull and part `defs/visuals.json` names). Each
+whole kit (every model `defs/visuals.json` names). Each
 player downloads what they don't already have and keeps it in a cache,
 by its hash. So:
 

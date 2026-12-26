@@ -28,6 +28,7 @@
 #include "render/Model.h"
 #include "render/Renderer.h"
 #include "sim/ModelSetup.h"
+#include "sim/Visuals.h"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
@@ -251,6 +252,7 @@ private:
     void drawHighlight(std::size_t source, const glm::vec4& color);
     void drawGhost(const Placeable& what, const glm::vec3& at);
     const render::Model& model(const std::string& name);
+    const render::Model& kitModel(const std::string& name); // from data/models, as the game draws pickups
     [[nodiscard]] glm::mat4 viewProjection() const;
 
     // The model inspector (EditorModel.cpp).
@@ -325,6 +327,18 @@ private:
     void drawProblems();
     void drawLog();
     void drawPlayTestPanel();
+    // Map materials (EditorMaterials.cpp): defs/materials.json, edited in the
+    // Materials panel; the viewport draws shapes in them as they change.
+    void loadMaterials();     // from the file (dropping unsaved edits)
+    void materialsChanged();  // after an edit: the looks follow
+    bool saveMaterials();
+    bool confirmDiscardMaterials(); // asks to save unsaved material edits; false: cancelled
+    void reloadTextures();    // the texture list and images, read again
+    void drawMaterialsPanel();
+    void drawMaterialFields(sim::MapMaterialDef& m);
+    [[nodiscard]] std::vector<std::string> materialNames() const;
+    // How many shapes in the map name the material (no material: "box").
+    [[nodiscard]] std::size_t materialUses(const std::string& material) const;
     // Script debugging (EditorDebug.cpp).
     void updateDebugger();
     void drawDebugPanel();
@@ -366,6 +380,8 @@ private:
     std::map<std::string, CachedPrefab> m_prefabCache;
     std::map<std::string, CachedColliders> m_colliderCache;
     std::map<std::string, render::Model> m_models;
+    std::map<std::string, render::Model> m_kitModels;
+    sim::TankVisuals m_visuals; // defs/visuals.json: how pickups look
     std::vector<Parked> m_parked; // maps whose prefab is being edited, innermost last
     std::string m_editingPrefab;  // its name, while one is
     std::optional<ModelView> m_modelView; // while a model is inspected (the map is parked)
@@ -415,6 +431,15 @@ private:
 
     render::ShapeMeshes m_shapes;
     render::MeshId m_ground = render::kInvalidMesh;
+    render::MapLooks m_looks; // defs/materials.json: how shapes and the ground look
+    sim::MapMaterials m_materials; // as edited in the Materials panel
+    std::string m_materialsError;  // why the file didn't load
+    bool m_materialsDirty = false;
+    bool m_showMaterials = true;
+    std::string m_material;                 // selected in the panel
+    std::vector<std::string> m_textureNames; // data/textures/*.png, without ".png"
+    char m_materialName[64] = {};           // the Add and Rename box
+    bool m_renameInMap = true;
 
     std::mutex m_dialogMutex;
     std::vector<DialogResult> m_dialogResults;

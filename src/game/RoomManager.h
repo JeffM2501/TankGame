@@ -29,7 +29,7 @@
 //     { "name": "Twin Bases CTF", "map": "twin_bases", "mode": "ctf",   // ffa, tdm, ctf
 //       "teams": 2, "friendlyFire": false,
 //       "scoreLimit": 3, "timeLimit": 15,     // minutes; leave out for the mode's defaults, 0 = none
-//       "bots": 6, "botSkill": "normal",      // easy, normal, hard
+//       "bots": 6, "botSkill": "normal",      // training (for testing), easy, normal, hard
 //       "botLoadout": "",                     // a preset or chassis id; empty = a mix
 //       "scripts": ["examples/sudden_death"] } // override scripts (see sim/RoomScripts.h)
 //   ],

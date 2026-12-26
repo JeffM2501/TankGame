@@ -51,7 +51,7 @@ struct VSInput
     float4 model2 : TEXCOORD6;
     float4 model3 : TEXCOORD7;
     float4 color : TEXCOORD8;   // display rgb + alpha
-    float4 params : TEXCOORD9;  // x: shading (0 lit, 1 grid, 2 unlit), y: grid cell size (m), z: team mask
+    float4 params : TEXCOORD9;  // x: shading (0 lit, 1 grid, 2 unlit, 3 tiled, 4 forcefield, 5 beam), y: grid cell or tile size (m), z: team mask
     float4 extra : TEXCOORD10;  // xy: added to uv (sliding treads)
 };
 

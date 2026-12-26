@@ -23,6 +23,7 @@
 #include <cctype>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <fstream>
 #include <iterator>
 
@@ -55,7 +56,6 @@ float lerpAngle(float a, float b, float t)
 
 // Shared with the editor (render/MapDraw.h).
 using render::boxMatrix;
-using render::materialColor;
 using render::teamColor;
 
 // Tints applied to tank models in team modes (free-for-all keeps the model's colours).
@@ -245,9 +245,24 @@ bool Game::init(SDL_Window* window, const GameOptions& options, std::string* err
     if (!m_ui.init(m_renderer, m_dataDir, m_defs, error))
         return false;
     m_cube = m_renderer.createMesh(render::makeCube());
+    {
+        std::vector<std::string> warnings;
+        m_looks.create(m_renderer, m_defs.materials, m_dataDir, &warnings);
+        for (const std::string& w : warnings)
+            TG_WARN("materials: {}", w);
+    }
     m_wedge = m_renderer.createMesh(render::makeWedge());
     m_cylinder = m_renderer.createMesh(render::makeCylinder());
     m_sphere = m_renderer.createMesh(render::makeSphere());
+    m_puff = m_renderer.createMesh(render::makePuff());
+    m_shieldSphere = m_renderer.createMesh(render::makeSphere(48, 32));
+    m_beamTube = m_renderer.createMesh(render::makeBeamTube());
+    for (const auto& [id, w] : m_defs.weapons)
+        if (w.type == sim::WeaponType::Shield) {
+            const int arc = static_cast<int>(std::lround(w.arc));
+            if (!m_shieldArcs.contains(arc))
+                m_shieldArcs[arc] = m_renderer.createMesh(render::makeShieldArc(static_cast<float>(arc)));
+        }
     // The tank kit, from our own data (a server's differing models replace them online).
     for (const std::string& name : m_defs.visuals.modelNames())
         if (propModel(name).nodes.empty()) {
@@ -1084,6 +1099,29 @@ sim::TankInput Game::sampleInput()
     return input;
 }
 
+void Game::emitThrust(const glm::vec3& at, const glm::vec3& dir, render::Thrust style, float scale)
+{
+    const float reach = 4.0f * scale + 0.5f;
+    const float ground = std::min(world().raycastStatic(at, dir, reach), reach);
+    m_explosions.thrust(at, dir, style, m_frameDt, ground >= reach ? std::numeric_limits<float>::infinity() : ground,
+                        scale);
+    render::Explosions::drawFlame(m_renderer, {m_puff, m_cube}, at, dir, style, m_time, scale);
+}
+
+void Game::shakeFrom(const glm::vec3& position, float strength, float range)
+{
+    const float distance = glm::distance(position, m_lastCameraPos);
+    m_shake = std::max(m_shake, strength * std::clamp(1.0f - distance / range, 0.0f, 1.0f));
+}
+
+glm::vec3 Game::shakeOffset() const
+{
+    // A jitter that dies away with the square of the shake, so small ones are slight.
+    const float amplitude = 0.35f * m_shake * m_shake;
+    const float t = m_time;
+    return amplitude * glm::vec3(std::sin(t * 37.0f), 0.7f * std::sin(t * 43.0f + 1.0f), std::sin(t * 31.0f + 2.0f));
+}
+
 glm::vec3 Game::weaponColor(std::uint16_t weaponIndex) const
 {
     const sim::WeaponDef* w = m_defs.weaponByIndex(weaponIndex);
@@ -1099,33 +1137,57 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
         const glm::vec3 wc = weaponColor(e.weapon);
         switch (e.type) {
         case Type::ShotFired:
-            m_effects.push_back({Effect::Kind::Flash, e.position, {}, glm::vec4(wc, 1.0f), 0.5f, 0.0f, 0.08f});
+            m_explosions.burst(e.position, wc, render::Burst::Muzzle);
             m_lightPool.add(e.position, glm::mix(wc, glm::vec3(1.0f, 0.75f, 0.45f), 0.5f) * 30.0f, 7.0f, 0.09f);
             break;
         case Type::ProjectileHit:
-            m_effects.push_back({Effect::Kind::Flash, e.position, {}, glm::vec4(wc, 1.0f), 0.9f, 0.0f, 0.2f});
+            m_explosions.impact(e.position, wc);
             m_lightPool.add(e.position, wc * 14.0f, 4.0f, 0.18f);
             m_decalPool.add(e.position, 0.8f);
             break;
-        case Type::Explosion:
-            m_effects.push_back({Effect::Kind::Sphere, e.position, {}, {1.0f, 0.55f, 0.2f, 0.55f}, e.amount * 2.0f,
-                                 0.0f, 0.45f});
+        case Type::Explosion: {
+            // A ring along the ground only if there is ground just below.
+            const bool onGround =
+                world().raycastStatic(e.position + glm::vec3(0, 0.3f, 0), glm::vec3(0, -1, 0), 1.5f) < 1.5f;
+            m_explosions.blast(e.position, e.amount, onGround);
+            shakeFrom(e.position, std::clamp(e.amount / 6.0f, 0.25f, 1.0f), 10.0f + e.amount * 4.0f);
             m_lightPool.add(e.position + glm::vec3(0, 0.5f, 0), glm::vec3(1.0f, 0.55f, 0.22f) * 90.0f,
                             std::max(e.amount * 3.0f, 6.0f), 0.5f);
             m_decalPool.add(e.position, std::clamp(e.amount * 0.7f, 1.0f, 4.0f));
             break;
+        }
         case Type::Beam: {
+            // The look follows what the beam does: it hurts (laser), marks
+            // (designator) or mends (repair).
             const sim::WeaponDef* w = m_defs.weaponByIndex(e.weapon);
-            const float thickness = w && w->damage > 0.0f ? 0.18f : 0.07f;
-            m_effects.push_back({Effect::Kind::Beam, e.position, e.end, glm::vec4(wc, 0.9f), thickness, 0.0f, 0.18f});
+            Effect fx{Effect::Kind::Beam, e.position, e.end, glm::vec4(wc, 1.0f), 0.5f, 0.0f, 0.25f};
+            if (w && w->damage <= 0.0f && w->heal > 0.0f) {
+                fx.beam = render::BeamStyle::Repair;
+                fx.size = 1.0f;
+                fx.duration = 0.35f;
+            } else if (w && w->damage <= 0.0f) {
+                fx.beam = render::BeamStyle::Designator;
+                fx.size = 0.12f;
+                fx.duration = 0.3f;
+            }
+            m_effects.push_back(fx);
+            // A glow at the muzzle and where it lands; a laser that strikes
+            // something throws sparks and leaves a scorch.
+            const float glow = fx.beam == render::BeamStyle::Repair ? 0.8f : fx.size * 2.5f + 0.2f;
+            m_effects.push_back({Effect::Kind::Glow, e.end, {}, glm::vec4(wc, 1.0f), glow, 0.0f, fx.duration});
+            m_effects.push_back(
+                {Effect::Kind::Glow, e.position, {}, glm::vec4(wc, 1.0f), glow * 0.6f, 0.0f, fx.duration * 0.6f});
+            if (fx.beam == render::BeamStyle::Laser && w && glm::distance(e.position, e.end) < w->range - 0.5f) {
+                m_explosions.impact(e.end, wc);
+                m_decalPool.add(e.end, 0.5f);
+            }
             break;
         }
         case Type::ShieldBlocked:
-            m_effects.push_back({Effect::Kind::Sphere, e.position, {}, {0.4f, 0.7f, 1.0f, 0.5f}, 3.0f, 0.0f, 0.2f});
+            m_shieldHits[e.a] = m_time; // the tank's shield flashes
             break;
         case Type::Healed:
-            m_effects.push_back({Effect::Kind::Flash, e.position + glm::vec3(0, 2.5f, 0), {}, {0.3f, 1.0f, 0.5f, 1.0f},
-                                 0.8f, 0.0f, 0.4f});
+            m_explosions.burst(e.position + glm::vec3(0, 0.5f, 0), {0.3f, 1.0f, 0.5f}, render::Burst::Heal);
             if (e.a == me && e.b != me)
                 notify(ui::MessageKind::Good, std::format("Repaired {:.0f} HP", e.amount));
             break;
@@ -1137,16 +1199,16 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
                 notify(ui::MessageKind::Bad, "You have been marked by a target designator");
             break;
         case Type::PickupCollected:
-            m_effects.push_back({Effect::Kind::Flash, e.position, {},
-                                 e.index == 0 ? glm::vec4(0.3f, 1.0f, 0.4f, 1.0f) : glm::vec4(1.0f, 0.85f, 0.2f, 1.0f),
-                                 1.2f, 0.0f, 0.3f});
+            m_explosions.burst(e.position, e.index == 0 ? glm::vec3(0.3f, 1.0f, 0.4f) : glm::vec3(1.0f, 0.85f, 0.2f),
+                               render::Burst::Pickup);
             if (e.a == me)
                 notify(ui::MessageKind::Good, e.index == 0 ? "Picked up armor" : "Picked up ammo");
             break;
         case Type::DroneDeployed:
+            m_explosions.burst(e.position + glm::vec3(0, 0.6f, 0), {0.7f, 0.8f, 1.0f}, render::Burst::Drone);
+            break;
         case Type::DroneDestroyed:
-            m_effects.push_back({Effect::Kind::Flash, e.position + glm::vec3(0, 0.6f, 0), {}, {0.8f, 0.8f, 1.0f, 1.0f},
-                                 1.5f, 0.0f, 0.3f});
+            m_explosions.targetDestroyed(e.position + glm::vec3(0, 0.6f, 0), {0.45f, 0.47f, 0.5f});
             break;
         case Type::LoadoutChanged:
             if (e.a == me)
@@ -1160,7 +1222,8 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
                 m_hitMarker = 0.15f;
             break;
         case Type::TargetDestroyed:
-            m_effects.push_back({Effect::Kind::Sphere, e.position, {}, {1.0f, 0.4f, 0.1f, 0.6f}, 4.0f, 0.0f, 0.5f});
+            m_explosions.targetDestroyed(e.position, glm::vec3(m_looks.look("target").color));
+            shakeFrom(e.position, 0.35f, 18.0f);
             break;
         case Type::TankDamaged:
             if (e.b == me)
@@ -1170,8 +1233,14 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
             break;
         case Type::TankDestroyed:
             if (e.index != sim::SimEvent::kUnseen) { // out of sight: the kill list only
-                m_effects.push_back({Effect::Kind::Sphere, e.position + glm::vec3(0, 1, 0), {},
-                                     {1.0f, 0.4f, 0.1f, 0.6f}, 7.0f, 0.0f, 0.6f});
+                // Bits of it in its team's paint (free-for-all: the hull's plain grey).
+                const sim::Tank* dead = findById(m_viewTanks, e.a);
+                if (!dead)
+                    dead = world().findTank(e.a);
+                const glm::vec3 paint =
+                    dead && teamCount() > 1 ? teamColor(dead->team) : glm::vec3(0.42f, 0.44f, 0.4f);
+                m_explosions.tankDestroyed(e.position, paint, 6.0f);
+                shakeFrom(e.position, 1.0f, 40.0f);
                 m_lightPool.add(e.position + glm::vec3(0, 1, 0), glm::vec3(1.0f, 0.5f, 0.2f) * 120.0f, 14.0f, 0.6f);
                 // The wreck burns on a while.
                 m_lightPool.add(e.position + glm::vec3(0, 1.6f, 0), glm::vec3(1.0f, 0.42f, 0.12f) * 22.0f, 8.0f, 6.0f,
@@ -1204,8 +1273,7 @@ void Game::consumeEvents(const std::vector<sim::SimEvent>& events)
                        e.a == 0 ? "The " + flag.substr(4) + " went home" : who + " returned " + flag);
             else
                 notify(ours ? ui::MessageKind::Bad : ui::MessageKind::Good, who + " captured " + flag + "!");
-            m_effects.push_back({Effect::Kind::Flash, e.position + glm::vec3(0, 2, 0), {},
-                                 glm::vec4(teamColor(flagTeam), 1.0f), 2.0f, 0.0f, 0.4f});
+            m_explosions.burst(e.position, teamColor(flagTeam), render::Burst::Flag);
             break;
         }
         case Type::MatchEnded: {
@@ -1359,8 +1427,36 @@ void Game::drawRadar(const game::ClientView& view, const game::RadarView& radar,
         marker(p + dir * size, yaw, size * 0.5f, color);
     };
 
+    // A filled disc of `radius` pixels, as horizontal strips that don't overlap
+    // (so a see-through one is even).
+    auto disc = [&](glm::vec2 p, float radius, const glm::vec4& color) {
+        const int strips = std::clamp(static_cast<int>(radius), 3, 40);
+        const float h = 2.0f * radius / static_cast<float>(strips);
+        for (int i = 0; i < strips; ++i) {
+            const float y = -radius + (static_cast<float>(i) + 0.5f) * h;
+            const float w = std::sqrt(std::max(radius * radius - y * y, 0.0f));
+            m_renderer.drawRect({p.x - w, p.y + y - 0.5f * h}, {p.x + w, p.y + y + 0.5f * h}, color);
+        }
+    };
+    // A pickup: a diamond, with a dark edge so it reads over floors and walls.
+    auto diamond = [&](glm::vec2 p, float size, const glm::vec4& color) {
+        const glm::vec2 u = glm::vec2(0.7071f, 0.7071f) * size, v{-u.y, u.x};
+        const float edge = 1.4f;
+        m_renderer.drawQuad(p - 0.5f * edge * (u + v), u * edge, v * edge, {0.0f, 0.0f, 0.0f, 0.7f});
+        m_renderer.drawQuad(p - 0.5f * (u + v), u, v, color);
+    };
+
     m_renderer.drawRect(lo, hi, {0.05f, 0.07f, 0.09f, 0.88f});
     m_renderer.setClip(lo, hi);
+    // Spawn zones underneath everything: faint discs in their team's colour
+    // (white in free-for-all), with a brighter dot where tanks appear.
+    const bool teams = teamCount() > 1;
+    for (const sim::SpawnPoint& sp : world().spawnPoints()) {
+        const glm::vec3 rgb = teams ? teamColor(sp.team) : glm::vec3(0.85f);
+        const glm::vec2 p = toPixel(sp.position);
+        disc(p, std::max(sp.radius * ppm, 4.0f * scale), glm::vec4(rgb, 0.2f));
+        disc(p, 2.0f * scale, glm::vec4(rgb, 0.7f));
+    }
     for (const sim::Solid& s : world().solids()) {
         const sim::CollisionShape& b = s.shape;
         // Footprints: boxes and ramps as their rectangles (ramps a little
@@ -1380,10 +1476,15 @@ void Game::drawRadar(const game::ClientView& view, const game::RadarView& radar,
             m_renderer.drawQuad(toPixel(corner), toPixelVec(ax), toPixelVec(az), color);
         }
     }
+    // Pickups on the ground now (the same colours as the fallback cubes:
+    // green armor, yellow ammo); a taken one is gone until it comes back.
+    for (const sim::Pickup& p : view.pickups)
+        diamond(toPixel(p.position), 5.0f * scale,
+                p.type == sim::PickupType::Armor ? glm::vec4(0.25f, 0.9f, 0.35f, 1.0f) : glm::vec4(1.0f, 0.8f, 0.2f, 1.0f));
     for (const sim::Flag& f : view.flags)
         marker(toPixel(f.position), 0.0f, 5.0f * scale, glm::vec4(teamColor(f.team), 1.0f));
 
-    const bool ffa = teamCount() <= 1;
+    const bool ffa = !teams;
     for (const game::RadarBlip& b : radar.blips) {
         const sim::Tank* t = findById(view.tanks, b.id);
         const int team = t ? t->team : 0;
@@ -1440,6 +1541,9 @@ void Game::resetRoomView()
     m_flags.clear();
     m_viewTanks.clear();
     m_effects.clear();
+    m_explosions.clear();
+    m_shieldHits.clear();
+    m_shake = 0.0f;
     m_lightPool.clear();
     m_decalPool.clear();
     m_hitMarker = 0.0f;
@@ -2034,6 +2138,7 @@ game::ClientView Game::offlineView(float alpha) const
 bool Game::frame(double elapsedSeconds)
 {
     const float dt = static_cast<float>(elapsedSeconds);
+    m_frameDt = dt;
     m_time += dt;
     // The last frame's figures, then this frame's timings. A GPU-timing
     // frame is slow on purpose: its length isn't counted.
@@ -2075,6 +2180,10 @@ bool Game::frame(double elapsedSeconds)
     for (Effect& fx : m_effects)
         fx.age += dt;
     std::erase_if(m_effects, [](const Effect& fx) { return fx.age >= fx.duration; });
+    m_explosions.update(dt, [this](const glm::vec3& origin, const glm::vec3& dir, float maxDistance) {
+        return world().raycastStatic(origin, dir, maxDistance);
+    });
+    m_shake = std::max(0.0f, m_shake - dt * 2.2f);
     m_lightPool.update(dt);
     m_decalPool.update(dt);
 
@@ -2142,6 +2251,14 @@ std::optional<glm::vec2> Game::project(const glm::vec3& p) const
     const glm::vec2 ndc = glm::vec2(clip) / clip.w;
     const glm::vec2 size = glm::vec2(m_renderer.pixelSize());
     return glm::vec2{(ndc.x * 0.5f + 0.5f) * size.x, (0.5f - ndc.y * 0.5f) * size.y};
+}
+
+const render::Model* Game::visualModel(const sim::PartVisual& visual)
+{
+    if (visual.model.empty())
+        return nullptr;
+    const render::Model& model = propModel(visual.model);
+    return model.nodes.empty() ? nullptr : &model;
 }
 
 const render::Model& Game::propModel(const std::string& name)
@@ -2235,46 +2352,99 @@ void Game::drawTank(const sim::Tank& t)
         }
     }
     render::drawModel(m_renderer, hull, root, poses, color, teamMask);
+    // Turbo Boost and Jump Jets fire from their part's nozzles (visuals.json "exhausts").
+    const bool jets = t.effectOn(sim::AccessoryEffect::JumpJets);
+    const bool thrusting = jets || t.effectOn(sim::AccessoryEffect::Turbo);
+    const render::Thrust style = jets ? render::Thrust::Jets : render::Thrust::Turbo;
+    bool flamed = false;
+    glm::vec3 flameCentre(0.0f);
+    int flames = 0;
     for (const sim::TankPart& part : look.parts) {
         const glm::mat4& frame = part.node == sim::MountNode::Turret   ? turret
                                  : part.node == sim::MountNode::Barrel ? barrel
                                                                        : glm::mat4(1.0f);
         const glm::mat4 m = glm::scale(glm::translate(root * frame, part.offset), glm::vec3(part.scale));
         render::drawModel(m_renderer, propModel(part.model), m, {}, color, teamMask);
+        if (!thrusting || !part.visual || part.item != t.loadout.active)
+            continue;
+        const float scale = glm::length(glm::vec3(m[0]));
+        for (const sim::PartExhaust& ex : part.visual->exhausts) {
+            glm::vec3 at, dir;
+            float size = scale;
+            if (ex.mount.empty()) { // on the part
+                at = glm::vec3(m * glm::vec4(ex.at, 1.0f));
+                dir = glm::normalize(glm::mat3(m) * ex.dir);
+            } else { // on the hull, from one of its mount points
+                const auto point = kit.points.find(ex.mount);
+                if (point == kit.points.end())
+                    continue;
+                at = glm::vec3(root * glm::vec4(point->second + ex.at, 1.0f));
+                dir = glm::normalize(glm::mat3(root) * ex.dir);
+                size = kit.scale;
+            }
+            emitThrust(at, dir, style, size);
+            flameCentre += at;
+            ++flames;
+            flamed = true;
+        }
     }
+    if (thrusting && !flamed) {
+        // A part with no exhausts given: two flames from the back of the hull (down, for jets).
+        const glm::vec3 size = t.chassis->hitbox;
+        for (int side = -1; side <= 1; side += 2) {
+            const glm::vec3 local{side * size.x * 0.25f, size.y * 0.4f, -size.z * 0.5f};
+            const glm::vec3 at = t.position + sim::rotateY(local, t.hullYaw);
+            const glm::vec3 dir = jets ? glm::vec3(0, -1, 0) : sim::rotateY({0, 0, -1}, t.hullYaw);
+            emitThrust(at, dir, style, 1.0f);
+            flameCentre += at;
+            ++flames;
+        }
+    }
+    if (flames > 0) // one light for the lot, renewed every frame while they burn
+        m_lightPool.add(flameCentre / static_cast<float>(flames),
+                        jets ? glm::vec3(1.0f, 0.55f, 0.2f) * 30.0f : glm::vec3(0.45f, 0.65f, 1.0f) * 20.0f,
+                        jets ? 6.0f : 4.5f, std::max(m_frameDt * 1.5f, 0.02f));
 
     const glm::vec3 size = t.chassis->hitbox;
     const glm::vec3 center = t.hitbox().center();
-    // Team modes: a coloured marker above the turret, readable at any distance.
-    if (teamCount() > 1) {
+    // Team modes: a marker in the team's colour above the tank, readable at any
+    // distance: its model (defs/visuals.json) spinning slowly, else a diamond.
+    if (const render::Model* marker = teamCount() > 1 ? visualModel(m_defs.visuals.marker) : nullptr) {
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), t.position + glm::vec3(0.0f, size.y + 0.75f, 0.0f));
+        m = glm::rotate(m, m_time * 1.5f, glm::vec3(0, 1, 0));
+        render::drawModel(m_renderer, *marker, glm::scale(m, glm::vec3(m_defs.visuals.marker.scale)), {},
+                          glm::vec4(teamColor(t.team), 1.0f), 1.0f);
+    } else if (teamCount() > 1) {
         glm::mat4 m = glm::translate(glm::mat4(1.0f), t.position + glm::vec3(0.0f, size.y + 1.1f, 0.0f));
         m = glm::rotate(m, glm::quarter_pi<float>(), glm::vec3(0, 0, 1));
         m = glm::rotate(m, glm::quarter_pi<float>(), glm::vec3(1, 0, 0));
         m_renderer.drawMesh(m_cube, glm::scale(m, glm::vec3(0.45f)), glm::vec4(teamColor(t.team), 1.0f),
                             render::Material::Unlit);
     }
-    // Accessory and shield visuals.
+    // Accessory and shield visuals. Shields are hexagon forcefields that flash
+    // when they stop a shot.
+    float flash = 0.0f;
+    if (const auto hit = m_shieldHits.find(t.id); hit != m_shieldHits.end())
+        flash = std::max(0.0f, 1.0f - (m_time - hit->second) * 3.0f);
+    const glm::vec4 shieldColor{0.4f, 0.75f, 1.0f, 0.3f};
     if (t.effectOn(sim::AccessoryEffect::Shield)) {
-        const float d = std::max({size.x, size.y, size.z}) * 1.35f;
-        m_renderer.drawMesh(m_sphere, glm::scale(glm::translate(glm::mat4(1.0f), center), glm::vec3(d)),
-                            {0.4f, 0.75f, 1.0f, 0.28f}, render::Material::Unlit);
+        const float d = std::max({size.x, size.y, size.z}) * 1.35f * (1.0f + 0.012f * std::sin(m_time * 5.0f));
+        m_renderer.drawMesh(m_shieldSphere, glm::scale(glm::translate(glm::mat4(1.0f), center), glm::vec3(d)),
+                            shieldColor, render::Material::Shield, d / 0.6f, render::kDefaultMaterial, flash,
+                            {m_time, 0.0f});
     }
     if (t.shieldUp) {
-        const glm::vec3 fwd = sim::forwardFromYaw(t.aimYaw);
-        glm::mat4 m = glm::translate(glm::mat4(1.0f), t.turretPivot() + fwd * (size.z * 0.5f + 0.6f));
-        m = glm::rotate(m, t.aimYaw, glm::vec3(0, 1, 0));
-        m = glm::scale(m, glm::vec3(size.x * 1.4f, size.y * 1.3f, 0.15f));
-        m_renderer.drawMesh(m_cube, m, {0.45f, 0.75f, 1.0f, 0.4f}, render::Material::Unlit);
-    }
-    if (t.effectOn(sim::AccessoryEffect::JumpJets) || t.effectOn(sim::AccessoryEffect::Turbo)) {
-        const bool jets = t.effectOn(sim::AccessoryEffect::JumpJets);
-        const float flicker = 0.8f + 0.2f * std::sin(m_time * 60.0f);
-        for (int side = -1; side <= 1; side += 2) {
-            const glm::vec3 local = jets ? glm::vec3(side * size.x * 0.3f, -0.3f, -size.z * 0.25f)
-                                         : glm::vec3(side * size.x * 0.25f, size.y * 0.4f, -size.z * 0.5f - 0.3f);
-            const glm::vec3 p = t.position + sim::rotateY(local, t.hullYaw);
-            m_renderer.drawMesh(m_cube, glm::scale(glm::translate(glm::mat4(1.0f), p), glm::vec3(0.35f * flicker)),
-                                {1.0f, 0.6f, 0.15f, 1.0f}, render::Material::Unlit);
+        // A curved panel around the turret, as wide as the arc it guards.
+        float arc = 120.0f;
+        for (const sim::WeaponDef* w : t.weapons)
+            if (w && w->type == sim::WeaponType::Shield)
+                arc = w->arc;
+        if (const auto mesh = m_shieldArcs.find(static_cast<int>(std::lround(arc))); mesh != m_shieldArcs.end()) {
+            const float r = size.z * 0.5f + 0.6f;
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), t.turretPivot());
+            m = glm::rotate(m, t.aimYaw, glm::vec3(0, 1, 0));
+            m_renderer.drawMesh(mesh->second, glm::scale(m, glm::vec3(r)), shieldColor + glm::vec4(0, 0, 0, 0.15f),
+                                render::Material::Shield, r / 0.45f, render::kDefaultMaterial, flash, {m_time, 1.0f});
         }
     }
     if (t.effectOn(sim::AccessoryEffect::Jamming) || t.effectOn(sim::AccessoryEffect::Sensors)) {
@@ -2315,7 +2485,7 @@ void Game::draw(const game::ClientView& view)
     // Third-person camera behind the turret, pulled in if a wall is in the way.
     // The server checks line of sight from the same place (sim/Visibility).
     const sim::CameraPose camera = sim::thirdPersonCamera(w, player);
-    const glm::vec3 camPos = camera.position;
+    const glm::vec3 camPos = camera.position + shakeOffset();
     const glm::vec3 camDir = camera.direction;
 
     const glm::ivec2 px = m_renderer.pixelSize();
@@ -2338,8 +2508,11 @@ void Game::draw(const game::ClientView& view)
     }
     m_audio.setEngines(m_engineSources);
 
-    // Ground and map geometry (auto-repeating grid material).
-    m_renderer.drawMesh(m_ground, glm::mat4(1.0f), {0.47f, 0.50f, 0.42f, 1.0f}, render::Material::Grid, 4.0f);
+    // Ground and map geometry, each in its material's look (defs/materials.json).
+    {
+        const render::ShapeLook& ground = m_looks.look("ground");
+        m_renderer.drawMesh(m_ground, glm::mat4(1.0f), ground.color, ground.shading, ground.cell, ground.surface);
+    }
     for (std::size_t i = 0; i < w.solids().size(); ++i) {
         const sim::Solid& s = w.solids()[i];
         if (!s.visible)
@@ -2348,8 +2521,8 @@ void Game::draw(const game::ClientView& view)
         const render::MeshId mesh = shape.kind == sim::ShapeKind::Ramp       ? m_wedge
                                     : shape.kind == sim::ShapeKind::Cylinder ? m_cylinder
                                                                              : m_cube;
-        m_renderer.drawMesh(mesh, boxMatrix(shape.bounds()), materialColor(s.material), render::Material::Grid,
-                            s.material == "wall" ? 2.0f : 1.0f);
+        const render::ShapeLook& look = m_looks.look(s.material);
+        m_renderer.drawMesh(mesh, boxMatrix(shape.bounds()), look.color, look.shading, look.cell, look.surface);
     }
     // Props: every copy of a model shares its meshes, so the renderer draws
     // each mesh of a kind of prop in one instanced call.
@@ -2375,10 +2548,11 @@ void Game::draw(const game::ClientView& view)
         if (!t.alive)
             continue;
         const float health = t.hitPoints / t.maxHitPoints;
-        glm::vec4 color = materialColor("target") * glm::vec4(glm::vec3(0.5f + 0.5f * health), 1.0f);
+        const render::ShapeLook& look = m_looks.look("target");
+        glm::vec4 color = look.color * glm::vec4(glm::vec3(0.5f + 0.5f * health), 1.0f);
         if (i < m_targetFlash.size() && m_targetFlash[i] > 0.0f)
             color = {1.0f, 1.0f, 1.0f, 1.0f};
-        m_renderer.drawMesh(m_cube, boxMatrix(t.box), color, render::Material::Grid, 0.5f);
+        m_renderer.drawMesh(m_cube, boxMatrix(t.box), color, look.shading, look.cell, look.surface);
     }
 
     // Tanks.
@@ -2395,8 +2569,21 @@ void Game::draw(const game::ClientView& view)
             drawTank(drawn);
         }
 
-    // Drones: a base and a small turret.
+    // Drones: their model (defs/visuals.json), the "turret" node turned to aim,
+    // in team colours; without one, a base and a small turret of boxes.
+    const render::Model* droneModel = visualModel(m_defs.visuals.drone);
     for (const sim::Drone& d : view.drones) {
+        if (droneModel) {
+            const int teams = teamCount();
+            const glm::vec4 color = teams > 1 ? glm::vec4(teamColor(d.team), 1.0f) : glm::vec4(1.0f);
+            std::vector<render::NodePose> poses;
+            if (const int turret = droneModel->findNode("turret"); turret >= 0)
+                poses.push_back({turret, glm::rotate(glm::mat4(1.0f), d.aimYaw, glm::vec3(0, 1, 0))});
+            const glm::mat4 root =
+                glm::scale(glm::translate(glm::mat4(1.0f), d.position), glm::vec3(m_defs.visuals.drone.scale));
+            render::drawModel(m_renderer, *droneModel, root, poses, color, teams > 1 ? 1.0f : 0.0f);
+            continue;
+        }
         const glm::vec4 tint = teamTint(d.team, teamCount());
         m_renderer.drawMesh(m_cube, boxMatrix(d.hitbox()), glm::vec4(0.45f, 0.47f, 0.5f, 1.0f) * tint);
         glm::mat4 head = glm::translate(glm::mat4(1.0f), d.position + glm::vec3(0, 1.0f, 0));
@@ -2406,9 +2593,19 @@ void Game::draw(const game::ClientView& view)
                             {0.2f, 0.2f, 0.22f, 1.0f});
     }
 
-    // Pickups: spinning, bobbing cubes (green armor, yellow ammo).
+    // Pickups: their models (defs/visuals.json), spinning and bobbing; a type
+    // without one is a cube (green armor, yellow ammo).
     for (const sim::Pickup& p : view.pickups) {
         const float bob = 0.6f + 0.2f * std::sin(m_time * 3.0f + static_cast<float>(p.id));
+        const auto visual = m_defs.visuals.pickups.find(p.type == sim::PickupType::Armor ? "armor" : "ammo");
+        const render::Model* model = visual != m_defs.visuals.pickups.end() ? &propModel(visual->second.model) : nullptr;
+        if (model && !model->nodes.empty()) {
+            // Its bottom where the cube's would be: 0.4 m below the bob height.
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), p.position + glm::vec3(0, bob - 0.4f, 0));
+            m = glm::rotate(m, m_time * 2.0f, glm::vec3(0, 1, 0));
+            render::drawModel(m_renderer, *model, glm::scale(m, glm::vec3(visual->second.scale)));
+            continue;
+        }
         glm::mat4 m = glm::translate(glm::mat4(1.0f), p.position + glm::vec3(0, bob, 0));
         m = glm::rotate(m, m_time * 2.0f, glm::vec3(0, 1, 0));
         m = glm::scale(m, glm::vec3(0.8f));
@@ -2419,8 +2616,23 @@ void Game::draw(const game::ClientView& view)
 
     drawFlags(view);
 
-    // Projectiles and effects (unlit).
+    // Projectiles: their weapon's model (defs/visuals.json), nose along the way
+    // it flies; a weapon without one shoots cubes of its colour (unlit).
     for (const sim::Projectile& p : view.projectiles) {
+        if (p.weapon) {
+            const auto visual = m_defs.visuals.projectiles.find(p.weapon->id);
+            if (const render::Model* model =
+                    visual != m_defs.visuals.projectiles.end() ? visualModel(visual->second) : nullptr) {
+                const float speed = glm::length(p.velocity);
+                const glm::vec3 forward = speed > 1e-3f ? p.velocity / speed : glm::vec3(0, 0, 1);
+                const glm::vec3 up = std::abs(forward.y) > 0.99f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
+                const glm::vec3 side = glm::normalize(glm::cross(up, forward));
+                glm::mat4 m(glm::vec4(side, 0.0f), glm::vec4(glm::cross(forward, side), 0.0f), glm::vec4(forward, 0.0f),
+                            glm::vec4(p.position, 1.0f));
+                render::drawModel(m_renderer, *model, glm::scale(m, glm::vec3(visual->second.scale)));
+                continue;
+            }
+        }
         const glm::vec3 c = p.weapon ? p.weapon->color : glm::vec3(0.6f, 1.0f, 1.0f);
         const float size = std::max(p.radius * 2.5f, 0.25f);
         m_renderer.drawMesh(m_cube, glm::scale(glm::translate(glm::mat4(1.0f), p.position), glm::vec3(size)),
@@ -2434,16 +2646,10 @@ void Game::draw(const game::ClientView& view)
     m_decalPool.collect(m_frameDecals);
     for (const render::Decal& decal : m_frameDecals)
         m_renderer.addDecal(decal);
+    m_explosions.draw(m_renderer, {m_puff, m_cube});
     for (const Effect& fx : m_effects) {
         const float t = fx.age / fx.duration;
         switch (fx.kind) {
-        case Effect::Kind::Flash: {
-            const glm::mat4 m =
-                glm::scale(glm::translate(glm::mat4(1.0f), fx.position), glm::vec3(fx.size * (0.4f + t)));
-            m_renderer.drawMesh(m_cube, m, glm::mix(fx.color, glm::vec4(0.3f, 0.3f, 0.3f, 1.0f), t),
-                                render::Material::Unlit);
-            break;
-        }
         case Effect::Kind::Sphere: {
             const glm::mat4 m =
                 glm::scale(glm::translate(glm::mat4(1.0f), fx.position), glm::vec3(fx.size * (0.3f + 0.7f * t)));
@@ -2451,10 +2657,30 @@ void Game::draw(const game::ClientView& view)
                                 render::Material::Unlit);
             break;
         }
-        case Effect::Kind::Beam:
-            m_renderer.drawMesh(m_cube, segmentMatrix(fx.position, fx.end, fx.size * (1.0f - 0.5f * t)),
-                                glm::vec4(glm::vec3(fx.color), fx.color.a * (1.0f - t)), render::Material::Unlit);
+        case Effect::Kind::Beam: {
+            // Full strength for a moment, then it thins and fades.
+            const float fade = 1.0f - glm::smoothstep(0.3f, 1.0f, t);
+            // Never thinner than a few pixels where it passes nearest the
+            // camera, so a distant beam doesn't break up.
+            const glm::vec3 seg = fx.end - fx.position;
+            const float k = glm::clamp(glm::dot(camPos - fx.position, seg) / std::max(glm::dot(seg, seg), 1e-6f), 0.0f, 1.0f);
+            const float nearest = glm::distance(camPos, fx.position + seg * k);
+            const float pixel = 2.0f * std::tan(fov * 0.5f) / std::max(static_cast<float>(px.y), 1.0f);
+            const float width = std::max(fx.size * (0.6f + 0.4f * fade), nearest * pixel * 4.0f);
+            m_renderer.drawMesh(m_beamTube, segmentMatrix(fx.position, fx.end, width),
+                                glm::vec4(glm::vec3(fx.color), fade), render::Material::Beam,
+                                glm::distance(fx.position, fx.end), render::kDefaultMaterial, 0.0f,
+                                {m_time, static_cast<float>(fx.beam)});
             break;
+        }
+        case Effect::Kind::Glow: {
+            const float fade = 1.0f - t;
+            const glm::vec3 hot = glm::vec3(fx.color) * 3.0f + glm::vec3(1.5f);
+            m_renderer.drawMesh(m_puff, glm::scale(glm::translate(glm::mat4(1.0f), fx.position),
+                                                   glm::vec3(fx.size * (0.7f + 0.3f * fade))),
+                                glm::vec4(hot, 0.6f * fade), render::Material::Unlit);
+            break;
+        }
         }
     }
 
@@ -2589,6 +2815,7 @@ void Game::drawHud(const game::ClientView& view, const sim::Tank& player, glm::v
 void Game::drawFlags(const game::ClientView& view)
 {
     const float radius = m_defs.match.flagRadius;
+    const render::Model* flagModel = visualModel(m_defs.visuals.flag);
     for (const sim::Flag& f : view.flags) {
         const glm::vec3 color = teamColor(f.team);
         // Base pad: where the flag lives and where its team captures.
@@ -2605,6 +2832,19 @@ void Game::drawFlags(const game::ClientView& view)
                 base.y += carrier->chassis->hitbox.y;
             pole = 2.6f;
         }
+        const float blink = f.state == sim::Flag::State::Dropped ? 0.6f + 0.4f * std::sin(m_time * 8.0f) : 1.0f;
+        if (flagModel) {
+            // Its model (defs/visuals.json), turning slowly about the pole, the
+            // "cloth" node swaying; smaller on a carrier, like the boxes' pole.
+            glm::mat4 root = glm::translate(glm::mat4(1.0f), base);
+            root = glm::rotate(root, m_time * 1.5f + static_cast<float>(f.team), glm::vec3(0, 1, 0));
+            root = glm::scale(root, glm::vec3(m_defs.visuals.flag.scale * pole / 4.0f));
+            std::vector<render::NodePose> poses;
+            if (const int cloth = flagModel->findNode("cloth"); cloth >= 0)
+                poses.push_back({cloth, glm::rotate(glm::mat4(1.0f), 0.15f * std::sin(m_time * 6.0f), glm::vec3(0, 0, 1))});
+            render::drawModel(m_renderer, *flagModel, root, poses, glm::vec4(color * blink, 1.0f), 1.0f);
+            continue;
+        }
         m_renderer.drawMesh(m_cube,
                             glm::scale(glm::translate(glm::mat4(1.0f), base + glm::vec3(0, pole * 0.5f, 0)),
                                        glm::vec3(0.12f, pole, 0.12f)),
@@ -2613,7 +2853,6 @@ void Game::drawFlags(const game::ClientView& view)
         cloth = glm::rotate(cloth, m_time * 1.5f + static_cast<float>(f.team), glm::vec3(0, 1, 0));
         cloth = glm::rotate(cloth, 0.15f * std::sin(m_time * 6.0f), glm::vec3(0, 0, 1));
         cloth = glm::translate(cloth, glm::vec3(0.75f, 0, 0));
-        const float blink = f.state == sim::Flag::State::Dropped ? 0.6f + 0.4f * std::sin(m_time * 8.0f) : 1.0f;
         m_renderer.drawMesh(m_cube, glm::scale(cloth, glm::vec3(1.5f, 0.9f, 0.06f)), glm::vec4(color * blink, 1.0f),
                             render::Material::Unlit);
     }

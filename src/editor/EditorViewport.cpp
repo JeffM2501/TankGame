@@ -581,6 +581,17 @@ const render::Model& Editor::model(const std::string& name)
     return m_models.emplace(name, loaded ? std::move(*loaded) : render::Model{}).first->second;
 }
 
+const render::Model& Editor::kitModel(const std::string& name)
+{
+    if (const auto it = m_kitModels.find(name); it != m_kitModels.end())
+        return it->second;
+    std::string error;
+    auto loaded = render::loadModel(m_renderer, sim::modelFile(m_dataDir / "models", name), &error);
+    if (!loaded)
+        TG_WARN("model '{}': {}", name, error);
+    return m_kitModels.emplace(name, loaded ? std::move(*loaded) : render::Model{}).first->second;
+}
+
 void Editor::drawScene()
 {
     if (inGraph())
@@ -590,11 +601,15 @@ void Editor::drawScene()
     const bool prefab = isPrefabDocument();
     const glm::vec2 size = m_scene.valid() && !prefab ? m_scene.map().size : glm::vec2(prefab ? 60.0f : 200.0f);
     // The ground: the playable area, and a darker margin round it.
+    // In the ground material's look; as a grid, its lines follow the editing grid.
+    const render::ShapeLook& ground = m_looks.look("ground");
+    const bool gridded = ground.shading == render::Material::Grid;
     m_renderer.drawMesh(m_ground,
                         glm::scale(glm::translate(glm::mat4(1.0f), {0, -0.05f, 0}), {size.x * 4.0f, 1, size.y * 4.0f}),
-                        {0.30f, 0.32f, 0.28f, 1.0f}, render::Material::Grid, 4.0f);
-    m_renderer.drawMesh(m_ground, glm::scale(glm::mat4(1.0f), {size.x, 1, size.y}), {0.47f, 0.50f, 0.42f, 1.0f},
-                        render::Material::Grid, std::max(m_grid, 1.0f) * 4.0f);
+                        glm::vec4(glm::vec3(ground.color) * 0.65f, 1.0f), ground.shading,
+                        gridded ? 4.0f : ground.cell, ground.surface);
+    m_renderer.drawMesh(m_ground, glm::scale(glm::mat4(1.0f), {size.x, 1, size.y}), ground.color, ground.shading,
+                        gridded ? std::max(m_grid, 1.0f) * 4.0f : ground.cell, ground.surface);
     if (!prefab) {
         const glm::vec4 edge{0.95f, 0.95f, 0.95f, 0.45f};
         for (const auto& [base, extent] :
@@ -603,11 +618,11 @@ void Editor::drawScene()
               std::pair{glm::vec3(size.x * 0.5f, 0, 0), glm::vec3(0.3f, 0.2f, size.y)},
               std::pair{glm::vec3(-size.x * 0.5f, 0, 0), glm::vec3(0.3f, 0.2f, size.y)}})
             render::drawShape(m_renderer, m_shapes, sim::CollisionShape::make(sim::ShapeKind::Box, base, extent, 0.0f),
-                              edge, "", false);
+                              edge);
     } else { // a prefab's origin: where an instance's position puts it
         render::drawShape(m_renderer, m_shapes,
                           sim::CollisionShape::make(sim::ShapeKind::Cylinder, {0, 0, 0}, {1.0f, 0.05f, 1.0f}, 0.0f),
-                          {1.0f, 0.85f, 0.3f, 0.6f}, "", false);
+                          {1.0f, 0.85f, 0.3f, 0.6f});
     }
 
     if (m_scene.valid()) {
@@ -654,12 +669,12 @@ void Editor::drawGhost(const Placeable& what, const glm::vec3& at)
     if (!drawn)
         render::drawShape(m_renderer, m_shapes,
                           sim::CollisionShape::make(sim::ShapeKind::Box, at, glm::vec3(edit::Scene::kMarkerSize), 0.0f),
-                          {0.45f, 0.75f, 1.0f, 0.45f}, "", false);
+                          {0.45f, 0.75f, 1.0f, 0.45f});
     // A post down to the ground, so the spot is clear.
     render::drawShape(m_renderer, m_shapes,
                       sim::CollisionShape::make(sim::ShapeKind::Box, glm::vec3(at.x, 0.0f, at.z),
                                                 glm::vec3(0.08f, std::max(at.y, 0.0f) + 6.0f, 0.08f), 0.0f),
-                      {0.45f, 0.75f, 1.0f, 0.7f}, "", false);
+                      {0.45f, 0.75f, 1.0f, 0.7f});
 }
 
 void Editor::drawMapEntity(const sim::MapEntity& e, const glm::vec3& offset, float alpha)
@@ -673,8 +688,8 @@ void Editor::drawMapEntity(const sim::MapEntity& e, const glm::vec3& offset, flo
     bool drawn = false;
     if (e.shape) {
         const auto shape = sim::CollisionShape::make(edit::shapeKind(e.shape->type), p, e.shape->size, yaw);
-        const glm::vec4 color = e.target ? render::materialColor("target") : render::materialColor(e.shape->material);
-        render::drawShape(m_renderer, m_shapes, shape, faded(color), e.shape->material);
+        render::drawShape(m_renderer, m_shapes, shape, m_looks.look(e.target ? "target" : e.shape->material),
+                          glm::vec4(1.0f, 1.0f, 1.0f, alpha));
         drawn = true;
     }
     if (e.model) {
@@ -693,7 +708,20 @@ void Editor::drawMapEntity(const sim::MapEntity& e, const glm::vec3& offset, flo
                             glm::vec4(team, alpha));
         drawn = true;
     }
+    bool pickupModel = false;
     if (e.pickup) {
+        // Its model, standing where the game's would at the bottom of its bob; else a cube.
+        const auto visual = m_visuals.pickups.find(e.pickup->type == sim::PickupType::Armor ? "armor" : "ammo");
+        const render::Model* look = visual != m_visuals.pickups.end() ? &kitModel(visual->second.model) : nullptr;
+        if (look && !look->nodes.empty()) {
+            const glm::mat4 root = glm::rotate(glm::translate(glm::mat4(1.0f), p + glm::vec3(0, 0.2f, 0)), yaw,
+                                               glm::vec3(0, 1, 0));
+            render::drawModel(m_renderer, *look, glm::scale(root, glm::vec3(visual->second.scale)),
+                              {}, glm::vec4(1.0f, 1.0f, 1.0f, alpha));
+            drawn = pickupModel = true;
+        }
+    }
+    if (e.pickup && !pickupModel) {
         const glm::vec4 color = e.pickup->type == sim::PickupType::Armor ? glm::vec4(0.35f, 0.75f, 1.0f, 1.0f)
                                                                          : glm::vec4(0.95f, 0.80f, 0.30f, 1.0f);
         m_renderer.drawMesh(m_shapes.cube,
@@ -708,30 +736,38 @@ void Editor::drawMapEntity(const sim::MapEntity& e, const glm::vec3& offset, flo
         m_renderer.drawMesh(m_shapes.cylinder,
                             glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0, 0.04f, 0)), {5.0f, 0.06f, 5.0f}),
                             glm::vec4(team, 0.35f * alpha), render::Material::Unlit);
-        m_renderer.drawMesh(m_shapes.cube, glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0, 1.5f, 0)),
-                                                      {0.12f, 3.0f, 0.12f}),
-                            faded({0.75f, 0.75f, 0.78f, 1.0f}));
-        m_renderer.drawMesh(m_shapes.cube, glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0.8f, 2.5f, 0)),
-                                                      {1.5f, 0.9f, 0.06f}),
-                            glm::vec4(team, alpha));
+        // The game's flag model in its team's colour, standing still; else a pole and cloth.
+        const render::Model* look = m_visuals.flag.model.empty() ? nullptr : &kitModel(m_visuals.flag.model);
+        if (look && !look->nodes.empty()) {
+            const glm::mat4 root = glm::rotate(glm::translate(glm::mat4(1.0f), p), yaw, glm::vec3(0, 1, 0));
+            render::drawModel(m_renderer, *look, glm::scale(root, glm::vec3(m_visuals.flag.scale)), {},
+                              glm::vec4(team, alpha), 1.0f);
+        } else {
+            m_renderer.drawMesh(m_shapes.cube, glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0, 1.5f, 0)),
+                                                          {0.12f, 3.0f, 0.12f}),
+                                faded({0.75f, 0.75f, 0.78f, 1.0f}));
+            m_renderer.drawMesh(m_shapes.cube, glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0.8f, 2.5f, 0)),
+                                                          {1.5f, 0.9f, 0.06f}),
+                                glm::vec4(team, alpha));
+        }
         drawn = true;
     }
     if (e.trigger) {
         render::drawShape(m_renderer, m_shapes, sim::CollisionShape::make(sim::ShapeKind::Box, p, e.trigger->size, yaw),
-                          {1.0f, 0.55f, 0.15f, 0.16f * alpha}, "", false);
+                          {1.0f, 0.55f, 0.15f, 0.16f * alpha});
         drawn = true;
     }
     if (!drawn) // nothing to show: a marker to click
         render::drawShape(m_renderer, m_shapes,
                           sim::CollisionShape::make(sim::ShapeKind::Box, p, glm::vec3(edit::Scene::kMarkerSize), yaw),
-                          {0.8f, 0.8f, 0.85f, 0.4f * alpha}, "", false);
+                          {0.8f, 0.8f, 0.85f, 0.4f * alpha});
 }
 
 void Editor::drawHighlight(std::size_t source, const glm::vec4& color)
 {
     for (const edit::PickVolume& v : m_scene.volumes())
         if (m_scene.sources()[v.entity] == source)
-            render::drawShape(m_renderer, m_shapes, grown(v.shape, 0.06f), color, "", false);
+            render::drawShape(m_renderer, m_shapes, grown(v.shape, 0.06f), color);
 }
 
 } // namespace tg::editor

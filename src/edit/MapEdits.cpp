@@ -385,6 +385,7 @@ std::optional<DocJson> fieldValueFromText(const sim::FieldSpec& field, const Doc
     case sim::FieldType::Choice:
     case sim::FieldType::Prefab:
     case sim::FieldType::Model:
+    case sim::FieldType::Material:
         return DocJson(text);
     case sim::FieldType::Keys:
     case sim::FieldType::Movers:

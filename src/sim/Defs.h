@@ -3,6 +3,7 @@
 // Data-driven gameplay definitions loaded from data/defs/*.json.
 // Numbers are first drafts, meant to be tuned in playtests.
 
+#include "sim/MapMaterials.h"
 #include "sim/Visuals.h"
 
 #include <glm/vec3.hpp>
@@ -192,6 +193,7 @@ struct Defs {
     std::map<std::string, Loadout> defaultLoadouts; // by chassis id
     std::map<std::string, LoadoutPreset> presets;
     TankVisuals visuals; // defs/visuals.json
+    MapMaterials materials; // defs/materials.json: how map shapes look
     MovementDef movement;
     PickupRules pickups;
     MatchRules match;

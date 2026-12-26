@@ -192,9 +192,9 @@ TEST_CASE("glTF materials and their embedded images are read")
 TEST_CASE("Models without textures keep their factors")
 {
     std::string error;
-    SUBCASE("A shipped prop, from its file")
+    SUBCASE("A shipped kit part, from its file")
     {
-        const auto model = readModel(dataDir() / "models" / "props" / "crate.glb", &error);
+        const auto model = readModel(dataDir() / "models" / "weapons" / "wpn_cannon_ribbed.glb", &error);
         REQUIRE_MESSAGE(model, error);
         CHECK(model->images.empty());
         REQUIRE_FALSE(model->materials.empty());
@@ -211,6 +211,17 @@ TEST_CASE("Models without textures keep their factors")
                 CHECK_FALSE(prim.mesh.indices.empty());
             }
         CHECK(drawn);
+    }
+    SUBCASE("A shipped prop, from its file: its textures embedded")
+    {
+        const auto model = readModel(dataDir() / "models" / "props" / "crate.glb", &error);
+        REQUIRE_MESSAGE(model, error);
+        CHECK(model->warnings.empty());
+        REQUIRE_FALSE(model->images.empty());
+        for (const MaterialData& m : model->materials) {
+            CHECK(m.baseColorImage >= 0);
+            CHECK(m.baseColorImage < static_cast<int>(model->images.size()));
+        }
     }
     SUBCASE("The shipped hulls, from bytes: baked textures embedded")
     {
@@ -271,7 +282,8 @@ TEST_CASE("Models without textures keep their factors")
 
 TEST_CASE("Generated meshes carry UVs and tangents")
 {
-    for (const MeshData& mesh : {makeCube(), makeWedge(), makeCylinder(), makeSphere(), makeGroundPlane(10.0f)}) {
+    for (const MeshData& mesh : {makeCube(), makeWedge(), makeCylinder(), makeSphere(), makeGroundPlane(10.0f),
+                                makeShieldArc(120.0f), makeBeamTube()}) {
         REQUIRE_FALSE(mesh.vertices.empty());
         for (const Vertex& v : mesh.vertices) {
             const glm::vec3 t(v.tangent);
@@ -285,6 +297,25 @@ TEST_CASE("Generated meshes carry UVs and tangents")
     for (const Vertex& v : cube.vertices)
         spread = spread || (v.uv.x == 1.0f && v.uv.y == 1.0f);
     CHECK(spread);
+}
+
+TEST_CASE("A directional shield's panel spans its arc, facing forward")
+{
+    const MeshData arc = makeShieldArc(90.0f, -20.0f, 40.0f);
+    REQUIRE_FALSE(arc.indices.empty());
+    float minYaw = 1e9f, maxYaw = -1e9f, minPitch = 1e9f, maxPitch = -1e9f;
+    for (const Vertex& v : arc.vertices) {
+        CHECK(glm::length(v.position) == doctest::Approx(1.0f).epsilon(0.001)); // on the unit sphere
+        CHECK(v.position.z > 0.0f);                                              // in front (+Z)
+        minYaw = std::min(minYaw, glm::degrees(std::atan2(v.position.x, v.position.z)));
+        maxYaw = std::max(maxYaw, glm::degrees(std::atan2(v.position.x, v.position.z)));
+        minPitch = std::min(minPitch, glm::degrees(std::asin(v.position.y)));
+        maxPitch = std::max(maxPitch, glm::degrees(std::asin(v.position.y)));
+    }
+    CHECK(minYaw == doctest::Approx(-45.0f).epsilon(0.01));
+    CHECK(maxYaw == doctest::Approx(45.0f).epsilon(0.01));
+    CHECK(minPitch == doctest::Approx(-20.0f).epsilon(0.01));
+    CHECK(maxPitch == doctest::Approx(40.0f).epsilon(0.01));
 }
 
 TEST_CASE("Every shader compiles for Direct3D 12 and Vulkan")

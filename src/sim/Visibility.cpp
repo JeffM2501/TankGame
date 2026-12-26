@@ -3,6 +3,7 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <optional>
 
 namespace tg::sim {
 
@@ -35,12 +36,26 @@ std::vector<glm::vec3> sightPoints(const Tank& tank)
     const glm::vec3 c = box.center();
     const float inset = 0.85f;
     std::vector<glm::vec3> points;
-    points.reserve(6);
+    points.reserve(16);
     points.push_back(c);
     points.push_back({c.x, box.top() - 0.1f, c.z});
     for (const glm::vec3 side : {glm::vec3(box.half.x, 0, 0), glm::vec3(-box.half.x, 0, 0),
                                  glm::vec3(0, 0, box.half.z), glm::vec3(0, 0, -box.half.z)})
         points.push_back(c + rotateY(side * inset, box.yaw));
+    // The corners, low and high, so a tank whose nose, tail or edge shows past cover is seen.
+    const float low = box.bottom() + 0.15f;
+    const float high = box.top() - 0.1f;
+    for (const float sx : {-1.0f, 1.0f})
+        for (const float sz : {-1.0f, 1.0f}) {
+            const glm::vec3 corner = rotateY(glm::vec3(sx * box.half.x, 0.0f, sz * box.half.z) * inset, box.yaw);
+            points.push_back({c.x + corner.x, low, c.z + corner.z});
+            points.push_back({c.x + corner.x, high, c.z + corner.z});
+        }
+    // The turret and the barrel's tip, which can stick out past the hull.
+    if (tank.chassis) {
+        points.push_back(tank.turretPivot());
+        points.push_back(tank.muzzle());
+    }
     return points;
 }
 
@@ -99,11 +114,20 @@ void Visibility::update(const World& world, std::span<const SimEvent> events, fl
             bool inSight = false;
             if (t.alive && glm::distance(v.position, t.position) <= kSightRange)
                 for (const glm::vec3& eye : eyes) {
-                    for (const glm::vec3& p : points[i])
-                        if (world.lineOfSight(eye, p)) {
+                    // What blocked the last line: a tank behind a wall usually has every
+                    // point behind that one wall, which is quicker to test than the map.
+                    std::optional<CollisionShape> wall;
+                    for (const glm::vec3& p : points[i]) {
+                        if (wall)
+                            if (const auto h = sweepSphereShape(eye, p, 0.0f, *wall); h && h->t < 0.98f)
+                                continue;
+                        CollisionShape blocker;
+                        if (world.lineOfSight(eye, p, &blocker)) {
                             inSight = true;
                             break;
                         }
+                        wall = blocker;
+                    }
                     if (inSight)
                         break;
                 }

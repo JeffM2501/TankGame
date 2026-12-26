@@ -46,10 +46,20 @@ struct ChassisVisual {
     [[nodiscard]] glm::vec3 toKit(const glm::vec3& tankPoint) const;
 };
 
+// Where a part's jets come out (Turbo Boost, Jump Jets): a nozzle's mouth and
+// the way its flame points, in the part model's own space; or, with `mount`,
+// from that hull mount point (kit space), wherever the part itself sits.
+struct PartExhaust {
+    glm::vec3 at{0.0f};
+    glm::vec3 dir{0.0f, 0.0f, 1.0f};
+    std::string mount; // empty: on the part
+};
+
 struct PartVisual {
     std::string model;               // model name under data/models
     std::vector<std::string> mounts; // accessories: the mounts it may take, best first
     float scale = 1.0f;
+    std::vector<PartExhaust> exhausts; // accessories with jets: where the flames come out
 };
 
 struct TankVisuals {
@@ -57,8 +67,24 @@ struct TankVisuals {
     std::map<std::string, MountDef> mounts; // by point name; "main" and "alt" are the weapons'
     std::map<std::string, PartVisual> weapons;
     std::map<std::string, PartVisual> accessories;
+    // How each pickup looks, by type ("armor", "ammo"): a model drawn spinning
+    // above the pickup, origin at its bottom centre. A type without one is a cube.
+    std::map<std::string, PartVisual> pickups;
+    // How each projectile weapon's shots look, by weapon id: a model with its
+    // origin at its centre and its nose along +Z, turned to face where it flies.
+    // A weapon without one shoots coloured cubes.
+    std::map<std::string, PartVisual> projectiles;
+    // The Drone Turret (origin at its bottom centre, front +Z; its "turret" node
+    // turns to aim) and the capture-the-flag flag (a pole, origin at its foot;
+    // its "cloth" node sways). Both take team colours. No model: boxes.
+    PartVisual drone;
+    PartVisual flag;
+    // The marker over every tank in team modes, in its team's colour: origin at
+    // its bottom, spinning slowly above the tank. No model: a diamond.
+    PartVisual marker;
 
-    // Every model the visuals use (hulls and parts), sorted, each once.
+    // Every model the visuals use (hulls, parts, pickups, projectiles, the drone,
+    // the flag and the marker), sorted, each once.
     [[nodiscard]] std::vector<std::string> modelNames() const;
 };
 
@@ -70,6 +96,8 @@ struct TankPart {
     MountNode node = MountNode::Hull;
     glm::vec3 offset{0.0f};
     float scale = 1.0f;
+    std::string item;                  // the weapon or accessory id it shows
+    const PartVisual* visual = nullptr; // its entry in the visuals
 };
 
 struct TankLook {

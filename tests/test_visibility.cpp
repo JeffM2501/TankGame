@@ -13,7 +13,9 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 using namespace tg;
 using namespace tg::sim;
@@ -271,4 +273,44 @@ TEST_CASE("Shots are heard within range")
 {
     CHECK(hearsShot({0, 0, 0}, {0, 0, kShotHearingRange - 1.0f}));
     CHECK_FALSE(hearsShot({0, 0, 0}, {0, 0, kShotHearingRange + 1.0f}));
+}
+
+TEST_CASE("A tank whose corner shows past cover is seen")
+{
+    // A tall wall from x = -20 to x = 0 across z = 0; the viewer looks past its end at x = 0.
+    World world(defs(), arena(Json::array({wall({-10, 0, 0}, {20, 8, 2})})), teams());
+    const std::uint32_t viewer = place(world, build(), 0, {0, 0, -20});
+    // The enemy turned 35 degrees, its gun aimed away from the gap (towards -x).
+    const float hullYaw = glm::radians(35.0f);
+    const float away = forwardFromYaw(glm::half_pi<float>()).x < 0.0f ? glm::half_pi<float>() : -glm::half_pi<float>();
+    const std::uint32_t enemy = place(world, build(), 1, {0, 0, 10});
+    TankInput aim;
+    aim.aimYaw = away;
+    world.setInput(enemy, aim);
+    world.setTankState(enemy, {0, 0, 10}, hullYaw);
+    run(world, 120); // the turret turns
+
+    // Where it stands: only the corner that reaches furthest towards +x pokes past the wall's end.
+    const Tank* t = world.findTank(enemy);
+    REQUIRE(t);
+    const std::vector<glm::vec3> at = sightPoints(*t);
+    float corner = -1e9f, rest = -1e9f;
+    for (std::size_t i = 0; i < at.size(); ++i)
+        (i >= 6 && i < 14 ? corner : rest) = std::max(i >= 6 && i < 14 ? corner : rest, at[i].x);
+    REQUIRE(corner - rest > 0.6f); // the corner sticks out further than anything else
+    const glm::vec3 start = t->position;
+    const float shift = 0.3f - corner; // that corner 0.3 m past the end, everything else behind it
+    world.setTankState(enemy, start + glm::vec3(shift, 0, 0), hullYaw);
+    run(world, 1);
+
+    Visibility vis;
+    vis.update(world, {}, kUpdate);
+    CHECK(vis.visible(viewer, enemy));
+
+    // Fully behind the wall: hidden (once the grace period runs out).
+    world.setTankState(enemy, start + glm::vec3(shift - 3.0f, 0, 0), hullYaw);
+    run(world, 1);
+    for (int i = 0; i < 5; ++i)
+        vis.update(world, {}, kUpdate);
+    CHECK_FALSE(vis.visible(viewer, enemy));
 }

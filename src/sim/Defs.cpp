@@ -8,6 +8,7 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <format>
 #include <set>
 #include <stdexcept>
 
@@ -307,6 +308,25 @@ TankVisuals parseVisuals(const Json& j, std::string& current)
             if (!(p.scale > 0.0f))
                 throw std::runtime_error("scale must be positive");
             if (accessory) {
+                if (const auto ex = e.find("exhausts"); ex != e.end())
+                    for (const Json& x : *ex) {
+                        PartExhaust exhaust;
+                        exhaust.at = x.at("at").get<glm::vec3>();
+                        if (x.contains("dir"))
+                            exhaust.dir = x.at("dir").get<glm::vec3>();
+                        if (!(glm::length(exhaust.dir) > 1e-4f))
+                            throw std::runtime_error("exhaust dir must not be zero");
+                        exhaust.dir = glm::normalize(exhaust.dir);
+                        exhaust.mount = jsonGetOr<std::string>(x, "mount", "");
+                        if (!exhaust.mount.empty()) {
+                            const auto m = v.mounts.find(exhaust.mount);
+                            if (m == v.mounts.end())
+                                throw std::runtime_error("exhaust on unknown mount '" + exhaust.mount + "'");
+                            if (m->second.node != MountNode::Hull)
+                                throw std::runtime_error("exhaust mount '" + exhaust.mount + "' must be on the hull");
+                        }
+                        p.exhausts.push_back(exhaust);
+                    }
                 p.mounts = e.at("mounts").get<std::vector<std::string>>();
                 if (p.mounts.empty())
                     throw std::runtime_error("no mounts");
@@ -319,17 +339,171 @@ TankVisuals parseVisuals(const Json& j, std::string& current)
     };
     parts("weapons", v.weapons, false);
     parts("accessories", v.accessories, true);
+    if (j.contains("pickups"))
+        for (const auto& [type, e] : j.at("pickups").items()) {
+            current = "visuals: pickup '" + type + "'";
+            if (type != "armor" && type != "ammo")
+                throw std::runtime_error("pickup type must be armor or ammo");
+            PartVisual p;
+            p.model = modelName(e, "model");
+            p.scale = jsonGetOr(e, "scale", p.scale);
+            if (!(p.scale > 0.0f))
+                throw std::runtime_error("scale must be positive");
+            v.pickups.emplace(type, std::move(p));
+        }
+    auto model = [&](const Json& e) {
+        PartVisual p;
+        p.model = modelName(e, "model");
+        p.scale = jsonGetOr(e, "scale", p.scale);
+        if (!(p.scale > 0.0f))
+            throw std::runtime_error("scale must be positive");
+        return p;
+    };
+    if (j.contains("projectiles"))
+        for (const auto& [weapon, e] : j.at("projectiles").items()) {
+            current = "visuals: projectile '" + weapon + "'";
+            v.projectiles.emplace(weapon, model(e));
+        }
+    for (const auto& [key, out] : {std::pair<const char*, PartVisual*>{"drone", &v.drone}, {"flag", &v.flag}, {"marker", &v.marker}})
+        if (j.contains(key)) {
+            current = std::string("visuals: ") + key;
+            *out = model(j.at(key));
+        }
     return v;
 }
 
 } // namespace
+
+MapMaterials parseMapMaterials(const Json& j, const std::filesystem::path& dataDir, std::string& current)
+{
+    MapMaterials out;
+    out.fallback = j.at("fallback").get<std::string>();
+    auto texture = [&](const Json& t, const char* key) {
+        std::string name = jsonGetOr<std::string>(t, key, "");
+        if (name.empty())
+            return name;
+        if (!isValidPrefabName(name))
+            throw std::runtime_error(std::string("invalid ") + key + " texture '" + name + "'");
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(dataDir / "textures" / (name + ".png"), ec))
+            throw std::runtime_error(std::string("no texture '") + name + "' (data/textures/" + name + ".png)");
+        return name;
+    };
+    for (const auto& [name, e] : j.at("materials").items()) {
+        current = "materials: '" + name + "'";
+        MapMaterialDef m;
+        if (e.contains("color")) {
+            const auto c = e.at("color").get<std::vector<float>>();
+            if (c.size() != 3)
+                throw std::runtime_error("color must be [r, g, b]");
+            m.color = {c[0], c[1], c[2]};
+        }
+        m.grid = jsonGetOr(e, "grid", m.grid);
+        m.metallic = jsonGetOr(e, "metallic", m.metallic);
+        m.roughness = jsonGetOr(e, "roughness", m.roughness);
+        if (m.grid < 0.0f || m.metallic < 0.0f || m.metallic > 1.0f || m.roughness < 0.0f || m.roughness > 1.0f)
+            throw std::runtime_error("grid must be 0 or more, metallic and roughness 0-1");
+        if (e.contains("textures")) {
+            const Json& t = e.at("textures");
+            m.albedo = texture(t, "albedo");
+            m.normal = texture(t, "normal");
+            m.roughnessMap = texture(t, "roughness");
+            m.metallicMap = texture(t, "metallic");
+            const std::string mapping = jsonGetOr<std::string>(t, "mapping", "tile");
+            if (mapping != "tile" && mapping != "face")
+                throw std::runtime_error("mapping must be tile or face");
+            m.faceMapped = mapping == "face";
+            m.tile = jsonGetOr(t, "tile", m.tile);
+            if (!(m.tile > 0.0f))
+                throw std::runtime_error("tile must be positive");
+        }
+        out.materials.emplace(name, std::move(m));
+    }
+    current = "materials";
+    for (const std::string& needed : {out.fallback, std::string("ground"), std::string("target")})
+        if (!out.materials.contains(needed))
+            throw std::runtime_error("no material '" + needed + "'");
+    return out;
+}
+
+std::string writeMapMaterials(const MapMaterials& materials)
+{
+    const auto num = [](float v) { return std::format("{}", v); };
+    const auto str = [](const std::string& s) { return Json(s).dump(); };
+    std::string out =
+        "// How map shapes look (sim/MapMaterials.h). A shape's \"material\" names one of\n"
+        "// these; a name that isn't here looks like the \"fallback\". \"ground\" is the\n"
+        "// ground and \"target\" is what shooting targets look like. Materials only\n"
+        "// change how things are drawn. The editor's Materials panel edits this file.\n"
+        "//\n"
+        "//   \"color\":     [r, g, b], a display (sRGB) colour, 0-1; it multiplies the\n"
+        "//                albedo texture (default white)\n"
+        "//   \"grid\":      metres between grid lines, drawn without textures (0: none)\n"
+        "//   \"metallic\", \"roughness\": 0-1 (defaults 0 and 1); they multiply the\n"
+        "//                metallic and roughness textures\n"
+        "//   \"textures\":  { \"albedo\", \"normal\", \"roughness\", \"metallic\": names under\n"
+        "//                data/textures without \".png\" (each optional);\n"
+        "//                \"mapping\": \"tile\" (default: repeats every \"tile\" metres, in\n"
+        "//                world space, so any size of shape looks right) or \"face\"\n"
+        "//                (stretches once across each face of the shape) }\n"
+        "//\n"
+        "{\n"
+        "  \"fallback\": " + str(materials.fallback) + ",\n"
+        "  \"materials\": {\n";
+    const MapMaterialDef plain;
+    std::size_t left = materials.materials.size();
+    for (const auto& [name, m] : materials.materials) {
+        std::vector<std::string> fields;
+        if (m.color != plain.color)
+            fields.push_back("\"color\": [" + num(m.color.x) + ", " + num(m.color.y) + ", " + num(m.color.z) + "]");
+        if (m.grid != plain.grid && !m.textured())
+            fields.push_back("\"grid\": " + num(m.grid));
+        if (m.metallic != plain.metallic)
+            fields.push_back("\"metallic\": " + num(m.metallic));
+        if (m.roughness != plain.roughness)
+            fields.push_back("\"roughness\": " + num(m.roughness));
+        if (m.textured()) {
+            std::vector<std::string> t;
+            for (const auto& [key, value] : {std::pair<const char*, const std::string*>{"albedo", &m.albedo},
+                                             {"normal", &m.normal},
+                                             {"roughness", &m.roughnessMap},
+                                             {"metallic", &m.metallicMap}})
+                if (!value->empty())
+                    t.push_back(std::string("\"") + key + "\": " + str(*value));
+            if (m.faceMapped)
+                t.push_back("\"mapping\": \"face\"");
+            else if (m.tile != plain.tile)
+                t.push_back("\"tile\": " + num(m.tile));
+            std::string joined;
+            for (std::size_t i = 0; i < t.size(); ++i)
+                joined += (i == 0 ? "" : i % 2 == 0 ? ",\n      " : ", ") + t[i];
+            fields.push_back("\"textures\": {\n      " + joined + " }");
+        }
+        out += "    " + str(name) + ": {";
+        for (std::size_t i = 0; i < fields.size(); ++i)
+            out += (i == 0 ? " " : ", ") + fields[i];
+        out += fields.empty() ? "}" : " }";
+        out += --left > 0 ? ",\n" : "\n";
+    }
+    out += "  }\n}\n";
+    return out;
+}
+
+const MapMaterialDef& MapMaterials::find(const std::string& name) const
+{
+    static const MapMaterialDef kPlain{glm::vec3(0.66f, 0.55f, 0.40f), 1.0f}; // with no defs loaded
+    if (const auto it = materials.find(name); it != materials.end())
+        return it->second;
+    const auto it = materials.find(fallback);
+    return it != materials.end() ? it->second : kPlain;
+}
 
 const std::vector<std::filesystem::path>& defsFiles()
 {
     static const std::vector<std::filesystem::path> files = {
         "defs/chassis.json", "defs/weapons.json",  "defs/accessories.json",
         "defs/loadouts.json", "defs/movement.json", "defs/modes.json",
-        "defs/visuals.json",
+        "defs/visuals.json", "defs/materials.json",
     };
     return files;
 }
@@ -394,11 +568,13 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
     const Json& movementJson = files[4];
     const Json& modesJson = files[5];
     const Json& visualsJson = files[6];
+    const Json& materialsJson = files[7];
 
     Defs defs;
     std::string current;
     try {
         defs.visuals = parseVisuals(visualsJson, current);
+        defs.materials = parseMapMaterials(materialsJson, dataDir, current);
         for (const auto& [id, j] : chassisJson.at("chassis").items()) {
             current = "chassis '" + id + "'";
             ChassisDef chassis = parseChassis(id, j);
@@ -536,6 +712,13 @@ std::optional<Defs> loadDefs(const std::filesystem::path& dataDir, std::string* 
     for (const auto& [id, v] : defs.visuals.accessories)
         if (!defs.accessories.contains(id))
             return fail("visuals: unknown accessory '" + id + "'");
+    for (const auto& [id, v] : defs.visuals.projectiles) {
+        const WeaponDef* w = defs.findWeapon(id);
+        if (!w)
+            return fail("visuals: projectile for unknown weapon '" + id + "'");
+        if (w->type != WeaponType::Projectile)
+            return fail("visuals: projectile for '" + id + "', which doesn't fire projectiles");
+    }
     for (const auto& [id, a] : defs.accessories)
         if (a.effect == AccessoryEffect::Drone && !defs.findWeapon(a.weapon))
             return fail("accessory '" + id + "': unknown weapon '" + a.weapon + "'");
