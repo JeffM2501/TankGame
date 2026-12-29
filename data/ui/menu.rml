@@ -5,94 +5,143 @@
     <style>
         body { background-color: #0b1218; }
         #window {
-            position: absolute; left: 50%; top: 50%; width: 960dp; height: 470dp;
-            margin-left: -480dp; margin-top: -235dp;
+            position: absolute; left: 50%; top: 50%; width: 860dp; height: 670dp; box-sizing: border-box;
+            margin-left: -430dp; margin-top: -335dp; display: flex; flex-direction: column;
         }
-        #title { font-size: 40dp; font-weight: bold; margin-bottom: 4dp; }
-        #columns { display: flex; margin-top: 10dp; }
-        .col { flex: 1; margin-right: 26dp; }
-        .col:last-child { margin-right: 0; }
+        #title { font-size: 34dp; font-weight: bold; }
         .row { display: flex; align-items: center; }
         .row input { flex: 1; }
         .pair div { flex: 1; }
-        .pair select { width: 90%; }
-        .btn.bots { margin-top: 14dp; }
+        .pair select { width: 95%; }
         input.full, select.full { width: 100%; }
-        .recent {
-            padding: 6dp 9dp; margin-bottom: 4dp; border-radius: 5dp; background-color: #1b2731; cursor: pointer;
+        .note { font-size: 13dp; margin-top: 4dp; }
+
+        /* The player: name and account. */
+        #player {
+            display: flex; flex: 0 0 auto; margin-top: 10dp; padding: 2dp 14dp 12dp 14dp;
+            background-color: #1b2731; border-radius: 6dp;
         }
-        .recent:hover { background-color: #243442; }
-        #status { position: absolute; left: 22dp; right: 220dp; bottom: 20dp; font-size: 14dp; }
-        #quit { position: absolute; right: 22dp; bottom: 14dp; }
-        #account { position: absolute; right: 22dp; top: 20dp; text-align: right; max-width: 720dp; }
-        #account .btn { margin-left: 6dp; }
-        #account .note { font-size: 13dp; margin-top: 4dp; }
-        .check-row { margin-top: 8dp; font-size: 14dp; }
-        .check-row input { width: 16dp; height: 16dp; padding: 0; vertical-align: middle; }
-        .check-row input:checked { background-color: #4f9cff; }
-        #servers { max-height: 220dp; overflow-y: auto; }
-        .server { padding: 6dp 8dp; margin-top: 4dp; background-color: #ffffff10; border-radius: 4dp; cursor: pointer; }
-        .server:hover { background-color: #ffffff22; }
-        .server .detail { font-size: 13dp; }
+        #player-name { flex: 0 0 240dp; margin-right: 24dp; }
+        #account { flex: 1; }
+        #account .btn { margin: 0 6dp 0 0; padding: 5dp 14dp; }
+        #account .who { margin-right: 10dp; }
+
+        /* The play mode, and the section under it. */
+        #mode-row { flex: 0 0 auto; margin: 14dp 0 4dp 0; }
+        #mode-row h2 { margin-right: 12dp; }
+        #mode { width: 200dp; }
+        .section { flex: 1 1 0; min-height: 0; }
+        .form { width: 440dp; }
+        .form .btn { margin-top: 18dp; }
+
+        #online { display: flex; flex-direction: column; }
+        #quick-row { flex: 0 0 auto; margin: 6dp 0 4dp 0; }
+        #quick { margin: 0 14dp 0 0; padding: 10dp 34dp; font-size: 18dp; }
+        #servers-head { flex: 0 0 auto; margin-top: 8dp; justify-content: space-between; }
+        .btn.small { font-size: 12dp; padding: 3dp 10dp; margin: 0; }
+        #servers {
+            flex: 1 1 0; min-height: 0; overflow-y: auto; margin-top: 6dp; padding: 2dp 8dp 6dp 8dp;
+            background-color: #0f161c; border: 1dp #2c3d4a; border-radius: 6dp;
+        }
+        #servers .empty { padding: 10dp 4dp; }
+        .server { padding: 8dp 10dp; margin-top: 6dp; background-color: #1b2731; border-radius: 4dp; cursor: pointer; }
+        .server:hover { background-color: #2a4560; }
+        .server .detail { font-size: 13dp; margin-top: 2dp; }
         .tag { font-size: 11dp; padding: 1dp 5dp; border-radius: 3dp; margin-right: 6dp; }
         .tag.official { background-color: #3a7bd5; color: #ffffff; }
         .tag.community { background-color: #ffffff22; }
-        .btn.small { font-size: 12dp; padding: 1dp 8dp; margin-left: 8dp; }
-        .note { font-size: 13dp; margin-top: 4dp; }
+        scrollbarvertical { width: 8dp; margin-left: 4dp; }
+        scrollbarvertical slidertrack { background-color: #0f161c; border-radius: 4dp; }
+        scrollbarvertical sliderbar { background-color: #3a4c5a; border-radius: 4dp; min-height: 24dp; }
+        scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0; height: 0; }
+
+        #direct { flex: 0 0 auto; }
+        #recent { height: 24dp; overflow: hidden; margin-top: 6dp; font-size: 13dp; }
+        .recent {
+            display: inline-block; padding: 2dp 9dp; margin-left: 6dp; border-radius: 4dp;
+            background-color: #1b2731; cursor: pointer;
+        }
+        .recent:hover { background-color: #243442; }
+        .check { margin-left: 14dp; font-size: 14dp; }
+        .check input { width: 16dp; height: 16dp; padding: 0; vertical-align: middle; }
+        .check input:checked { background-color: #4f9cff; }
+
+        #footer { flex: 0 0 auto; margin-top: 12dp; }
+        #status { flex: 1; font-size: 14dp; }
     </style>
 </head>
 <body data-model="menu">
 <div id="window" class="panel">
     <div id="title">TankGame</div>
-    <div class="dim">A multiplayer tank game</div>
-    <div id="account" data-if="account_enabled">
-        <div data-if="account_name != ''">
-            <span class="dim">Signed in as </span><span>{{ account_name }}</span>
-            <div class="btn" data-event-click="open_friends()">Friends</div>
-            <div class="btn" data-event-click="sign_out()">Sign out</div>
-        </div>
-        <div data-if="account_name == '' && !account_waiting">
-            <span class="dim" data-if="providers.size > 0">Sign in with</span>
-            <div class="btn" data-for="p : providers" data-event-click="sign_in(p)">{{ p }}</div>
-        </div>
-        <div data-if="account_waiting">
-            <div class="btn" data-event-click="cancel_sign_in()">Cancel sign-in</div>
-        </div>
-        <div data-if="stats_available && !account_waiting">
-            <div class="btn" data-event-click="open_stats()">Stats and leaderboards</div>
-        </div>
-        <div class="note" data-class-bad="account_note_bad" data-class-dim="!account_note_bad">{{ account_note }}</div>
-    </div>
-    <div id="columns">
-        <div class="col">
-            <h2>Play online</h2>
+    <div id="player">
+        <div id="player-name">
             <div class="field-label">Your name</div>
             <input type="text" class="full" maxlength="32" data-value="name"/>
-            <div class="field-label">Server (host or host:port)</div>
+        </div>
+        <div id="account" data-if="account_enabled">
+            <div class="field-label">Account</div>
+            <div data-if="account_name != ''">
+                <span class="who"><span class="dim">Signed in as </span>{{ account_name }}</span>
+                <div class="btn" data-event-click="open_friends()">Friends</div>
+                <div class="btn" data-if="stats_available" data-event-click="open_stats()">Stats</div>
+                <div class="btn" data-event-click="sign_out()">Sign out</div>
+            </div>
+            <div data-if="account_name == '' && !account_waiting">
+                <span class="who dim" data-if="providers.size > 0">Sign in with</span>
+                <div class="btn primary" data-for="p : providers" data-event-click="sign_in(p)">{{ p }}</div>
+                <div class="btn" data-if="stats_available" data-event-click="open_stats()">Leaderboards</div>
+            </div>
+            <div data-if="account_waiting">
+                <div class="btn" data-event-click="cancel_sign_in()">Cancel sign-in</div>
+            </div>
+            <div class="note" data-if="account_note != ''" data-class-bad="account_note_bad" data-class-dim="!account_note_bad">{{ account_note }}</div>
+        </div>
+    </div>
+
+    <div id="mode-row" class="row">
+        <h2>Play mode</h2>
+        <select id="mode" data-value="play_mode">
+            <option value="online">Online</option>
+            <option value="bots">Bots</option>
+            <option value="solo">Solo</option>
+        </select>
+    </div>
+
+    <div id="online" class="section" data-if="play_mode == 'online'">
+        <div id="quick-row" class="row" data-if="account_enabled">
+            <div id="quick" class="btn primary" data-class-disabled="busy || !quickplay_ready" data-event-click="quickplay()">Quickplay</div>
+            <div class="dim">{{ quickplay_note }}</div>
+        </div>
+        <div id="servers-head" class="row">
+            <h2>Servers</h2>
+            <div class="btn small" data-if="account_enabled" data-event-click="refresh_servers()">Refresh</div>
+        </div>
+        <div id="servers">
+            <div data-for="s : servers" class="server" data-class-disabled="busy" data-event-click="join_listed(s.index)">
+                <span class="tag official" data-if="s.official">Official</span><span class="tag community" data-if="!s.official">Community</span>
+                <span>{{ s.name }}</span>
+                <div class="dim detail">{{ s.detail }}</div>
+            </div>
+            <div class="dim empty" data-if="account_enabled && servers_note != ''">{{ servers_note }}</div>
+            <div class="dim empty" data-if="!account_enabled">No account service is set, so there is no server list. Start the game with --central URL, or join by address below.</div>
+        </div>
+        <div id="direct">
+            <div class="field-label">Join by address (host or host:port)</div>
             <div class="row">
-                <input type="text" maxlength="128" data-value="address"/>
-                <div class="btn primary" data-class-disabled="busy || address == ''" data-event-click="connect()">Connect</div>
+                <input id="address" type="text" maxlength="128" data-value="address"/>
+                <div class="btn" data-class-disabled="busy || address == ''" data-event-click="connect()">Connect</div>
+                <div class="check"><input type="checkbox" data-checked="no_auth"/><span class="dim"> Local server, no auth</span></div>
             </div>
-            <div class="check-row">
-                <input type="checkbox" data-checked="no_auth"/>
-                <span class="dim"> Local server, no auth (join by address without signing in)</span>
-            </div>
-            <div class="field-label" data-if="recent.size > 0">Recent servers</div>
-            <div data-for="r : recent" class="recent" data-event-click="pick_recent(r)">{{ r }}</div>
-            <div data-if="account_enabled">
-                <div class="field-label">Servers <span class="btn small" data-event-click="refresh_servers()">Refresh</span></div>
-                <div id="servers">
-                    <div data-for="s : servers" class="server" data-class-disabled="busy" data-event-click="join_listed(s.index)">
-                        <span class="tag official" data-if="s.official">Official</span><span class="tag community" data-if="!s.official">Community</span>
-                        <span>{{ s.name }}</span>
-                        <div class="dim detail">{{ s.detail }}</div>
-                    </div>
-                </div>
-                <div class="dim note">{{ servers_note }}</div>
+            <div id="recent" data-if="recent.size > 0">
+                <span class="dim">Recent</span>
+                <div data-for="r : recent" class="recent" data-event-click="pick_recent(r)">{{ r }}</div>
             </div>
         </div>
-        <div class="col">
-            <h2>Play against bots</h2>
+    </div>
+
+    <div class="section" data-if="play_mode == 'bots'">
+        <div class="form">
+            <div class="dim">A match against bots on this computer. No account needed.</div>
             <div class="field-label">Map</div>
             <select class="full" data-value="bot_map">
                 <option data-for="m : maps" data-attr-value="m">{{ m }}</option>
@@ -121,10 +170,13 @@
                     </select>
                 </div>
             </div>
-            <div class="btn wide primary bots" data-class-disabled="busy" data-event-click="play_bots()">Play vs bots</div>
+            <div class="btn wide primary" data-class-disabled="busy" data-event-click="play_bots()">Play vs bots</div>
         </div>
-        <div class="col">
-            <h2>Explore alone</h2>
+    </div>
+
+    <div class="section" data-if="play_mode == 'solo'">
+        <div class="form">
+            <div class="dim">Explore a map alone.</div>
             <div class="field-label">Map</div>
             <select class="full" data-value="offline_map">
                 <option data-for="m : maps" data-attr-value="m">{{ m }}</option>
@@ -136,15 +188,15 @@
                 <option value="tdm">Team deathmatch</option>
                 <option value="ctf">Capture the flag</option>
             </select>
-            <div style="margin-top: 14dp;">
-                <div class="btn wide" data-class-disabled="busy" data-event-click="play_offline()">Explore</div>
-            </div>
+            <div class="btn wide primary" data-class-disabled="busy" data-event-click="play_offline()">Explore</div>
         </div>
     </div>
-    <div id="status">
-        <span data-class-bad="status_bad" data-class-dim="!status_bad">{{ status }}</span>
+
+    <div id="footer" class="row">
+        <div id="status"><span data-class-bad="status_bad" data-class-dim="!status_bad">{{ status }}</span></div>
+        <div class="btn" data-event-click="open_settings()">Settings</div>
+        <div class="btn" data-event-click="quit()">Quit</div>
     </div>
-    <div id="quit"><div class="btn" data-event-click="open_settings()">Settings</div><div class="btn" data-event-click="quit()">Quit</div></div>
 </div>
 </body>
 </rml>

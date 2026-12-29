@@ -53,9 +53,14 @@ struct ListedServer
     std::uint16_t port = 0;
     net::PublicKey key{};
     bool official = false;
+    bool withService = false; // on the central service's own host
     int players = 0, maxPlayers = 0;
     std::vector<RoomFigures> rooms;
 };
+
+// The server Quickplay joins: one on the central service's own host. Of
+// several, one with room, then an official one, then the busiest. Null if none.
+[[nodiscard]] const ListedServer* QuickplayServer(const std::vector<ListedServer>& servers);
 
 // Season stats and leaderboards (Phase 9 milestone 6). Tiers are "unranked",
 // "bronze", "silver", "gold", "platinum" or "diamond".

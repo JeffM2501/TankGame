@@ -41,7 +41,7 @@ scp -r dist/deploy-COMMIT deploy jeffm@147.125.241.176:tankgame-upload/
 ## 2. Install the master server
 
 The sign-in apps' callbacks must be `https://tankgame.hopto.org/auth/callback/github`
-and `.../google`. Have their client ids and secrets ready, then on the VPS
+(and `.../google`, `.../discord`). Have their client ids and secrets ready, then on the VPS
 (`ssh jeffm@147.125.241.176`):
 
 ```
@@ -62,8 +62,10 @@ curl https://tankgame.hopto.org/health
 curl https://odyssey.hopto.org/health
 ```
 
-`sudo bash tankgame-upload/deploy/oauth.sh github CLIENT_ID` (or `google`) sets
-or changes a provider later; it asks for the secret.
+`sudo bash tankgame-upload/deploy/oauth.sh github CLIENT_ID` (or `google`,
+`discord`) sets or changes a provider later; it asks for the secret. The master
+server's release must know the provider: Discord needs one newer than
+`deploy-daf8773`.
 
 ## 3. Install the game server
 
@@ -88,8 +90,8 @@ sudo tankgame-admin approve ID
 sudo tankgame-admin official ID on
 ```
 
-Players need a client of the same build, started once with
-`--central https://tankgame.hopto.org` (it is remembered).
+Players need a client of the same build. Release builds use
+`https://tankgame.hopto.org` unless told otherwise with `--central`.
 
 ## 4. The admin page
 

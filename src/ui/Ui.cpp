@@ -237,6 +237,9 @@ struct Ui::Impl
     Rml::String botMap, botMode, botSkill, botCount;
     std::vector<Rml::String> recent, menuMaps;
     bool menuStatusBad = false, menuBusy = false, menuNoAuth = false;
+    Rml::String playMode = "online"; // the section shown: online, bots or solo; kept until the game quits
+    bool quickplay = false;
+    Rml::String quickplayNote;
     std::vector<ServerRowModel> menuServers;
     Rml::String serversNote;
     // The account strip.
@@ -802,6 +805,21 @@ struct Ui::Impl
                                 a.kind = UiAction::Kind::JOIN_LISTED;
                                 a.name = menuName;
                                 a.serverIndex = static_cast<std::size_t>(args[0].Get<int>());
+                                actions.push_back(std::move(a));
+                            });
+        c.Bind("play_mode", &playMode);
+        c.Bind("quickplay_ready", &quickplay);
+        c.Bind("quickplay_note", &quickplayNote);
+        c.BindEventCallback("quickplay",
+                            [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&)
+                            {
+                                if (menuBusy || !quickplay)
+                                {
+                                    return;
+                                }
+                                UiAction a;
+                                a.kind = UiAction::Kind::QUICKPLAY;
+                                a.name = menuName;
                                 actions.push_back(std::move(a));
                             });
         c.BindEventCallback("refresh_servers",
@@ -1460,7 +1478,11 @@ bool Ui::HandleEvent(SDL_Event& event)
             !FriendsOpen() && !StatsOpen() && !SettingsOpen())
         {
             RmlSDL::InputEventHandler(m_impl->context, m_impl->window, event); // the field's last edit first
-            m_impl->ConnectFromMenu();
+            const Rml::Element* focus = m_impl->context->GetFocusElement();
+            if (m_impl->playMode == "online" && focus && focus->GetId() == "address")
+            {
+                m_impl->ConnectFromMenu();
+            }
             return true;
         }
     }
@@ -1761,6 +1783,8 @@ void Ui::SetAccount(const AccountState& a)
             {static_cast<int>(i), a.servers[i].name, a.servers[i].detail, a.servers[i].official});
     }
     m_impl->serversNote = a.serversNote;
+    m_impl->quickplay = a.quickplay;
+    m_impl->quickplayNote = a.quickplayNote;
     m_impl->menuModel.DirtyAllVariables();
 }
 

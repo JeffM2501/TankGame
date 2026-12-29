@@ -79,11 +79,13 @@ editor SCRIPT.json                 # the node-graph editor for a script in data/
 tests                              # doctest unit tests
 ```
 
-Without arguments the client opens its main menu: connect to a server (recent ones
-are kept); play a match against bots (Play vs bots: the map, mode, number of bots and
-their skill; the client runs the server itself, on 127.0.0.1 only, so nobody else can join and
-no account is needed); or explore a map alone, against its targets (practice, no match rules)
-or alone under a mode's rules. Your name, recent servers, crosshair choice and last
+Without arguments the client opens its main menu: your name and sign-in at the top, and
+under them a play mode to choose. **Online** (where it starts) lists the servers, with
+Quickplay to go straight to the game server on the account service's own host, and joining
+by address below (recent ones are kept). **Bots** is a match against bots (the map, mode,
+number of bots and their skill; the client runs the server itself, on 127.0.0.1 only, so
+nobody else can join and no account is needed). **Solo** explores a map alone, against its
+targets (practice, no match rules) or alone under a mode's rules. Your name, recent servers, crosshair choice and last
 offline game are kept in `settings.json` in the user's app data folder (on Windows
 `%APPDATA%\TankGame\TankGame\`). `--connect` goes straight to a server, and
 `--offline`, `--map` or `--mode` straight into an offline game. To play over the
@@ -155,9 +157,11 @@ players' clients remember it. The server logs its fingerprint; the client logs i
 on joining, shows it in the room browser, and warns if a server it has played on
 before comes back with a different key.
 
-Accounts come from the central service (`services/central`, see its README): with
-`--central URL` (kept in the settings), the main menu offers Sign in with each
-provider the service has (GitHub, Google). Signing in happens in your web browser;
+Accounts come from the central service (`services/central`, see its README).
+Release builds use the public one, `https://tankgame.hopto.org`
+(`DEFAULT_CENTRAL_URL` in `src/core/Version.h`); debug builds use none. `--central URL`
+chooses another and is kept in the settings. The main menu offers Sign in with each
+provider the service has (Discord, GitHub, Google). Signing in happens in your web browser;
 the game never sees a password. It stays signed in between runs with a token kept
 in Windows Credential Manager or the Linux Secret Service, and Sign out revokes it.
 For development, `dotnet run` in `services/central` starts a local service with a

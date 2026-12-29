@@ -20,7 +20,7 @@ leaves open.
 flowchart LR
     C[Game client]
     B[Player's web browser]
-    O[Google / GitHub]
+    O[Google / GitHub / Discord]
     subgraph central [Central service machine]
         P[Reverse proxy]
         S[Central service]
@@ -71,14 +71,14 @@ it with IXWebSocket over mbedTLS; game traffic is encrypted with libsodium.
 | Client connection key | Client | Ties a ticket to one connection | One connection |
 | Server access key | Game server (private half); central service (public half) | Signing the server's requests, and proving its identity to clients | Until replaced or revoked |
 | Ticket-signing key | Central service (private half); game servers (public half) | Signing join tickets | Rotated |
-| OAuth client secrets | Central service | Talking to Google and GitHub | Rotated |
+| OAuth client secrets | Central service | Talking to Google, GitHub and Discord | Rotated |
 
 Access and refresh tokens only ever go to the central service, **never to a
 game server**.
 
 ## Signing in
 
-The player signs in with Google or GitHub in their normal web browser. The
+The player signs in with Google, GitHub or Discord in their normal web browser. The
 game never sees their password, and the central service never stores one.
 
 ```mermaid
@@ -87,7 +87,7 @@ sequenceDiagram
     participant C as Game client
     participant B as Browser
     participant S as Central service
-    participant O as Google / GitHub
+    participant O as Google / GitHub / Discord
 
     U->>C: Sign in
     C->>C: Make a PKCE secret and a state value,<br/>listen on 127.0.0.1

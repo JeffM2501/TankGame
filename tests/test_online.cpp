@@ -63,6 +63,32 @@ TEST_CASE("Only https reaches a central service elsewhere")
     CHECK_FALSE(CheckServiceUrl("", &error));
 }
 
+TEST_CASE("Quickplay picks a game server on the central service's host")
+{
+    CHECK(ServiceHost("https://central.example.org") == "central.example.org");
+    CHECK(ServiceHost("https://central.example.org:8443") == "central.example.org");
+    CHECK(ServiceHost("http://[::1]:5080") == "::1");
+
+    const auto server = [](std::int64_t id, bool withService, bool official, int players)
+    {
+        ListedServer s;
+        s.id = id;
+        s.withService = withService;
+        s.official = official;
+        s.players = players;
+        s.maxPlayers = 32;
+        return s;
+    };
+    CHECK(QuickplayServer({}) == nullptr);
+    CHECK(QuickplayServer({server(1, false, true, 20)}) == nullptr); // official, but elsewhere
+    const std::vector<ListedServer> servers = {server(1, false, true, 20), server(2, true, false, 9),
+                                               server(3, true, true, 1), server(4, true, true, 5)};
+    REQUIRE(QuickplayServer(servers));
+    CHECK(QuickplayServer(servers)->id == 4);
+    const std::vector<ListedServer> full = {server(1, true, true, 32), server(2, true, false, 3)};
+    CHECK(QuickplayServer(full)->id == 2);
+}
+
 #ifdef _WIN32
 TEST_CASE("The refresh token goes in Windows Credential Manager")
 {
@@ -457,4 +483,46 @@ TEST_CASE("A game server that starts before the account service gets its ticket 
         CHECK(asked == 3); // and then it leaves the service alone
     }
     service.stop();
+}
+
+TEST_CASE("The server list marks servers on the central service's host")
+{
+    ix::initNetSystem();
+    ix::HttpServer service(0, "127.0.0.1");
+    service.setOnConnectionCallback(
+        [](ix::HttpRequestPtr, std::shared_ptr<ix::ConnectionState>)
+        {
+            const std::string key(64, 'a');
+            nlohmann::json list = {{"servers", nlohmann::json::array()}};
+            for (const char* address : {"203.0.113.7", "127.0.0.1"})
+            {
+                list["servers"].push_back(
+                    {{"id", 1}, {"name", address}, {"address", address}, {"port", 27650}, {"public_key", key}});
+            }
+            return FakeCentral::Reply(200, list.dump());
+        });
+    const auto [listening, why] = service.listen();
+    REQUIRE_MESSAGE(listening, why);
+    service.start();
+    std::vector<ListedServer> servers;
+    {
+        CentralClient::Config config;
+        config.serviceUrl = "http://localhost:" + std::to_string(service.getPort()); // by name, listed by address
+        config.rememberSession = false;
+        CentralClient client(config);
+        client.ListServers();
+        for (int i = 0; i < 1000 && servers.empty(); ++i)
+        {
+            for (CentralEvent& e : client.Poll())
+            {
+                servers = std::move(e.servers);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    service.stop();
+    REQUIRE(servers.size() == 2);
+    CHECK_FALSE(servers[0].withService);
+    CHECK(servers[1].withService);
+    CHECK(QuickplayServer(servers) == &servers[1]);
 }

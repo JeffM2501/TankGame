@@ -310,18 +310,22 @@ What you need
 
 Playing
 -------
-Start {run('client')} and choose "Play vs bots" on the main menu: no server and no
-sign-in needed. Or, from the command line:
+Start {run('client')}. The main menu opens on Online: sign in at the top (it finishes
+in your web browser), then press Quickplay, or pick a server from the list.
+
+To play without a server or signing in, set the play mode to Bots (a match
+against bots) or Solo (explore a map alone). Or, from the command line:
 
     {run('client')} --bots 7 --map gatehouse --mode tdm
 
-To join a server, open the menu (Esc), choose the server and connect, or:
+To join a server by its address, type it under the server list, or:
 
     {run('client')} --connect HOST[:PORT]
 
-Servers that sign players in use an account service: give its address once
-with --central URL and the client remembers it. Your settings (sound, effects,
-graphics, the servers you've used) are kept in your user folder, not here.
+The game signs in through its own master server. To use another, give its
+address once with --central URL and the client remembers it. Your settings
+(sound, effects, graphics, the servers you've used) are kept in your user
+folder, not here.
 
 Controls
 --------

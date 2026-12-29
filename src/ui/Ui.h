@@ -161,12 +161,14 @@ struct AccountState
 {
     bool enabled = false;               // a central service is configured
     std::string name;                   // signed in as; empty = signed out
-    std::vector<std::string> providers; // "github", "google", "fake"
+    std::vector<std::string> providers; // "Discord", "GitHub", "Google", "Test sign-in"
     std::string note;                   // "Finish signing in in your browser", errors
     bool noteBad = false;
     bool waiting = false;           // the browser is open: Cancel instead of the buttons
     std::vector<ServerRow> servers; // the server list
     std::string serversNote;        // "No servers are listed right now", errors
+    bool quickplay = false;         // Quickplay has a server to join
+    std::string quickplayNote;      // which one, or why it can't
 };
 
 // Room browser.
@@ -229,6 +231,7 @@ struct UiAction
         SIGN_OUT,
         CANCEL_SIGN_IN,
         JOIN_LISTED, // name, serverIndex: a server from the list
+        QUICKPLAY,   // name: the server beside the account service
         REFRESH_SERVERS,
         OPEN_FRIENDS,
         FRIENDS_CLOSED,

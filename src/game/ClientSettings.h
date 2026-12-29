@@ -35,7 +35,7 @@ struct ClientSettings
     // visit; a different key later gets a warning.
     std::map<std::string, std::string> knownServers;
     // The central service for signing in (https://..., or http:// on this
-    // machine for development); empty: no accounts.
+    // machine for development); empty: the build's own (DEFAULT_CENTRAL_URL).
     std::string centralUrl;
     std::string graphicsQuality = "high"; // low, medium or high: shadow size, cascades and distance, effects
     // Effects switched apart from the preset, by name (bloom, fxaa, ssao, lights,

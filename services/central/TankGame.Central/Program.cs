@@ -60,6 +60,9 @@ builder.Services.AddSingleton(sp =>
     if (options.Google.Configured)
         providers["google"] = new GoogleProvider(options.Google, http.CreateClient("google"),
                                                  sp.GetRequiredService<ILogger<GoogleProvider>>());
+    if (options.Discord.Configured)
+        providers["discord"] = new DiscordProvider(options.Discord, http.CreateClient("discord"),
+                                                   sp.GetRequiredService<ILogger<DiscordProvider>>());
     if (options.FakeProvider)
         providers["fake"] = new FakeProvider { PublicUrl = options.PublicUrl };
     return providers;

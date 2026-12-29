@@ -271,6 +271,40 @@ TEST_CASE("Compiled map files load as they are")
     CHECK_FALSE(LoadMap(std::filesystem::temp_directory_path() / "tankgame_no_such_map.tgmap", &error));
 }
 
+TEST_CASE("The game rules match whichever line endings they were checked out with")
+{
+    std::string error;
+    const auto map = CompileMapFile(DataDir() / "maps" / "proving_ground.json", &error);
+    REQUIRE_MESSAGE(map, error);
+    const auto root = std::filesystem::temp_directory_path() / "tankgame_test_line_endings";
+    // The defs with every line ending `end`, and `extra` after them.
+    const auto hash = [&](const std::string& end, const std::string& extra)
+    {
+        for (const auto& name : DefsFiles())
+        {
+            std::ifstream in(DataDir() / name, std::ios::binary);
+            REQUIRE(in);
+            std::filesystem::create_directories((root / name).parent_path());
+            std::ofstream out(root / name, std::ios::binary);
+            for (std::string line; std::getline(in, line);)
+            {
+                if (line.ends_with('\r'))
+                {
+                    line.pop_back();
+                }
+                out << line << end;
+            }
+            out << extra;
+        }
+        return game::HashGameContent(root, Defs{}, *map);
+    };
+    const auto plain = hash("\n", "");
+    REQUIRE(plain);
+    CHECK(hash("\r\n", "") == plain);
+    CHECK(hash("\n", " ") != plain); // any other difference still counts
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE("Decoding rejects truncated, padded and corrupted bytes")
 {
     const auto bytes = EncodeMap(SampleMap());

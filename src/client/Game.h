@@ -144,6 +144,8 @@ private:
     // Sets the renderer's shadow quality and what the in-game menu shows.
     void ApplyGraphicsQuality(render::Quality quality);
     void HandleUiActions();
+    void JoinListed(online::ListedServer server, const std::string& name);
+    void UpdateQuickplay(); // m_account's Quickplay fields
     // Signing in (Phase 9): the central client, its events, the account strip.
     void StartCentral();
     void PollCentral();
@@ -287,6 +289,7 @@ private:
     ui::AccountState m_account;
     std::map<std::string, std::string> m_providerIds; // button label -> provider
     std::vector<online::ListedServer> m_servers;      // the menu's server list
+    bool m_serversListed = false;                     // it has come at least once
     double m_serversAt = -1e9;                        // when it was last asked for
     std::optional<online::JoinTicket> m_ticket;       // Join(): what the account service sent
     std::string m_joinFailure;                        // Join(): why it sent none

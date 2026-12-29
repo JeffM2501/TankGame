@@ -27,5 +27,7 @@ namespace tg::online
 // Checks a central service address: https, or http to this machine only (for
 // development). Returns it without a trailing '/', or nullopt (*error why).
 [[nodiscard]] std::optional<std::string> CheckServiceUrl(std::string_view url, std::string* error);
+// The host in an address CheckServiceUrl() returned: no scheme, port or [].
+[[nodiscard]] std::string ServiceHost(std::string_view url);
 
 } // namespace tg::online

@@ -97,7 +97,7 @@ dotnet run --project TankGame.Central --launch-profile Development --ConnectionS
 
 The Development profile listens on `http://127.0.0.1:5080` and turns on the
 **fake identity provider**: a page that signs you in as any name you type, so
-neither development nor the tests need real GitHub or Google apps. It is
+neither development nor the tests need real GitHub, Google or Discord apps. It is
 refused outside the Development and Testing environments. Point the client at
 it with `client --central http://127.0.0.1:5080`.
 
@@ -154,7 +154,7 @@ file. Then:
 dotnet test
 ```
 
-## GitHub and Google
+## GitHub, Google and Discord
 
 Each provider needs an OAuth app registered by the service's operator:
 
@@ -163,6 +163,9 @@ Each provider needs an OAuth app registered by the service's operator:
 - **Google**: Google Cloud console → APIs & Services → Credentials → OAuth
   client ID, type "Web application". Authorized redirect URI
   `https://YOUR-HOST/auth/callback/google`.
+- **Discord**: discord.com/developers/applications → New Application → OAuth2.
+  Redirect `https://YOUR-HOST/auth/callback/discord`. It asks only for
+  `identify`, and needs no bot.
 
 The client ids are settings (`Central:GitHub:ClientId`,
 `Central:Google:ClientId`); the secrets come from files
@@ -179,9 +182,9 @@ else can reach. Make `secrets/` beside it (it is git-ignored) holding:
 |---|---|
 | `postgres_password` | The database password |
 | `pgpass` | `postgres:5432:tankgame:tankgame:THE-SAME-PASSWORD` |
-| `github_client_secret`, `google_client_secret` | The OAuth secrets (empty files for a provider you don't use) |
+| `github_client_secret`, `google_client_secret`, `discord_client_secret` | The OAuth secrets (empty files for a provider you don't use) |
 
-then `TANKGAME_DOMAIN=central.example.org GITHUB_CLIENT_ID=... GOOGLE_CLIENT_ID=... docker compose up -d --build`.
+then `TANKGAME_DOMAIN=central.example.org GITHUB_CLIENT_ID=... GOOGLE_CLIENT_ID=... DISCORD_CLIENT_ID=... docker compose up -d --build`.
 Logs are JSON lines on standard output (`docker compose logs central`).
 
 The admin page is published on the machine's loopback only (port 5081).

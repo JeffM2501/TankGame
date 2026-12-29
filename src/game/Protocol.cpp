@@ -71,7 +71,10 @@ std::optional<ContentHash> HashGameContent(const std::filesystem::path& dataDir,
         {
             return std::nullopt;
         }
-        all.insert(all.end(), std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        // Without carriage returns: git may check these text files out with
+        // Windows line endings, and the rules are the same.
+        std::remove_copy(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), std::back_inserter(all),
+                         '\r');
         all.push_back(0); // separator so file boundaries matter
     }
     all.insert(all.end(), map.bytes.begin(), map.bytes.end());

@@ -127,6 +127,77 @@ public sealed class GoogleProvider(ProviderOptions options, HttpClient http, ILo
     }
 }
 
+public sealed class DiscordProvider(ProviderOptions options, HttpClient http, ILogger<DiscordProvider> logger)
+    : IIdentityProvider
+{
+    // Discord's API asks for a user agent of this form, and may block others.
+    private const string UserAgent = "DiscordBot (https://tankgame.hopto.org, 1.0)";
+
+    public string Name => "discord";
+    public bool UsesPkce => true;
+
+    // "identify" is the id and names only: no email address, no servers.
+    public string AuthorizeUrl(string state, string redirectUri, string? pkceChallenge) =>
+        "https://discord.com/oauth2/authorize?client_id=" + Uri.EscapeDataString(options.ClientId) +
+        "&redirect_uri=" + Uri.EscapeDataString(redirectUri) + "&response_type=code&scope=identify" +
+        "&state=" + Uri.EscapeDataString(state) + "&code_challenge=" + Uri.EscapeDataString(pkceChallenge ?? "") +
+        "&code_challenge_method=S256";
+
+    public async Task<ProviderAccount?> ExchangeAsync(string code, string redirectUri, string? pkceVerifier,
+                                                      CancellationToken cancel)
+    {
+        using var tokenRequest = new HttpRequestMessage(HttpMethod.Post, "https://discord.com/api/oauth2/token")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["client_id"] = options.ClientId,
+                ["client_secret"] = options.Secret(),
+                ["code"] = code,
+                ["code_verifier"] = pkceVerifier ?? "",
+                ["grant_type"] = "authorization_code",
+                ["redirect_uri"] = redirectUri,
+            }),
+        };
+        tokenRequest.Headers.UserAgent.ParseAdd(UserAgent);
+        using var token = await SendAsync(tokenRequest, "a sign-in code", cancel);
+        if (token is null || !token.RootElement.TryGetProperty("access_token", out var accessToken))
+            return null;
+
+        using var userRequest = new HttpRequestMessage(HttpMethod.Get, "https://discord.com/api/v10/users/@me");
+        userRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken.GetString());
+        userRequest.Headers.UserAgent.ParseAdd(UserAgent);
+        using var user = await SendAsync(userRequest, "to say who signed in", cancel);
+        if (user is null)
+            return null;
+        // The username: unlike the display name, it's plain letters, digits, '_' and '.'.
+        var id = user.RootElement.TryGetProperty("id", out var i) ? i.GetString() ?? "" : "";
+        var name = user.RootElement.TryGetProperty("username", out var n) ? n.GetString() ?? "" : "";
+        return id.Length == 0 ? null : new ProviderAccount(id, name);
+    }
+
+    // The JSON object answered, or null (logged) for a refusal. Some refusals
+    // are web pages from the proxy in front of Discord, not JSON.
+    private async Task<JsonDocument?> SendAsync(HttpRequestMessage request, string what, CancellationToken cancel)
+    {
+        using var response = await http.SendAsync(request, cancel);
+        JsonDocument? json = null;
+        try
+        {
+            json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
+        }
+        catch (JsonException)
+        {
+        }
+        var isObject = json?.RootElement.ValueKind == JsonValueKind.Object;
+        if (response.IsSuccessStatusCode && isObject)
+            return json;
+        logger.LogWarning("Discord refused {What}: {Status} {Error}", what, (int)response.StatusCode,
+                          isObject && json!.RootElement.TryGetProperty("error", out var e) ? e.ToString() : "?");
+        json?.Dispose();
+        return null;
+    }
+}
+
 // For tests and local development only: its "sign-in page" is a form on this
 // service that takes any login name. Codes are one-use and short-lived.
 public sealed class FakeProvider : IIdentityProvider

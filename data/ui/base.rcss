@@ -32,7 +32,11 @@ input, select {
 }
 input:focus, select:focus { border-color: #4f9cff; }
 select selectvalue { display: block; height: 20dp; }
-select selectarrow { width: 18dp; height: 20dp; }
+/* A triangle, drawn with borders. */
+select selectarrow {
+    width: 0; height: 0; margin: 7dp 2dp 0 6dp;
+    border-width: 6dp 5dp 0 5dp; border-color: #9fb4c4 #9fb4c400 #9fb4c400 #9fb4c400;
+}
 select selectbox {
     background-color: #1b2731; border: 1dp #2c3d4a; border-radius: 4dp; padding: 2dp 0; margin-top: 2dp;
 }

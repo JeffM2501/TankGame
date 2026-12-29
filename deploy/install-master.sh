@@ -47,7 +47,7 @@ if [[ ! -L "$ROOT/current" ]]; then
     bash "$HERE/release.sh" use "$name"
 fi
 
-for provider in github google; do
+for provider in github google discord; do
     [[ -s "$ETC/${provider}_client_secret" ]] || bash "$HERE/oauth.sh" "$provider"
 done
 

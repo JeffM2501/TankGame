@@ -180,4 +180,17 @@ std::optional<std::string> CheckServiceUrl(std::string_view url, std::string* er
     return out;
 }
 
+std::string ServiceHost(std::string_view url)
+{
+    if (const auto scheme = url.find("://"); scheme != std::string_view::npos)
+    {
+        url = url.substr(scheme + 3);
+    }
+    if (url.starts_with('['))
+    {
+        return std::string(url.substr(1, url.find(']') - 1));
+    }
+    return std::string(url.substr(0, url.find(':')));
+}
+
 } // namespace tg::online

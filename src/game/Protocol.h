@@ -24,8 +24,8 @@ sim::TankInput ToTankInput(const net::InputFrame& frame);
 net::WireLoadout ToWire(const sim::Loadout& loadout);
 sim::Loadout FromWire(const net::WireLoadout& loadout);
 
-// Hash of everything client and server must agree on: the defs files and the
-// compiled map, whose manifest carries the hash of every model it places.
+// Hash of everything client and server must agree on: the defs files (with
+// either kind of line ending) and the compiled map, whose manifest carries the hash of every model it places.
 std::optional<ContentHash> HashGameContent(const std::filesystem::path& dataDir, const sim::Defs& defs,
                                            const sim::CompiledMap& map);
 

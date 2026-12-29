@@ -14,6 +14,8 @@
 #include <charconv>
 #include <chrono>
 #include <format>
+#include <set>
+#include <tuple>
 
 namespace tg::online
 {
@@ -34,7 +36,49 @@ std::string Page(const std::string& title, const std::string& text)
     return out;
 }
 
+// The numeric addresses a host name (or address) stands for.
+std::set<std::string> ResolveHost(const std::string& host)
+{
+    std::set<std::string> out;
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* found = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &found) != 0)
+    {
+        return out;
+    }
+    for (const addrinfo* a = found; a; a = a->ai_next)
+    {
+        char text[NI_MAXHOST] = {};
+        if (getnameinfo(a->ai_addr, static_cast<socklen_t>(a->ai_addrlen), text, sizeof(text), nullptr, 0,
+                        NI_NUMERICHOST) == 0)
+        {
+            out.insert(text);
+        }
+    }
+    freeaddrinfo(found);
+    return out;
+}
+
 } // namespace
+
+const ListedServer* QuickplayServer(const std::vector<ListedServer>& servers)
+{
+    const auto rank = [](const ListedServer& s)
+    {
+        return std::tuple(s.maxPlayers == 0 || s.players < s.maxPlayers, s.official, s.players);
+    };
+    const ListedServer* best = nullptr;
+    for (const ListedServer& s : servers)
+    {
+        if (s.withService && (!best || rank(s) > rank(*best)))
+        {
+            best = &s;
+        }
+    }
+    return best;
+}
 
 CentralClient::CentralClient(Config config) : m_config(std::move(config)), m_store("TankGame:" + m_config.serviceUrl)
 {
@@ -1073,6 +1117,7 @@ void CentralClient::DoListServers()
     try
     {
         const auto json = nlohmann::json::parse(response->body);
+        const auto serviceAddresses = ResolveHost(ServiceHost(m_config.serviceUrl));
         for (const auto& s : json.at("servers"))
         {
             ListedServer server;
@@ -1087,6 +1132,7 @@ void CentralClient::DoListServers()
             }
             server.key = *key;
             server.official = s.value("official", false);
+            server.withService = serviceAddresses.contains(server.address);
             server.players = s.value("players", 0);
             server.maxPlayers = s.value("max_players", 0);
             for (const auto& r : s.value("rooms", nlohmann::json::array()))

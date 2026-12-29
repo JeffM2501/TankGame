@@ -34,6 +34,8 @@ services:
       Central__GitHub__ClientSecretFile: /run/secrets/github_client_secret
       Central__Google__ClientId: ${GOOGLE_CLIENT_ID:-}
       Central__Google__ClientSecretFile: /run/secrets/google_client_secret
+      Central__Discord__ClientId: ${DISCORD_CLIENT_ID:-}
+      Central__Discord__ClientSecretFile: /run/secrets/discord_client_secret
       # The admin page: its own port, published on this machine's loopback
       # only. Admins reach it with an SSH tunnel:
       #   ssh -L 5081:127.0.0.1:5081 THIS-MACHINE   then open http://localhost:5081/admin
@@ -42,7 +44,7 @@ services:
       Central__AdminOrigin: http://localhost:5081
     ports:
       - "127.0.0.1:5081:8081"
-    secrets: [pgpass, github_client_secret, google_client_secret]
+    secrets: [pgpass, github_client_secret, google_client_secret, discord_client_secret]
     networks: [edge, data]
     depends_on:
       postgres:
@@ -86,3 +88,5 @@ secrets:
     file: ./secrets/github_client_secret
   google_client_secret:
     file: ./secrets/google_client_secret
+  discord_client_secret:
+    file: ./secrets/discord_client_secret

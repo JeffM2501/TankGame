@@ -18,6 +18,7 @@ public sealed class CentralOptions
 
     public ProviderOptions GitHub { get; set; } = new();
     public ProviderOptions Google { get; set; } = new();
+    public ProviderOptions Discord { get; set; } = new();
 
     // A stand-in provider for tests and local development. Refused outside
     // the Development and Testing environments.

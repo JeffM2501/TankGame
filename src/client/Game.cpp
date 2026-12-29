@@ -588,15 +588,16 @@ void Game::StartCentral()
         m_settings.centralUrl = m_options.centralUrl;
         SaveSettings();
     }
-    if (m_settings.centralUrl.empty())
+    const std::string address = m_settings.centralUrl.empty() ? DEFAULT_CENTRAL_URL : m_settings.centralUrl;
+    if (address.empty())
     {
         return;
     }
     std::string why;
-    const auto url = online::CheckServiceUrl(m_settings.centralUrl, &why);
+    const auto url = online::CheckServiceUrl(address, &why);
     if (!url)
     {
-        TG_WARN("account service {}: {}", m_settings.centralUrl, why);
+        TG_WARN("account service {}: {}", address, why);
         return;
     }
     online::CentralClient::Config config;
@@ -618,6 +619,7 @@ void Game::StartCentral()
     }
     m_account.enabled = true;
     m_account.note = "Connecting to " + *url + "...";
+    UpdateQuickplay();
     m_ui.SetAccount(m_account);
     TG_INFO("account service: {}", *url);
 }
@@ -650,7 +652,7 @@ void Game::PollCentral()
         case online::CentralEvent::Kind::PROVIDERS:
         {
             static const std::map<std::string, std::string> LABELS = {
-                {"github", "GitHub"}, {"google", "Google"}, {"fake", "Test sign-in"}};
+                {"discord", "Discord"}, {"github", "GitHub"}, {"google", "Google"}, {"fake", "Test sign-in"}};
             m_account.providers.clear();
             m_providerIds.clear();
             for (const std::string& id : e.providers)
@@ -708,6 +710,7 @@ void Game::PollCentral()
                                          s.rooms.size(), s.rooms.size() == 1 ? "" : "s", s.address, s.port);
                 m_account.servers.push_back(std::move(row));
             }
+            m_serversListed = true;
             m_account.serversNote = m_servers.empty() ? "No servers are listed right now" : "";
             break;
         case online::CentralEvent::Kind::TICKET:
@@ -744,7 +747,31 @@ void Game::PollCentral()
     }
     if (changed)
     {
+        UpdateQuickplay();
         m_ui.SetAccount(m_account);
+    }
+}
+
+void Game::UpdateQuickplay()
+{
+    const online::ListedServer* server = online::QuickplayServer(m_servers);
+    m_account.quickplay = server != nullptr && !m_account.name.empty();
+    if (!m_serversListed)
+    {
+        m_account.quickplayNote = m_account.noteBad ? "No server list yet: try Refresh" : "Looking for servers...";
+    }
+    else if (!server)
+    {
+        m_account.quickplayNote =
+            "No game server is running on " + online::ServiceHost(m_central->ServiceUrl()) + " right now";
+    }
+    else if (m_account.name.empty())
+    {
+        m_account.quickplayNote = "Sign in to join " + server->name;
+    }
+    else
+    {
+        m_account.quickplayNote = "Straight into " + server->name;
     }
 }
 
@@ -2523,6 +2550,29 @@ void Game::SendCreateRoom(const ui::CreateRoomForm& form)
     m_transport->Send(m_session->CreateRoom(room), true);
 }
 
+// By value: the server list can be fetched again while joining.
+void Game::JoinListed(online::ListedServer server, const std::string& name)
+{
+    if (!name.empty())
+    {
+        m_options.playerName = name.substr(0, net::MAX_PLAYER_NAME_LENGTH);
+    }
+    m_options.connectHost = server.address;
+    m_options.port = server.port;
+    m_options.room.clear();
+    m_options.noAuth = false;
+    m_options.serverId = server.id;
+    m_ui.HideMainMenu();
+    std::string error;
+    if (!StartOnline(&error))
+    {
+        TG_WARN("{}", error);
+        OpenMainMenu(error, true);
+        return;
+    }
+    m_serverAddress = server.name;
+}
+
 void Game::HandleUiActions()
 {
     for (const ui::UiAction& a : m_ui.TakeActions())
@@ -2579,27 +2629,15 @@ void Game::HandleUiActions()
             {
                 break;
             }
-            const online::ListedServer& server = m_servers[a.serverIndex];
-            if (!a.name.empty())
-            {
-                m_options.playerName = a.name.substr(0, net::MAX_PLAYER_NAME_LENGTH);
-            }
-            m_options.connectHost = server.address;
-            m_options.port = server.port;
-            m_options.room.clear();
-            m_options.noAuth = false;
-            m_options.serverId = server.id;
-            m_ui.HideMainMenu();
-            std::string error;
-            if (!StartOnline(&error))
-            {
-                TG_WARN("{}", error);
-                OpenMainMenu(error, true);
-                break;
-            }
-            m_serverAddress = server.name;
+            JoinListed(m_servers[a.serverIndex], a.name);
             break;
         }
+        case ui::UiAction::Kind::QUICKPLAY:
+            if (const online::ListedServer* server = online::QuickplayServer(m_servers))
+            {
+                JoinListed(*server, a.name);
+            }
+            break;
         case ui::UiAction::Kind::REFRESH_SERVERS:
             m_serversAt = -1e9; // asked again at the next frame
             break;

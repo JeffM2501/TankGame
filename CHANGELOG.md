@@ -16,8 +16,8 @@ Windows and Linux.
   players who lack them, checked by hash.
 - **Servers:** many rooms on one server, from a config file or opened by
   players; a lobby and a room browser.
-- **Accounts:** sign-in through the central service, chat and friends,
-  seasons, ranks and stats; servers claimed by an account.
+- **Accounts:** sign-in through the central service (with Discord, GitHub or
+  Google), chat and friends, seasons, ranks and stats; servers claimed by an account.
 - **Scripting:** room rules as node graphs (modes, maps and layered rules),
   checked and debugged from the editor.
 - **Editor:** maps, prefabs, tank model setups and scripts, with play-testing
@@ -28,6 +28,12 @@ Windows and Linux.
   on separate volume buses.
 - **Play vs bots:** a match against bots straight from the main menu, with no
   server to find and no sign-in.
+- **Main menu:** a play mode to choose (Online, Bots or Solo), starting on the
+  server list; Quickplay joins the game server on the account service's host.
+- **Ready to play online:** the released game uses the public master server
+  without any set-up; `--central` chooses another.
+- **Windows and Linux together:** a Windows build no longer refuses a Linux
+  server over the line endings of its data files.
 - **Fire to spawn:** joining a match leaves time to choose a loadout; the tank
   comes in on the first press of fire.
 - **Controls list:** shown over a player's first match until they have driven,
