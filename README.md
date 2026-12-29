@@ -2,6 +2,8 @@
 
 Working codename for a modern multiplayer 3D tank combat game. See [PLAN.md](PLAN.md) for the roadmap and design decisions.
 
+This codebase is the cummulation of all my ideas for a multiplayer tank game. AI has allowed me to implement many of these ideas in my spare time.
+
 ## Requirements
 - **Windows:** Visual Studio 2026 or 2022 (C++ workload), CMake 3.24+, Python 3.
 - **Linux:** GCC 13+ or Clang 17+, CMake, Ninja, Python 3, and SDL3's [build dependencies](.github/workflows/ci.yml).
