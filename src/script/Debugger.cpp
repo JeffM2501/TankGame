@@ -65,15 +65,24 @@ bool DebugSession::IsBreakpoint(const NodeVisit& visit)
     if (it == m_resolved.end())
     {
         std::set<std::int32_t> nodes;
-        if (const auto bp = m_breakpoints.find(m_layerKeys[visit.layer]); bp != m_breakpoints.end())
+        const auto has = [&](const std::string& script, const std::string& id)
         {
-            for (std::size_t n = 0; n < visit.program->nodeIds.size(); ++n)
+            const auto bp = m_breakpoints.find(script);
+            return bp != m_breakpoints.end() && bp->second.contains(id);
+        };
+        const std::string& script = m_layerKeys[visit.layer];
+        for (std::size_t n = 0; n < visit.program->nodeIds.size(); ++n)
+        {
+            const NodeOrigin& o = visit.program->origins[n];
+            const std::string everyCall = BreakpointId(o.function, o.id);
+            if (!has(script, visit.program->nodeIds[n]) && !(!o.function.empty() && has(script, everyCall)) &&
+                !(!o.import.empty() && has(FunctionFileName(o.import), everyCall)))
             {
-                if (bp->second.contains(visit.program->nodeIds[n]))
-                {
-                    nodes.insert(static_cast<std::int32_t>(n));
-                }
+                continue;
             }
+            // A pure function's entry never runs by itself: its call stands for it.
+            const NodeSlots& slots = visit.program->nodes[n];
+            nodes.insert(slots.pure && slots.type == "function.entry" ? o.call : static_cast<std::int32_t>(n));
         }
         it = m_resolved.emplace(key, std::move(nodes)).first;
     }
@@ -82,6 +91,10 @@ bool DebugSession::IsBreakpoint(const NodeVisit& visit)
 
 bool DebugSession::OnBeforeNode(const NodeVisit& visit)
 {
+    if (visit.returned)
+    {
+        return false; // the call was stopped at when it was reached
+    }
     const bool breakpoint = IsBreakpoint(visit);
     if (breakpoint && !visit.canPause)
     {
@@ -118,6 +131,7 @@ void DebugSession::OnPaused(const NodeVisit& at)
     Stop s;
     s.layer = at.layer;
     s.node = at.program->nodeIds[static_cast<std::size_t>(at.node)];
+    s.place = PlaceOf(*at.program, at.node);
     s.what = std::string(at.what);
     s.breakpoint = m_stopBreakpoint;
     if (static_cast<std::size_t>(at.node) < at.program->nodes.size())
@@ -155,10 +169,24 @@ void DebugSession::OnAfterNode(const NodeVisit& visit)
     {
         return;
     }
-    Seen& s = m_seen[{visit.layer, visit.node}];
-    ++s.count;
-    s.program = visit.program;
     const NodeSlots& slots = visit.program->nodes[static_cast<std::size_t>(visit.node)];
+    See(visit, visit.node, !visit.returned);
+    if (slots.pure && slots.entry >= 0)
+    {
+        See(visit, slots.entry, true); // a pure function's entry: it has the call's inputs now
+    }
+    if (slots.type == "function.return")
+    { // the call has its outputs now
+        See(visit, visit.program->origins[static_cast<std::size_t>(visit.node)].call, false);
+    }
+}
+
+void DebugSession::See(const NodeVisit& visit, std::int32_t node, bool count)
+{
+    Seen& s = m_seen[{visit.layer, node}];
+    s.count += count ? 1 : 0;
+    s.program = visit.program;
+    const NodeSlots& slots = visit.program->nodes[static_cast<std::size_t>(node)];
     const auto copy = [&](const std::vector<PinSlot>& from, std::vector<Value>& to)
     {
         to.resize(from.size());
@@ -171,6 +199,19 @@ void DebugSession::OnAfterNode(const NodeVisit& visit)
     };
     copy(slots.inputs, s.inputs);
     copy(slots.outputs, s.outputs);
+}
+
+DebugSession::Place DebugSession::PlaceOf(const Program& program, std::int32_t node)
+{
+    const NodeOrigin& o = program.origins[static_cast<std::size_t>(node)];
+    Place p{o.function, o.id, {}, o.import, 0};
+    for (std::int32_t call = o.call; call >= 0; call = program.origins[static_cast<std::size_t>(call)].call)
+    {
+        const NodeOrigin& c = program.origins[static_cast<std::size_t>(call)];
+        p.calls.insert(p.calls.begin(), {c.function, c.id});
+        p.ownCalls += c.import.empty() ? 1 : 0;
+    }
+    return p;
 }
 
 std::string DebugSession::Text(const PinSlot& slot, const Value& value) const
@@ -203,6 +244,7 @@ DebugSession::Trace DebugSession::TakeTrace(std::size_t cap)
         NodeTrace n;
         n.layer = key.first;
         n.node = seen.program->nodeIds[node];
+        n.place = PlaceOf(*seen.program, key.second);
         n.count = seen.count;
         for (std::size_t k = 0; k < slots.inputs.size() && k < seen.inputs.size(); ++k)
         {

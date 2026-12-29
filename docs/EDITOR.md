@@ -262,6 +262,56 @@ room; tank variables hold one per tank. Renaming a variable renames it in
 its nodes. With a node selected, it edits the node's id, its variable and
 its inputs, and lists its problems.
 
+### Functions
+
+A function is a graph of its own that the script uses as one node (see
+[SCRIPTING.md](SCRIPTING.md#functions)). The toolbar's graph list shows which
+graph is open: the script's own, or a function's.
+
+| To | Do |
+|---|---|
+| Open a function | Double-click a call, choose it in the toolbar's list, or click it in the outliner |
+| Go back | "< Script" |
+| Make one of existing nodes | Select them, then "Make function": a call takes their place |
+| Make an empty one | "New function", with nothing selected |
+| Call it | Drag it from Functions in the Add panel or the right-click list |
+
+With no node selected, the inspector edits the open function: its name,
+description, inputs, outputs and locals. Renaming or removing one of these
+updates every call and node that uses it. An input with a default can be left
+unset by a call. "Only works out values" makes it a pure function, with no
+exec pins. A function can't be deleted while something calls it.
+
+"Make function" turns the values the nodes take from outside into inputs, and
+the values used outside into outputs. If the nodes can't become a function, it
+says why and changes nothing; if something will work differently, a note says
+what.
+
+Undo and redo show the graph they change. Clicking a problem opens the
+function it is in.
+
+**Shared functions** live in files of their own, in `data/scripts/functions/`,
+for any script to import (see [SCRIPTING.md](SCRIPTING.md#shared-functions)).
+
+| To | Do |
+|---|---|
+| Use one | "Import..." under Shared functions in the script's inspector (no node selected), then call it like any other |
+| Stop using one | "Remove" there, once nothing calls it |
+| Open one | Double-click a call to it, or "Open" there; "< modes/tdm" (the script you came from) goes back |
+| Share a function you have | Open it, then "Move to a shared file" in its inspector, and save the script |
+| Start an empty file | File > New shared functions |
+
+"Move to a shared file" writes the new file at once. Undo brings the function
+back into the script but leaves the file. The script's functions that it
+calls move with it. A function that uses the script's variables, or calls an
+imported function, can't be moved.
+
+Renaming a shared function, or changing its inputs or outputs, doesn't update
+the scripts that import it. The file's inspector lists them under "Imported
+by"; open and check each one.
+
+### Checking
+
 Problems and the toolbar show the checker's verdict as you edit: "Loads",
 or the errors. Saving keeps node positions and comments in fields the game
 ignores.
@@ -289,6 +339,21 @@ simulation and clock wait, while its players stay connected. The paused
 node shows its inputs. Events raised while paused run, in order, after
 it. Hooks answer mid-step, so they never pause; a breakpoint on one is
 reported once.
+
+**In a function**, a node runs once for each call. "Called by" in the toolbar
+picks whose runs and values to show: one call's, or every call's together
+(how often they ran, with the latest values). A breakpoint there stops in
+every call. When the room pauses in a function, the editor opens it and picks
+that call; the Debug panel lists the calls that led there, and clicking one
+shows it. Those calls are outlined in their own graphs. Step goes into a
+function; step over goes past it.
+
+**In a shared function**, "Called by" also names the script, as in
+"modes/tdm: leader". A breakpoint stops whichever script calls it. The Debug
+panel lists the shared files that have breakpoints, with a button to clear
+them.
+
+The editor and the server must be the same version to debug.
 
 ## Walkthrough: Crossroads
 

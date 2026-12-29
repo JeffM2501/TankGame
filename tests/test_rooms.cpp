@@ -1,6 +1,7 @@
 // The server's rooms: the config file, building rooms, routing connections
 // to the room their Hello names.
 
+#include "core/Json.h"
 #include "core/Paths.h"
 #include "edit/MapDocument.h"
 #include "edit/MapEdits.h"
@@ -12,6 +13,7 @@
 #include "net/Ticket.h"
 #include "sim/Defs.h"
 #include "sim/SimConfig.h"
+#include "sim/WeaponOverrides.h"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -439,6 +441,104 @@ TEST_CASE("Players move between rooms over one connection")
     CHECK(rooms.RoomOf(2) == &lobby);
     CHECK(ctf.GetRoom().PlayerCount() == 0);
     CHECK(lobby.GetRoom().GetWorld().Tanks().size() == 2);
+}
+
+TEST_CASE("Weapon overrides: what a room may change")
+{
+    const auto apply = [](const char* json)
+    {
+        sim::Defs defs = GetDefs();
+        return sim::ApplyWeaponOverrides(defs, sim::ParseWeaponOverrides(Json::parse(json)));
+    };
+    CHECK(apply(R"({ "cannon": { "damage": 60, "speed": 140.5 }, "grenade": { "explodeOnExpire": false } })").empty());
+    CHECK(apply(R"({ "zap": { "damage": 1 } })").find("unknown weapon 'zap'") != std::string::npos);
+    CHECK(apply(R"({ "cannon": { "damge": 1 } })").find("'damge'") != std::string::npos);
+    CHECK(apply(R"({ "laser": { "speed": 100 } })").find("does nothing") != std::string::npos);
+    CHECK(apply(R"({ "cannon": { "speed": 0 } })").find("speed must be 1 to 500") != std::string::npos);
+    CHECK(apply(R"({ "shotgun": { "pellets": 2.5 } })").find("whole number") != std::string::npos);
+    CHECK_THROWS(apply(R"([])"));
+    CHECK_THROWS(apply(R"({ "cannon": 5 })"));
+    CHECK_THROWS(apply(R"({ "cannon": { "damage": "lots" } })"));
+    CHECK_THROWS(apply(R"({ "cannon": { "damage": true } })"));
+    CHECK_THROWS(apply(R"({ "cannon": { "slots": { "light": "main" } } })"));
+
+    sim::Defs defs = GetDefs();
+    const std::vector<sim::WeaponOverride> nan{{"cannon", "damage", std::numeric_limits<float>::quiet_NaN()}};
+    CHECK_FALSE(sim::ApplyWeaponOverrides(defs, nan).empty());
+
+    // Every value in the shipped weapons is one a room could set.
+    const auto shipped = LoadJsonFile(DataDir() / "defs" / "weapons.json");
+    REQUIRE(shipped);
+    for (const auto& [id, weapon] : shipped->at("weapons").items())
+    {
+        for (const auto& [field, value] : weapon.items())
+        {
+            if (value.is_number() || value.is_boolean())
+            {
+                CAPTURE(id);
+                CAPTURE(field);
+                const Json one = {{id, {{field, value}}}};
+                const std::string why = sim::ApplyWeaponOverrides(defs, sim::ParseWeaponOverrides(one));
+                // A zero for something the type doesn't use is harmless there.
+                CHECK((why.empty() || value == 0));
+            }
+        }
+    }
+}
+
+TEST_CASE("A room's weapon values hold in that room only, on the server and its clients")
+{
+    std::string error;
+    const std::string gun = GetDefs().DefaultLoadout("medium").main;
+    const float stock = GetDefs().FindWeapon(gun)->damage;
+    const auto config = LoadServerConfig(WriteTemp("tg_weapon_rooms.json", std::format(R"({{
+      "rooms": [ {{ "name": "Plain", "mode": "ffa" }},
+                 {{ "name": "Big guns", "mode": "ffa", "weapons": {{ "{}": {{ "damage": 77, "cooldown": 0.5 }} }} }} ]
+    }})", gun)), &error);
+    REQUIRE_MESSAGE(config, error);
+    RoomManager rooms(GetDefs(), DataDir());
+    REQUIRE_MESSAGE(rooms.Configure(*config, &error), error);
+    HostedRoom& big = *rooms.FindRoom("Big guns");
+
+    Player ann(rooms, 1, MakeHello("Ann", "Plain"));
+    Pump(rooms, {&ann});
+    REQUIRE(ann.session.GetState() == ClientSession::State::PLAYING);
+    CHECK(ann.session.GetDefs().FindWeapon(gun)->damage == stock);
+
+    ann.Send(ann.session.JoinRoom(big.Id()));
+    Pump(rooms, {&ann}, 30);
+    REQUIRE(ann.session.GetState() == ClientSession::State::PLAYING);
+    const sim::Tank* server = big.GetRoom().GetWorld().FindTank(ann.session.LocalTankId());
+    REQUIRE(server);
+    CHECK(server->weapons[0]->damage == 77.0f);
+    REQUIRE(ann.session.PredictedTank());
+    CHECK(ann.session.PredictedTank()->weapons[0]->damage == 77.0f);
+    CHECK(ann.session.PredictedTank()->weapons[0]->cooldown == 0.5f);
+    CHECK(ann.session.GetWorld()->GetDefs().FindWeapon(gun)->damage == 77.0f);
+    CHECK(GetDefs().FindWeapon(gun)->damage == stock);
+
+    // A reload keeps them, and leaving brings the usual ones back.
+    REQUIRE_MESSAGE(rooms.ReloadRoom(2, &error), error);
+    Pump(rooms, {&ann}, 30);
+    REQUIRE(ann.session.PredictedTank());
+    CHECK(ann.session.PredictedTank()->weapons[0]->damage == 77.0f);
+    ann.Send(ann.session.LeaveRoom());
+    Pump(rooms, {&ann}, 30);
+    REQUIRE(ann.session.PredictedTank());
+    CHECK(ann.session.PredictedTank()->weapons[0]->damage == stock);
+
+    // Bad values: the server won't open the room, and a client won't take them.
+    RoomSpec bad;
+    bad.name = "Bad";
+    bad.weapons = {{gun, "damage", -5.0f}};
+    CHECK_FALSE(rooms.AddRoom(bad, &error));
+    CHECK(error.find("damage must be") != std::string::npos);
+    ClientSession session(GetDefs(), MakeHello("Bo"));
+    net::Welcome welcome;
+    welcome.weapons = {{gun, "pellets", 1e9f}};
+    session.OnPacket(net::Encode(welcome));
+    CHECK(session.GetState() == ClientSession::State::REJECTED);
+    CHECK(session.RejectReason().find("pellets") != std::string::npos);
 }
 
 TEST_CASE("Subscribers get the room list when it changes")

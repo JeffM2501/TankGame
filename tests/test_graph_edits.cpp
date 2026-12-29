@@ -71,6 +71,8 @@ TEST_CASE("Scripts round-trip through the editor's document, unknown fields and 
         std::string error;
         auto doc = MapDocument::Load(entry.path(), &error);
         REQUIRE_MESSAGE(doc.has_value(), error);
+        doc->SetImportLoader(script::ImportsFrom(DataDir()));
+        const bool shared = IsFunctionFile(doc->GetJson());
         const DocJson original = doc->GetJson();
         // What the file says survives saving, in its own order.
         CHECK(DocJson::parse(doc->Text()) == original);
@@ -94,6 +96,7 @@ TEST_CASE("Scripts round-trip through the editor's document, unknown fields and 
         auto reloaded = MapDocument::FromText(doc->Text(), &error);
         REQUIRE(reloaded.has_value());
         CHECK(reloaded->GetJson() == doc->GetJson());
+        reloaded->SetImportLoader(script::ImportsFrom(DataDir()));
         const script::CheckResult checked = CheckGraphDocument(*reloaded);
         CHECK_MESSAGE(checked.Ok(), (checked.diagnostics.empty() ? "" : checked.diagnostics[0].Text()));
         CHECK(checked.graph.extra.contains("comments"));
@@ -104,7 +107,9 @@ TEST_CASE("Scripts round-trip through the editor's document, unknown fields and 
         // An edit and its undo leave the document as it was.
         const DocJson before = doc->GetJson();
         std::string id;
-        REQUIRE(doc->Apply("add", AddGraphNode(*doc, "flow.branch", {10, 20}, &id).edits));
+        const std::string in = shared ? doc->GetJson()["functions"][0]["name"].get<std::string>() : std::string();
+        CHECK(AddGraphNode(*doc, "flow.branch", {10, 20}).Ok() == !shared); // a function file has no graph of its own
+        REQUIRE(doc->Apply("add", AddGraphNode(GraphRef(*doc, in), "flow.branch", {10, 20}, &id).edits));
         CHECK(doc->Undo());
         CHECK(doc->GetJson() == before);
     }

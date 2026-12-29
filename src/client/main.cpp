@@ -2,6 +2,7 @@
 // it joins a server and plays with prediction and interpolation.
 
 #include "client/Game.h"
+#include "core/CrashReport.h"
 #include "core/FixedTimestep.h"
 #include "core/Log.h"
 #include "core/Version.h"
@@ -26,6 +27,7 @@ struct Options
     tg::client::GameOptions game;
     std::uint64_t maxFrames = 0; // 0 = run until the window closes
     bool verbose = false;
+    std::string testCrash; // --test-crash: how
 };
 
 template <class T>
@@ -154,6 +156,18 @@ bool ParseOptions(int argc, char** argv, Options& opt)
             opt.game.mode = argv[++i];
             offline = true;
         }
+        else if (arg == "--bots" && hasValue)
+        {
+            if (!ParseNumber(std::string_view(argv[++i]), opt.game.bots) || opt.game.bots < 1)
+            {
+                return false;
+            }
+            offline = true;
+        }
+        else if (arg == "--bot-skill" && hasValue)
+        {
+            opt.game.botSkill = argv[++i];
+        }
         else if (arg == "--no-sound")
         {
             opt.game.sound = false;
@@ -202,6 +216,10 @@ bool ParseOptions(int argc, char** argv, Options& opt)
                 return false;
             }
         }
+        else if (arg == "--test-crash" && hasValue)
+        {
+            opt.testCrash = argv[++i];
+        }
         else if (arg == "-v" || arg == "--verbose")
         {
             opt.verbose = true;
@@ -228,18 +246,21 @@ int main(int argc, char** argv)
             "              [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...\n"
             "              [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf|lobby] [--autopilot] [--loadout-screen] "
             "[--no-sound] [--perf]\n"
+            "              [--bots N] [--bot-skill easy|normal|hard]   (a match against bots on this computer)\n"
             "              [--reticle hit|fixed|fixed:METRES]\n"
             "              [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]\n"
             "              [--central URL]   (the account service for signing in; kept in the settings)\n"
             "              [--no-auth]   (--connect to a local server that checks no tickets)\n"
             "              [--claim-server CODE]   (claim the game server that printed CODE for your account)\n"
             "              [--no-remember]   (start signed out and keep no sign-in: a second account for testing)\n"
+            "              [--test-crash access|throw|abort|overflow|thread]   (crash, to try the crash reports)\n"
             "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT]\n",
             stderr);
         return 2;
     }
     tg::log::Init("client", opt.verbose);
     TG_INFO("{} client {} ({})", tg::GAME_NAME, tg::VERSION_STRING, tg::sim::BuildInfo());
+    tg::crash::OnPurpose(opt.testCrash);
 
     const tg::render::SdlLibrary sdl(SDL_INIT_VIDEO);
     if (!sdl.Ok())

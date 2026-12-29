@@ -217,7 +217,7 @@ void Game::OnFriendsEvent(online::CentralEvent& e)
         m_friends = std::move(e.friends);
         if (m_friends.incoming.size() > incomingBefore && !m_ui.FriendsOpen())
         {
-            Notify(ui::MessageKind::INFO, "New friend request: F9 to answer");
+            Notify(ui::MessageKind::INFO, "New friend request: open Friends to answer");
         }
         if (blocksChanged)
         {
@@ -273,7 +273,7 @@ void Game::OnFriendsEvent(online::CentralEvent& e)
                 m_ui.PushChat("[Friend] " + who + ":", "#7fe0a0", e.chat.text, "#d6f5e0");
                 if (!InGame())
                 {
-                    Notify(ui::MessageKind::INFO, who + " messaged you: F9 to answer");
+                    Notify(ui::MessageKind::INFO, who + " messaged you: open Friends to answer");
                 }
             }
         }

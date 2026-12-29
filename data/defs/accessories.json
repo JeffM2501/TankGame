@@ -18,8 +18,8 @@
     "scavenger":  { "name": "Scavenger",          "slot": "passive", "pickupRadiusMultiplier": 2.5 },
 
     "shieldprojector": { "name": "Shield Projector", "slot": "active", "effect": "shield", "drain": 25 },
-    "turbo":      { "name": "Turbo Boost",      "slot": "active", "effect": "turbo", "drain": 10, "speedMultiplier": 1.6 },
-    "jumpjets":   { "name": "Jump Jets",        "slot": "active", "effect": "jumpjets", "drain": 15,
+    "turbo":      { "name": "Turbo Boost",      "slot": "active", "effect": "turbo", "drain": 30, "speedMultiplier": 1.6 },
+    "jumpjets":   { "name": "Jump Jets",        "slot": "active", "effect": "jumpjets", "drain": 45,
                     "thrust": 34, "maxRiseSpeed": 8 },
     "sensors":    { "name": "Enhanced Sensors", "slot": "active", "effect": "sensors", "drain": 5, "radius": 150 },
     "zoom":       { "name": "Zoom",             "slot": "active", "effect": "zoom", "drain": 2,

@@ -131,6 +131,10 @@ public:
     // At most maxPerAddress connections from one IP address; further ones get
     // no answer. Client packets over MAX_CLIENT_PACKET_BYTES are dropped unread.
     bool Listen(std::uint16_t port, std::size_t maxPeers, std::size_t maxPerAddress = DEFAULT_MAX_PER_ADDRESS);
+    // Listens on 127.0.0.1 alone, on a port that is free: only this computer can connect.
+    bool ListenLocal(std::size_t maxPeers);
+    // The port it listens on (0: it doesn't).
+    [[nodiscard]] std::uint16_t Port() const;
     void SetLinkSimulation(const LinkSimulation& sim);
     // Waits up to waitMs for network activity, then appends events. Handles a
     // bounded amount at a time, so a flood can't keep the caller from its
@@ -167,6 +171,7 @@ private:
         double handshakes = 0.0;
         double handshakesAt = 0.0;
     };
+    bool ListenOn(std::uint32_t host, std::uint16_t port, std::size_t maxPeers, std::size_t maxPerAddress);
     void SendNow(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable);
     void Drop(std::uint32_t peerId, const char* why); // ends a connection that broke the rules
     [[nodiscard]] bool Verified(std::uint64_t address, double now);

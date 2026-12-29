@@ -15,7 +15,7 @@
 //     rooms        {}                         -> rooms
 //     attach       {room}                     -> attached (or error)
 //     detach       {}                         -> detached
-//     breakpoints  {script, nodes: [ids]}     (replaces that script's)
+//     breakpoints  {script, nodes: [ids]}     (replaces that script's; "function:node" is in every call)
 //     trace        {on}
 //     command      {command: continue | step | step_over | pause}
 //
@@ -24,11 +24,18 @@
 //     rooms        {rooms: [{name, map, scripts: [keys]}]}
 //     attached     {room, scripts: [{key, name, file}]}   (again whenever the room's scripts change)
 //     detached     {reason}
-//     trace        {nodes: [{script, node, count, in: [[pin, value]], out: [...]}], dropped}
-//     paused       {script, node, event, breakpoint, in: [[pin, value]]}
+//     trace        {nodes: [{script, node, count, in: [[pin, value]], out: [...], place}], dropped}
+//     paused       {script, node, event, breakpoint, in: [[pin, value]], place}
 //     resumed      {}
 //     note         {text}
 //     error        {text}
+//
+// A node in a function is named "call/node" and has a place: {function, id,
+// calls: [[function, call node]]}, the calls outermost first ("" for the
+// script's own graph). Other nodes have none. In an imported function the place
+// also has {import, ownCalls}: its function file, and how many of the calls
+// are in the script's own file (the rest are in the import). Breakpoints on
+// the script "functions/<import>" stop in it whichever script calls it.
 //
 // A script's key is its name under data/scripts/ ("modes/ffa"), as the editor
 // names it, or its file path if it lives elsewhere.

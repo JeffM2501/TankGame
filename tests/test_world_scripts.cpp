@@ -1019,6 +1019,15 @@ TEST_CASE("Room scripts load in layers")
     CHECK(error.find("no script") != std::string::npos);
     CHECK_FALSE(LoadRoomScripts(*dir, map, "arena", {"../defs/modes"}, &error));
     CHECK(error.find("not a script name") != std::string::npos);
+
+    // Shared functions come with the script (and are watched with it), but don't run by themselves.
+    CHECK(withOverride->back().imports.empty());
+    auto importing = LoadRoomScripts(*dir, map, "arena", {"modes/tdm"}, &error);
+    REQUIRE_MESSAGE(importing, error);
+    REQUIRE(importing->back().imports.size() == 1);
+    CHECK(std::filesystem::equivalent(importing->back().imports[0], script::ScriptPath(*dir, "functions/team_leader")));
+    CHECK_FALSE(LoadRoomScripts(*dir, map, "arena", {"functions/team_leader"}, &error));
+    CHECK(error.find("import it into a script") != std::string::npos);
 }
 
 TEST_CASE("Script messages reach the right players")

@@ -130,6 +130,19 @@ std::vector<SimEvent> Shoot(World& world, std::uint32_t id, const glm::vec3& at,
     return events;
 }
 
+// The laser is the tests' usual gun; its numbers come from the defs, so tuning
+// it doesn't break them.
+float LaserDamage()
+{
+    return GetDefs().FindWeapon("laser")->damage;
+}
+
+// Ticks from one laser shot until the next is surely ready.
+int LaserReload()
+{
+    return static_cast<int>(std::ceil(GetDefs().FindWeapon("laser")->cooldown * 60.0f)) + 10;
+}
+
 } // namespace
 
 TEST_CASE("Arsenal and accessories match the design doc")
@@ -226,26 +239,34 @@ TEST_CASE("Laser hits instantly; Directional Shield blocks its frontal arc")
 
     auto events = Shoot(world, shooter, GetTank(world, victim).Hitbox().Center(), 0, 1);
     CHECK(Count(events, SimEvent::Type::BEAM, shooter) == 1);
-    CHECK(GetTank(world, victim).hitPoints == doctest::Approx(100.0f - 45.0f));
+    CHECK(GetTank(world, victim).hitPoints == doctest::Approx(100.0f - LaserDamage()));
 
-    // Shield raised towards the shooter: blocked.
+    // Shield raised towards the shooter: blocked. (It stays down while the
+    // laser reloads, or it would run out of charge.)
     TankInput shield;
     shield.aimYaw = glm::pi<float>();
+    world.SetInput(victim, shield);
+    Run(world, LaserReload());
     shield.fireAlt = true;
     world.SetInput(victim, shield);
-    Run(world, 70); // laser cooldown
+    Run(world, 5);
     CHECK(GetTank(world, victim).shieldUp);
     events = Shoot(world, shooter, GetTank(world, victim).Hitbox().Center(), 0, 1);
     CHECK(Count(events, SimEvent::Type::SHIELD_BLOCKED, victim) == 1);
-    CHECK(GetTank(world, victim).hitPoints == doctest::Approx(55.0f));
+    CHECK(GetTank(world, victim).hitPoints == doctest::Approx(100.0f - LaserDamage()));
 
     // Shield turned away: the hit lands.
     shield.aimYaw = 0.0f;
+    shield.fireAlt = false;
     world.SetInput(victim, shield);
-    Run(world, 70);
+    Run(world, LaserReload());
+    shield.fireAlt = true;
+    world.SetInput(victim, shield);
+    Run(world, 5);
+    CHECK(GetTank(world, victim).shieldUp);
     events = Shoot(world, shooter, GetTank(world, victim).Hitbox().Center(), 0, 1);
     CHECK(Count(events, SimEvent::Type::SHIELD_BLOCKED) == 0);
-    CHECK(GetTank(world, victim).hitPoints == doctest::Approx(10.0f));
+    CHECK(GetTank(world, victim).hitPoints == doctest::Approx(100.0f - 2.0f * LaserDamage()));
 }
 
 TEST_CASE("Shield Projector blocks everything while it drains charge")
@@ -409,18 +430,18 @@ TEST_CASE("Repair Beam heals allies; Repair Field heals self and allies")
     const auto ally = Place(world, Build("medium", "blaster"), 0, {0, 0, 0});
     Run(world, 5);
 
-    Shoot(world, enemy, GetTank(world, ally).Hitbox().Center(), 0, 70);
+    Shoot(world, enemy, GetTank(world, ally).Hitbox().Center(), 0, LaserReload());
     Shoot(world, enemy, GetTank(world, medic).Hitbox().Center(), 0, 1);
-    REQUIRE(GetTank(world, ally).hitPoints == doctest::Approx(55.0f));
-    REQUIRE(GetTank(world, medic).hitPoints == doctest::Approx(105.0f));
+    REQUIRE(GetTank(world, ally).hitPoints == doctest::Approx(100.0f - LaserDamage()));
+    REQUIRE(GetTank(world, medic).hitPoints == doctest::Approx(150.0f - LaserDamage()));
 
     auto events = Shoot(world, healer, GetTank(world, ally).Hitbox().Center(), 1, 1);
     CHECK(Count(events, SimEvent::Type::HEALED, ally) == 1);
-    CHECK(GetTank(world, ally).hitPoints == doctest::Approx(80.0f));
+    CHECK(GetTank(world, ally).hitPoints == doctest::Approx(125.0f - LaserDamage()));
 
     events = Shoot(world, medic, {0, 0, 10}, 1, 1); // area: aim doesn't matter
     CHECK(Count(events, SimEvent::Type::AREA_EFFECT, medic) == 1);
-    CHECK(GetTank(world, medic).hitPoints == doctest::Approx(135.0f));
+    CHECK(GetTank(world, medic).hitPoints == doctest::Approx(180.0f - LaserDamage()));
     CHECK(GetTank(world, ally).hitPoints == doctest::Approx(100.0f)); // capped
     CHECK(GetTank(world, enemy).hitPoints == 100.0f);
 }
@@ -458,14 +479,14 @@ TEST_CASE("Scavenger widens the pickup radius; armor only helps when hurt")
     const auto scav = Place(world, Build("medium", "blaster", "", {"scavenger"}), 0, {30, 0, 0});
     const auto enemy = Place(world, Build("medium", "laser"), 1, {0, 0, 30}, 180.0f);
     Run(world, 5);
-    Shoot(world, enemy, GetTank(world, plain).Hitbox().Center(), 0, 70);
+    Shoot(world, enemy, GetTank(world, plain).Hitbox().Center(), 0, LaserReload());
     Shoot(world, enemy, GetTank(world, scav).Hitbox().Center(), 0, 1);
 
     world.SpawnPickup(PickupType::ARMOR, GetTank(world, plain).position + glm::vec3(4, 0, 0));
     world.SpawnPickup(PickupType::ARMOR, GetTank(world, scav).position + glm::vec3(4, 0, 0));
     Run(world, 2);
-    CHECK(GetTank(world, plain).hitPoints == doctest::Approx(55.0f));
-    CHECK(GetTank(world, scav).hitPoints == doctest::Approx(85.0f));
+    CHECK(GetTank(world, plain).hitPoints == doctest::Approx(100.0f - LaserDamage()));
+    CHECK(GetTank(world, scav).hitPoints == doctest::Approx(100.0f - LaserDamage() + GetDefs().pickups.armorAmount));
     CHECK(world.Pickups().size() == 1);
 
     // Full health: an armor pickup underneath stays put.
@@ -483,7 +504,7 @@ TEST_CASE("Destroyed tanks drop pickups")
     const auto shooter = Place(world, Build("medium", "laser"), 0, {0, 0, -15});
     const auto victim = Place(world, Build("light", "blaster"), 1, {0, 0, 0}); // 50 HP
     Run(world, 5);
-    Shoot(world, shooter, GetTank(world, victim).Hitbox().Center(), 0, 70);
+    Shoot(world, shooter, GetTank(world, victim).Hitbox().Center(), 0, LaserReload());
     const auto events = Shoot(world, shooter, GetTank(world, victim).Hitbox().Center(), 0, 1);
     CHECK(Count(events, SimEvent::Type::TANK_DESTROYED, victim) == 1);
     CHECK(world.Pickups().size() == 2);
@@ -555,10 +576,13 @@ TEST_CASE("Loadouts change in the spawn zone or at the next respawn")
     CHECK(GetTank(world, id).chassis->id == "medium");
     CHECK(world.RequestLoadout(id, Build("light", "nope")) == LoadoutChange::INVALID);
 
-    // Two laser hits and a 5 s respawn later, the new build is in place.
-    Shoot(world, enemy, GetTank(world, id).Hitbox().Center(), 0, 70);
-    Shoot(world, enemy, GetTank(world, id).Hitbox().Center(), 0, 70);
-    Shoot(world, enemy, GetTank(world, id).Hitbox().Center(), 0, 1);
+    // Enough laser hits and a 5 s respawn later, the new build is in place.
+    const int hits = static_cast<int>(std::ceil(100.0f / LaserDamage()));
+    for (int i = 0; i < hits; ++i)
+    {
+        CHECK(GetTank(world, id).alive);
+        Shoot(world, enemy, GetTank(world, id).Hitbox().Center(), 0, i + 1 < hits ? LaserReload() : 1);
+    }
     CHECK_FALSE(GetTank(world, id).alive);
     Run(world, 60 * 5 + 5);
     CHECK(GetTank(world, id).alive);
@@ -577,8 +601,8 @@ TEST_CASE("Friendly fire and free-for-all rules")
         return 100.0f - GetTank(world, b).hitPoints;
     };
     CHECK(damageToTeammate({2, false}) == 0.0f);
-    CHECK(damageToTeammate({2, true}) == doctest::Approx(45.0f));
-    CHECK(damageToTeammate({1, false}) == doctest::Approx(45.0f)); // free-for-all: everyone is an enemy
+    CHECK(damageToTeammate({2, true}) == doctest::Approx(LaserDamage()));
+    CHECK(damageToTeammate({1, false}) == doctest::Approx(LaserDamage())); // free-for-all: everyone is an enemy
 }
 
 TEST_CASE("Loadout editor keeps every build legal")
@@ -730,6 +754,7 @@ TEST_CASE("Being hurt holds a loadout change back, and leaving then is a death")
     world.RemoveTank(id);
 
     // Long after a hit, it isn't one.
+    Run(world, LaserReload());
     const std::uint32_t other = world.AddTank(Build("heavy", "cannon"), 0);
     Run(world, 2);
     fire = AimAt(world, enemy, GetTank(world, other).Hitbox().Center());

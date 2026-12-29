@@ -1,0 +1,57 @@
+{
+  "format": 1,
+  "library": true,
+  "name": "Team leader",
+  "description": "Who leads a match of teams.",
+  "functions": [
+    {
+      "name": "team_leader",
+      "description": "The team with the highest score, or -1 if that score is shared.",
+      "outputs": [
+        {"name": "team", "type": "team", "description": "The leading team, or -1 for a shared lead"},
+        {"name": "score", "type": "int", "description": "The leading score"}
+      ],
+      "locals": [
+        {"name": "best", "type": "int", "default": -2147483647, "description": "The highest score so far"},
+        {"name": "who", "type": "team", "default": -1, "description": "Who holds it: -1 once it is shared"}
+      ],
+      "nodes": [
+        {"id": "in", "type": "function.entry"},
+        {"id": "all", "type": "team.all"},
+        {"id": "each", "type": "flow.for_each"},
+        {"id": "score", "type": "team.score"},
+        {"id": "best", "type": "var.get", "settings": {"variable": "best"}},
+        {"id": "ahead", "type": "compare.greater"},
+        {"id": "isAhead", "type": "flow.branch"},
+        {"id": "setBest", "type": "var.set", "settings": {"variable": "best"}},
+        {"id": "setWho", "type": "var.set", "settings": {"variable": "who"}},
+        {"id": "level", "type": "compare.equal"},
+        {"id": "isLevel", "type": "flow.branch"},
+        {"id": "shared", "type": "var.set", "settings": {"variable": "who"}, "inputs": {"value": -1}},
+        {"id": "who", "type": "var.get", "settings": {"variable": "who"}},
+        {"id": "out", "type": "function.return"}
+      ],
+      "links": [
+        {"from": "in.then", "to": "each.exec"},
+        {"from": "all.result", "to": "each.list"},
+        {"from": "each.item", "to": "score.team"},
+        {"from": "score.result", "to": "ahead.a"},
+        {"from": "best.value", "to": "ahead.b"},
+        {"from": "each.body", "to": "isAhead.exec"},
+        {"from": "ahead.result", "to": "isAhead.condition"},
+        {"from": "isAhead.true", "to": "setBest.exec"},
+        {"from": "score.result", "to": "setBest.value"},
+        {"from": "setBest.then", "to": "setWho.exec"},
+        {"from": "each.item", "to": "setWho.value"},
+        {"from": "isAhead.false", "to": "isLevel.exec"},
+        {"from": "score.result", "to": "level.a"},
+        {"from": "best.value", "to": "level.b"},
+        {"from": "level.result", "to": "isLevel.condition"},
+        {"from": "isLevel.true", "to": "shared.exec"},
+        {"from": "each.completed", "to": "out.exec"},
+        {"from": "who.value", "to": "out.team"},
+        {"from": "best.value", "to": "out.score"}
+      ]
+    }
+  ]
+}

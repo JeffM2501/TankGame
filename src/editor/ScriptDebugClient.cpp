@@ -185,6 +185,55 @@ std::vector<ScriptDebugClient::Pin> ScriptDebugClient::Pins(const Json& list)
     return out;
 }
 
+ScriptDebugClient::Place ScriptDebugClient::PlaceOf(const Json& message, const std::string& node)
+{
+    Place p;
+    p.id = node;
+    const auto it = message.find("place");
+    if (it == message.end() || !it->is_object())
+    {
+        return p;
+    }
+    p.function = it->value("function", std::string());
+    p.id = it->value("id", std::string());
+    for (const Pin& c : Pins(it->value("calls", Json::array())))
+    {
+        p.calls.emplace_back(c.pin, c.value);
+    }
+    p.import = it->value("import", std::string());
+    p.ownCalls = std::min(it->value("ownCalls", p.calls.size()), p.calls.size());
+    return p;
+}
+
+std::string ScriptDebugClient::Place::Call() const
+{
+    std::string s;
+    for (const auto& [in, node] : calls)
+    {
+        s += (s.empty() ? "" : "/") + node;
+    }
+    return script.empty() ? s : script + ": " + s;
+}
+
+std::optional<ScriptDebugClient::Place> ScriptDebugClient::GetStopIn(const std::string& key) const
+{
+    if (!m_stop)
+    {
+        return std::nullopt;
+    }
+    if (m_stop->script == key)
+    {
+        return m_stop->place;
+    }
+    if (!m_stop->place.import.empty() && script::FunctionFileName(m_stop->place.import) == key)
+    {
+        Place p = m_stop->place;
+        p.script = m_stop->script;
+        return p;
+    }
+    return std::nullopt;
+}
+
 void ScriptDebugClient::Receive(const Json& m, double now)
 {
     const std::string type = m.value("type", std::string());
@@ -253,7 +302,17 @@ void ScriptDebugClient::Receive(const Json& m, double now)
     {
         for (const Json& n : m.value("nodes", Json::array()))
         {
-            NodeRun& run = m_trace[n.value("script", std::string())][n.value("node", std::string())];
+            const std::string node = n.value("node", std::string());
+            const std::string script = n.value("script", std::string());
+            Place place = PlaceOf(n, node);
+            const bool shared = !place.import.empty();
+            if (shared)
+            { // kept with its function file: that is what shows it
+                place.script = script;
+            }
+            NodeRun& run =
+                shared ? m_trace[script::FunctionFileName(place.import)][script + "|" + node] : m_trace[script][node];
+            run.place = std::move(place);
             run.count += n.value("count", 0u);
             run.lastSeen = now;
             run.inputs = Pins(n.value("in", Json::array()));
@@ -265,6 +324,7 @@ void ScriptDebugClient::Receive(const Json& m, double now)
         Stop s;
         s.script = m.value("script", std::string());
         s.node = m.value("node", std::string());
+        s.place = PlaceOf(m, s.node);
         s.event = m.value("event", std::string());
         s.breakpoint = m.value("breakpoint", false);
         s.inputs = Pins(m.value("in", Json::array()));
@@ -345,6 +405,50 @@ void ScriptDebugClient::RenameBreakpoint(const std::string& script, const std::s
         it->second.insert(to);
     }
     SendBreakpoints(script);
+}
+
+void ScriptDebugClient::RenameFunction(const std::string& script, const std::string& from, const std::string& to)
+{
+    const auto it = m_breakpoints.find(script);
+    if (it == m_breakpoints.end())
+    {
+        return;
+    }
+    std::set<std::string> nodes;
+    for (const std::string& id : it->second)
+    {
+        if (!id.starts_with(from + ":"))
+        {
+            nodes.insert(id);
+        }
+        else if (!to.empty())
+        {
+            nodes.insert(to + id.substr(from.size()));
+        }
+    }
+    if (nodes != it->second)
+    {
+        it->second = std::move(nodes);
+        SendBreakpoints(script);
+    }
+}
+
+void ScriptDebugClient::MoveFunction(const std::string& from, const std::string& to, const std::string& function)
+{
+    std::set<std::string> moved;
+    for (const std::string& id : Breakpoints(from))
+    {
+        if (id.starts_with(function + ":"))
+        {
+            moved.insert(id);
+        }
+    }
+    if (!moved.empty())
+    {
+        m_breakpoints[to].merge(moved);
+        SendBreakpoints(to);
+    }
+    RenameFunction(from, function, {});
 }
 
 void ScriptDebugClient::SendBreakpoints(const std::string& script)

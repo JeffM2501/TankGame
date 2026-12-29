@@ -1,5 +1,6 @@
 #include "client/Game.h"
 
+#include "core/CrashReport.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Version.h"
@@ -33,15 +34,14 @@ namespace tg::client
 namespace
 {
 
-constexpr float MOUSE_SENSITIVITY = 0.0025f; // radians per pixel
+constexpr float MOUSE_SENSITIVITY = 0.0025f; // radians per pixel, at the settings' 1.0
 constexpr float MIN_PITCH = glm::radians(-10.0f);
 constexpr float MAX_PITCH = glm::radians(30.0f);
-constexpr float FOV_Y = glm::radians(70.0f);
 constexpr double CONNECT_TIMEOUT_SECONDS = 5.0;
 
-// F1-F4 pick role presets, F5-F7 the chassis starter builds.
-constexpr const char* PRESET_KEYS[] = {"scout", "support", "sniper", "tank"};
-constexpr const char* CHASSIS_KEYS[] = {"light", "medium", "heavy"};
+// The builds with a key of their own, in the order of their ControlActions.
+constexpr const char* PRESETS[] = {"scout", "support", "sniper", "tank"};
+constexpr const char* STARTERS[] = {"light", "medium", "heavy"};
 
 float WrapAngle(float a)
 {
@@ -184,7 +184,7 @@ std::string Describe(const sim::Tank& t)
     }
     if (t.active)
     {
-        s += " | " + t.active->name + " (Space)";
+        s += " | " + t.active->name;
     }
     return s;
 }
@@ -326,17 +326,7 @@ bool Game::Init(SDL_Window* window, const GameOptions& options, std::string* err
     }
     m_shieldSphere = m_renderer.CreateMesh(render::MakeSphere(48, 32));
     m_beamTube = m_renderer.CreateMesh(render::MakeBeamTube());
-    for (const auto& [id, w] : m_defs.weapons)
-    {
-        if (w.type == sim::WeaponType::SHIELD)
-        {
-            const int arc = static_cast<int>(std::lround(w.arc));
-            if (!m_shieldArcs.contains(arc))
-            {
-                m_shieldArcs[arc] = m_renderer.CreateMesh(render::MakeShieldArc(static_cast<float>(arc)));
-            }
-        }
-    }
+    MakeShieldArcs(m_defs);
     // The tank kit, from our own data (a server's differing models replace them online).
     for (const std::string& name : m_defs.visuals.ModelNames())
     {
@@ -370,6 +360,8 @@ bool Game::Init(SDL_Window* window, const GameOptions& options, std::string* err
         ApplyGraphicsQuality(render::ParseQuality(m_settings.graphicsQuality).value_or(render::Quality::HIGH));
     }
     ApplyVolumes();
+    ApplyDisplay();
+    RefreshSettings();
     m_renderer.SetProfile(&m_profile);
     m_perfVisible = options.perfOverlay;
 
@@ -384,7 +376,49 @@ bool Game::Init(SDL_Window* window, const GameOptions& options, std::string* err
         OpenMainMenu("", false);
         return true;
     }
-    return StartOffline(error);
+    return options.bots > 0 ? StartBots(error) : StartOffline(error);
+}
+
+bool Game::StartBots(std::string* error)
+{
+    game::RoomSpec room;
+    room.name = "Bots";
+    room.map = m_options.map;
+    room.mode = sim::ParseMode(m_options.mode.empty() ? "tdm" : m_options.mode);
+    const auto skill = game::ParseBotSkill(m_options.botSkill);
+    if (!room.mode || *room.mode == sim::GameMode::LOBBY || !skill)
+    {
+        *error = room.mode && *room.mode != sim::GameMode::LOBBY
+                     ? "unknown bot skill '" + m_options.botSkill + "' (easy, normal or hard)"
+                     : "unknown mode '" + m_options.mode + "' (ffa, tdm or ctf)";
+        return false;
+    }
+    room.bots = std::clamp(m_options.bots, 1, game::MAX_BOTS);
+    room.botSkill = *skill;
+    DrawLoading("Setting up the match...", -1.0f);
+    m_localServer = game::LocalServer::Start(m_defs, m_dataDir, room, error);
+    if (!m_localServer)
+    {
+        if (const std::string prefix = "room '" + room.name + "': "; error->starts_with(prefix))
+        {
+            error->erase(0, prefix.size()); // the player never named one
+        }
+        return false;
+    }
+    // Joined like any no-auth server; what the player chose for real ones is kept.
+    const GameOptions before = m_options;
+    m_options.connectHost = "127.0.0.1";
+    m_options.port = m_localServer->Port();
+    m_options.room.clear();
+    m_options.noAuth = true;
+    m_options.serverId = 0;
+    const bool ok = StartOnline(error);
+    m_options.connectHost = before.connectHost;
+    m_options.port = before.port;
+    m_options.room = before.room;
+    m_options.noAuth = before.noAuth;
+    m_options.serverId = before.serverId;
+    return ok;
 }
 
 bool Game::StartOffline(std::string* error)
@@ -436,7 +470,7 @@ bool Game::StartOffline(std::string* error)
         world->SetScripts(sim::ProgramsOf(*scripts));
     }
     m_world = std::move(world);
-    m_offlineTankId = m_world->AddTank(*loadout);
+    m_offlineTankId = m_world->AddTank(*loadout, 0, 0.0f, !m_options.autopilot);
     m_world->SetTankName(m_offlineTankId, m_options.playerName);
     m_prevTanks = m_world->Tanks();
     m_prevProjectiles = m_world->Projectiles();
@@ -461,14 +495,8 @@ void Game::EnterPlay()
     const sim::Map& map = GetWorld().GetMap();
     TG_INFO("map '{}' by {}: {} solids, {} targets", map.name, map.author, GetWorld().Solids().size(),
             GetWorld().Targets().size());
-    TG_INFO("controls: WASD drive, mouse aim, left/right click main/alternate weapon, space active accessory, "
-            "Tab loadout screen, hold Q scoreboard, B score list, R crosshair mode, F1-F4 presets (scout, support, "
-            "sniper, tank), "
-            "F5-F7 light/medium/heavy, Esc menu");
-    if (m_session)
-    {
-        TG_INFO("rooms: F8 room browser, F10 back to the lobby; Enter chat (/help lists the commands)");
-    }
+    TG_INFO("controls: Esc, then Settings, lists and changes the keys{}",
+            m_session ? "; /help in the chat lists its commands" : "");
     if (!Practice())
     {
         TG_INFO("{} on '{}', {} team{}", sim::ModeName(GetWorld().Rules().mode), map.name, GetWorld().Rules().teams,
@@ -479,16 +507,20 @@ void Game::EnterPlay()
     {
         SetMouseCaptured(true);
     }
+    m_controlsHelp.StartMatch(m_settings.controlsLearned || m_options.autopilot);
 }
 
 void Game::DropGame()
 {
+    m_controlsHelp.Close();
     if (m_transport)
     {
         m_transport->Disconnect();
     }
+    m_ui.SetDefs(m_defs); // the room's go with the session
     m_session.reset();
     m_transport.reset();
+    m_localServer.reset();
     m_content.reset();
     m_modelKeys.clear();
     m_world.reset();
@@ -502,6 +534,10 @@ void Game::DropGame()
     m_ui.CloseLoadout();
     m_ui.HideGameMenu();
     m_ui.HideRooms();
+    if (m_ui.SettingsOpen())
+    {
+        m_ui.HideSettings();
+    }
 }
 
 void Game::OpenMainMenu(const std::string& status, bool bad)
@@ -523,8 +559,23 @@ void Game::OpenMainMenu(const std::string& status, bool bad)
     std::sort(state.maps.begin(), state.maps.end());
     state.offlineMap = m_settings.offlineMap;
     state.offlineMode = m_settings.offlineMode;
+    state.botMap = m_settings.botMap;
+    state.botMode = m_settings.botMode;
+    state.botSkill = m_settings.botSkill;
+    state.botCount = m_settings.botCount;
     state.status = status;
     state.statusBad = bad;
+    // After a crash, once: where its report is.
+    if (const auto report = crash::NewestReport(log::File().parent_path(), "client"); report && status.empty())
+    {
+        if (const std::string name = PathText(report->filename()); name != m_settings.crashSeen)
+        {
+            state.status = "The game crashed last time. The report is in Settings, under Help.";
+            state.statusBad = true;
+            m_settings.crashSeen = name;
+            SaveSettings();
+        }
+    }
     state.noAuth = m_options.noAuth;
     m_ui.ShowMainMenu(state);
     m_serversAt = -1e9; // a fresh server list
@@ -823,7 +874,8 @@ bool Game::Connect(std::string* error)
     }
     TG_INFO("connecting to {}:{}", m_options.connectHost, port);
     m_serverAddress = m_options.port ? std::format("{}:{}", m_options.connectHost, port) : m_options.connectHost;
-    DrawLoading("Connecting to " + m_serverAddress + "...", -1.0f);
+    DrawLoading(m_localServer ? std::string("Setting up the match...") : "Connecting to " + m_serverAddress + "...",
+                -1.0f);
 
     net::Hello hello;
     hello.protocolVersion = net::PROTOCOL_VERSION;
@@ -867,6 +919,18 @@ bool Game::Connect(std::string* error)
 
 bool Game::EnterRoom(std::string* error)
 {
+    if (m_session->GetState() == game::ClientSession::State::REJECTED)
+    { // a room we moved to whose Welcome doesn't fit
+        *error = "can't join the room: " + m_session->RejectReason();
+        return false;
+    }
+    m_ui.SetDefs(m_session->GetDefs());
+    MakeShieldArcs(m_session->GetDefs());
+    if (!m_session->GetWelcome().weapons.empty())
+    {
+        TG_INFO("this room changes {} weapon value{}", m_session->GetWelcome().weapons.size(),
+                m_session->GetWelcome().weapons.size() == 1 ? "" : "s");
+    }
     // Fetch what the manifest lists, then join.
     m_content.reset();
     m_modelKeys.clear();
@@ -897,7 +961,7 @@ bool Game::EnterRoom(std::string* error)
                            : "game data differs from the server's (map '" + welcome.mapName + "')";
         return false;
     }
-    m_transport->Send(m_session->Start(map->map), true);
+    m_transport->Send(m_session->Start(map->map, !m_options.autopilot), true);
     const double joinDeadline = MonotonicSeconds() + CONNECT_TIMEOUT_SECONDS;
     while (m_session->GetState() == game::ClientSession::State::JOINING)
     {
@@ -963,7 +1027,7 @@ bool Game::PumpNetwork(std::uint32_t waitMs, std::string* error)
 void Game::CheckServerKey()
 {
     const auto& key = m_transport->GetServerIdentity();
-    if (!key)
+    if (!key || m_localServer) // our own makes a new key each time
     {
         return;
     }
@@ -1216,8 +1280,9 @@ void Game::ToggleLoadoutScreen()
         return;
     }
     const bool now = me->alive && GetWorld().InSpawnZone(*me);
-    m_ui.OpenLoadout(me->loadout, now ? "You are in your spawn zone: changes apply as soon as you deploy."
-                                      : "Changes apply when you respawn or return to your spawn zone.");
+    m_ui.OpenLoadout(me->loadout, me->waiting ? "Choose your tank, then fire to spawn."
+                                  : now       ? "You are in your spawn zone: changes apply as soon as you deploy."
+                                              : "Changes apply when you respawn or return to your spawn zone.");
     SetMouseCaptured(false);
 }
 
@@ -1236,8 +1301,18 @@ void Game::HandleEvent(const SDL_Event& event)
     }
     SDL_Event copy = event;
     const bool wasOpen = m_ui.OverlayOpen();
-    const bool tab = event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_TAB && !event.key.repeat;
-    if (tab && InGame() && (m_ui.LoadoutOpen() || !m_ui.OverlayOpen()))
+    // What the player has put on this key or button. A button only counts
+    // while the game has the mouse: the first click takes it.
+    std::optional<game::ControlAction> control;
+    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
+    {
+        control = m_settings.controls.ActionFor(static_cast<int>(event.key.scancode));
+    }
+    else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && m_mouseCaptured)
+    {
+        control = m_settings.controls.ActionFor(game::MOUSE_INPUT + event.button.button);
+    }
+    if (control == game::ControlAction::LOADOUT && InGame() && (m_ui.LoadoutOpen() || !m_ui.OverlayOpen()))
     {
         ToggleLoadoutScreen();
     }
@@ -1261,71 +1336,28 @@ void Game::HandleEvent(const SDL_Event& event)
         {
             SetMouseCaptured(false);
             const std::string where =
-                m_session
+                m_localServer ? std::format("{} on {}, against bots", sim::ModeName(GetWorld().Rules().mode),
+                                            GetWorld().GetMap().name)
+                : m_session
                     ? std::format("{} on {}, {}", sim::ModeName(GetWorld().Rules().mode), GetWorld().GetMap().name,
                                   m_serverAddress)
                     : std::format("Offline: {} on {}", Practice() ? "practice" : sim::ModeName(GetWorld().Rules().mode),
                                   GetWorld().GetMap().name);
-            m_ui.ShowGameMenu(where, m_session != nullptr, InLobby());
+            m_ui.ShowGameMenu(where, m_session != nullptr && !m_localServer, InLobby());
         }
-        else if (!event.key.repeat && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER))
+        else if (control)
         {
-            if (m_session)
-            {
-                m_ui.OpenChat();
-            }
-            else
-            {
-                Notify(ui::MessageKind::INFO, "Chat needs a server");
-            }
-        }
-        else if (!event.key.repeat && event.key.key == SDLK_B)
-        {
-            m_sideList = !m_sideList;
-        }
-        else if (!event.key.repeat && event.key.key == SDLK_P)
-        {
-            m_perfVisible = !m_perfVisible;
-            m_nextGpuTiming = m_time;
-        }
-        else if (!event.key.repeat && event.key.key == SDLK_R)
-        {
-            m_options.reticleOnHit = !m_options.reticleOnHit;
-            Notify(ui::MessageKind::INFO, m_options.reticleOnHit
-                                              ? "Crosshair: on what the barrel hits"
-                                              : std::format("Crosshair: fixed at {:.0f} m", m_options.reticleDistance));
-            SaveSettings();
-        }
-        else if (!event.key.repeat && event.key.key >= SDLK_F1 && event.key.key <= SDLK_F4)
-        {
-            const auto it = m_defs.presets.find(PRESET_KEYS[event.key.key - SDLK_F1]);
-            if (it != m_defs.presets.end())
-            {
-                RequestLoadout(it->second.loadout, it->second.name);
-            }
-        }
-        else if (!event.key.repeat && event.key.key >= SDLK_F5 && event.key.key <= SDLK_F7)
-        {
-            const char* chassis = CHASSIS_KEYS[event.key.key - SDLK_F5];
-            RequestLoadout(m_defs.DefaultLoadout(chassis), std::string(chassis) + " starter");
-        }
-        else if (!event.key.repeat && m_session && event.key.key == SDLK_F8)
-        {
-            OpenRooms();
-        }
-        else if (!event.key.repeat && event.key.key == SDLK_F9)
-        {
-            OpenFriends();
-        }
-        else if (!event.key.repeat && m_session && event.key.key == SDLK_F10)
-        {
-            m_transport->Send(m_session->LeaveRoom(), true);
+            HandleControl(*control);
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (!m_mouseCaptured && !m_options.autopilot && !wasOpen)
         {
             SetMouseCaptured(true);
+        }
+        else if (control)
+        {
+            HandleControl(*control);
         }
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -1337,12 +1369,107 @@ void Game::HandleEvent(const SDL_Event& event)
     case SDL_EVENT_MOUSE_MOTION:
         if (m_mouseCaptured)
         {
-            m_aimYaw = WrapAngle(m_aimYaw - event.motion.xrel * MOUSE_SENSITIVITY);
-            m_aimPitch = std::clamp(m_aimPitch - event.motion.yrel * MOUSE_SENSITIVITY, MIN_PITCH, MAX_PITCH);
+            const float speed = MOUSE_SENSITIVITY * m_settings.mouseSensitivity;
+            const float up = m_settings.invertMouse ? event.motion.yrel : -event.motion.yrel;
+            m_aimYaw = WrapAngle(m_aimYaw - event.motion.xrel * speed);
+            m_aimPitch = std::clamp(m_aimPitch + up * speed, MIN_PITCH, MAX_PITCH);
+            if (const sim::Tank* me = LocalTank(); me && me->alive)
+            {
+                m_controlsHelp.Aimed(event.motion.xrel * speed);
+            }
         }
         break;
     default:
         break;
+    }
+}
+
+void Game::HandleControl(game::ControlAction action)
+{
+    using enum game::ControlAction;
+    switch (action)
+    {
+    case CHAT:
+        if (m_session)
+        {
+            m_ui.OpenChat();
+        }
+        else
+        {
+            Notify(ui::MessageKind::INFO, "Chat needs a server");
+        }
+        break;
+    case SCORE_LIST:
+        m_sideList = !m_sideList;
+        break;
+    case PERFORMANCE:
+        m_perfVisible = !m_perfVisible;
+        m_nextGpuTiming = m_time;
+        break;
+    case FIRE:
+        if (const sim::Tank* me = LocalTank(); me && me->waiting)
+        {
+            m_spawnPressed = true;
+        }
+        break;
+    case HELP:
+        if (m_controlsHelp.Toggle())
+        {
+            ControlsLearned();
+        }
+        break;
+    case RETICLE:
+        m_options.reticleOnHit = !m_options.reticleOnHit;
+        Notify(ui::MessageKind::INFO, m_options.reticleOnHit
+                                          ? "Crosshair: on what the barrel hits"
+                                          : std::format("Crosshair: fixed at {:.0f} m", m_options.reticleDistance));
+        SaveSettings();
+        break;
+    case PRESET_SCOUT:
+    case PRESET_SUPPORT:
+    case PRESET_SNIPER:
+    case PRESET_TANK:
+    {
+        const auto it = m_defs.presets.find(PRESETS[static_cast<int>(action) - static_cast<int>(PRESET_SCOUT)]);
+        if (it != m_defs.presets.end())
+        {
+            RequestLoadout(it->second.loadout, it->second.name);
+        }
+        break;
+    }
+    case STARTER_LIGHT:
+    case STARTER_MEDIUM:
+    case STARTER_HEAVY:
+    {
+        const char* chassis = STARTERS[static_cast<int>(action) - static_cast<int>(STARTER_LIGHT)];
+        RequestLoadout(m_defs.DefaultLoadout(chassis), std::string(chassis) + " starter");
+        break;
+    }
+    case ROOMS:
+        if (m_localServer)
+        {
+            Notify(ui::MessageKind::INFO, "Rooms are on servers: this match is on your own computer");
+        }
+        else if (m_session)
+        {
+            OpenRooms();
+        }
+        break;
+    case FRIENDS:
+        OpenFriends();
+        break;
+    case LOBBY:
+        if (m_session && !m_localServer)
+        {
+            m_transport->Send(m_session->LeaveRoom(), true);
+        }
+        break;
+    case FULLSCREEN:
+        SetFullscreen(!m_settings.fullscreen);
+        SaveSettings();
+        break;
+    default:
+        break; // held keys (SampleInput) and the loadout screen (HandleEvent)
     }
 }
 
@@ -1364,18 +1491,32 @@ sim::TankInput Game::SampleInput()
     }
     if (!m_mouseCaptured || m_ui.OverlayOpen() || !MatchPlaying())
     {
+        m_spawnPressed = false;
         return input; // also frozen between matches (the server ignores input then)
     }
 
-    const bool* keys = SDL_GetKeyboardState(nullptr);
-    input.forward = (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP] ? 1.0f : 0.0f) -
-                    (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN] ? 1.0f : 0.0f);
-    input.turn = (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT] ? 1.0f : 0.0f) -
-                 (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT] ? 1.0f : 0.0f);
-    input.active = keys[SDL_SCANCODE_SPACE];
-    const SDL_MouseButtonFlags buttons = SDL_GetMouseState(nullptr, nullptr);
-    input.fire = (buttons & SDL_BUTTON_LMASK) != 0;
-    input.fireAlt = (buttons & SDL_BUTTON_RMASK) != 0;
+    using enum game::ControlAction;
+    if (const sim::Tank* me = LocalTank(); !me || me->waiting)
+    {
+        input.fire = m_spawnPressed; // a fresh press (HandleControl), not a button still down from a menu
+        m_holdFire = m_spawnPressed;
+        return input;
+    }
+    m_spawnPressed = false;
+    m_holdFire = m_holdFire && Held(FIRE);
+    input.forward = (Held(FORWARD) ? 1.0f : 0.0f) - (Held(REVERSE) ? 1.0f : 0.0f);
+    input.turn = (Held(TURN_LEFT) ? 1.0f : 0.0f) - (Held(TURN_RIGHT) ? 1.0f : 0.0f);
+    input.active = Held(ACTIVE);
+    input.fire = Held(FIRE) && !m_holdFire;
+    input.fireAlt = Held(FIRE_ALT);
+    if (input.forward != 0.0f || input.turn != 0.0f)
+    {
+        m_controlsHelp.Drove();
+    }
+    if (input.fire)
+    {
+        m_controlsHelp.Fired();
+    }
     return input;
 }
 
@@ -1402,9 +1543,29 @@ glm::vec3 Game::ShakeOffset() const
     return amplitude * glm::vec3(std::sin(t * 37.0f), 0.7f * std::sin(t * 43.0f + 1.0f), std::sin(t * 31.0f + 2.0f));
 }
 
+const sim::Defs& Game::RoomDefs() const
+{
+    return m_session ? m_session->GetDefs() : m_defs;
+}
+
+void Game::MakeShieldArcs(const sim::Defs& defs)
+{
+    for (const auto& [id, w] : defs.weapons)
+    {
+        if (w.type == sim::WeaponType::SHIELD)
+        {
+            const int arc = static_cast<int>(std::lround(w.arc));
+            if (!m_shieldArcs.contains(arc))
+            {
+                m_shieldArcs[arc] = m_renderer.CreateMesh(render::MakeShieldArc(static_cast<float>(arc)));
+            }
+        }
+    }
+}
+
 glm::vec3 Game::WeaponColor(std::uint16_t weaponIndex) const
 {
-    const sim::WeaponDef* w = m_defs.WeaponByIndex(weaponIndex);
+    const sim::WeaponDef* w = RoomDefs().WeaponByIndex(weaponIndex);
     return w ? w->color : glm::vec3(1.0f, 0.8f, 0.4f);
 }
 
@@ -1424,7 +1585,7 @@ void Game::ConsumeEvents(const std::vector<sim::SimEvent>& events)
             m_lightPool.Add(e.position, glm::mix(wc, glm::vec3(1.0f, 0.75f, 0.45f), 0.5f) * 30.0f, 7.0f, 0.09f);
             // Spent casings flick out of the breech, a little behind the
             // muzzle, to the gun's right and up.
-            const sim::WeaponDef* w = m_defs.WeaponByIndex(e.weapon);
+            const sim::WeaponDef* w = RoomDefs().WeaponByIndex(e.weapon);
             if (w && w->casingSize > 0.0f)
             {
                 const sim::Tank* t = e.a != 0 ? GetWorld().FindTank(e.a) : nullptr;
@@ -1458,7 +1619,7 @@ void Game::ConsumeEvents(const std::vector<sim::SimEvent>& events)
         {
             // The look follows what the beam does: it hurts (laser), marks
             // (designator) or mends (repair).
-            const sim::WeaponDef* w = m_defs.WeaponByIndex(e.weapon);
+            const sim::WeaponDef* w = RoomDefs().WeaponByIndex(e.weapon);
             Effect fx{Effect::Kind::BEAM, e.position, e.end, glm::vec4(wc, 1.0f), 0.5f, 0.0f, 0.25f};
             if (w && w->damage <= 0.0f && w->heal > 0.0f)
             {
@@ -1661,14 +1822,14 @@ void Game::PlaySound(const sim::SimEvent& e)
     {
     case Type::SHOT_FIRED:
     {
-        const auto [sound, pitch] = WeaponSound(m_defs.WeaponByIndex(e.weapon));
+        const auto [sound, pitch] = WeaponSound(RoomDefs().WeaponByIndex(e.weapon));
         // e.a == 0: a drone turret firing (quieter, a little higher).
         m_audio.Play(sound, e.position, e.a == 0 ? 0.6f : 0.9f, e.a == 0 ? pitch * 1.15f : pitch);
         break;
     }
     case Type::PROJECTILE_HIT:
     {
-        const sim::WeaponDef* w = m_defs.WeaponByIndex(e.weapon);
+        const sim::WeaponDef* w = RoomDefs().WeaponByIndex(e.weapon);
         if (!w || w->splashRadius <= 0.0f) // splash weapons play an explosion instead
         {
             m_audio.Play(Sound::IMPACT, e.position, 0.6f);
@@ -1955,6 +2116,7 @@ void Game::ResetRoomView()
     m_hitMarker = 0.0f;
     m_damageFlash = 0.0f;
     m_aimInitialized = false;
+    m_spawnPressed = m_holdFire = false;
     m_reticleInvDistance = 0.0f;
 }
 
@@ -2118,7 +2280,7 @@ void Game::SubmitChat(const std::string& typed)
         const std::string name = SplitName(args).first;
         if (name.empty())
         {
-            return ChatNote("/friend NAME (F9 opens your friends)");
+            return ChatNote("/friend NAME (/friends opens your friends)");
         }
         if (!m_central || !m_central->SignedIn())
         {
@@ -2178,7 +2340,7 @@ void Game::SubmitChat(const std::string& typed)
                                          });
             if (it == m_friends.blocked.end())
             {
-                return ChatNote(name + " isn't blocked on your account (F9 lists your blocks)");
+                return ChatNote(name + " isn't blocked on your account (/friends lists your blocks)");
             }
             m_central->Unblock(it->id);
             return ChatNote("Unblocking " + name + "...");
@@ -2229,7 +2391,7 @@ void Game::SubmitChat(const std::string& typed)
     {
         ChatNote("Enter: chat to the room. /t team, /msg NAME private message, /r reply,");
         ChatNote("/block NAME, /unblock NAME, /blocks, /filter (hide or show filtered lines),");
-        ChatNote("/friend NAME asks someone to be friends; F9 or /friends opens your friends");
+        ChatNote("/friend NAME asks someone to be friends; /friends opens your friends");
         ChatNote("/report NAME cheating|chat|name|griefing|other [what happened] tells the moderators");
         return;
     }
@@ -2463,6 +2625,30 @@ void Game::HandleUiActions()
                 m_central->CancelSignIn();
             }
             break;
+        case ui::UiAction::Kind::PLAY_BOTS:
+        {
+            if (!a.name.empty())
+            {
+                m_options.playerName = a.name.substr(0, net::MAX_PLAYER_NAME_LENGTH);
+            }
+            m_options.map = a.map;
+            m_options.mode = a.mode;
+            m_options.bots = a.count;
+            m_options.botSkill = a.text;
+            m_settings.botMap = a.map;
+            m_settings.botMode = a.mode;
+            m_settings.botSkill = a.text;
+            m_settings.botCount = a.count;
+            SaveSettings();
+            m_ui.HideMainMenu();
+            std::string error;
+            if (!StartBots(&error))
+            {
+                TG_WARN("{}", error);
+                OpenMainMenu(error, true);
+            }
+            break;
+        }
         case ui::UiAction::Kind::PLAY_OFFLINE:
         {
             if (!a.name.empty())
@@ -2521,6 +2707,14 @@ void Game::HandleUiActions()
             break;
         case ui::UiAction::Kind::OPEN_LOADOUT:
             ToggleLoadoutScreen();
+            break;
+        case ui::UiAction::Kind::OPEN_SETTINGS:
+        case ui::UiAction::Kind::SETTINGS_CLOSED:
+        case ui::UiAction::Kind::ADJUST_SETTING:
+        case ui::UiAction::Kind::BIND_KEY:
+        case ui::UiAction::Kind::RESET_CONTROLS:
+        case ui::UiAction::Kind::OPEN_LOGS:
+            HandleSettingsAction(a);
             break;
         case ui::UiAction::Kind::CYCLE_GRAPHICS:
         {
@@ -2837,6 +3031,11 @@ bool Game::Frame(double elapsedSeconds)
     {
         RequestLoadout(*choice, "Custom loadout");
     }
+    if (m_controlsHelp.Update(dt))
+    {
+        ControlsLearned();
+    }
+    FillControlsHelp();
     FillPerfOverlay();
     {
         const ProfileScope scope(&m_profile, "ui: layout");
@@ -3183,13 +3382,23 @@ void Game::Draw(const game::ClientView& view)
 
     // Third-person camera behind the turret, pulled in if a wall is in the way.
     // The server checks line of sight from the same place (sim/Visibility).
-    const sim::CameraPose camera = sim::ThirdPersonCamera(w, player);
+    // Waiting to spawn: from above the spawn point, so nobody else's tank there
+    // looks like ours.
+    sim::CameraPose camera = sim::ThirdPersonCamera(w, player);
+    if (player.waiting)
+    {
+        camera.direction = sim::DirectionFromYawPitch(player.aimYaw, player.aimPitch * 0.6f - 0.45f);
+        const glm::vec3 from = player.TurretPivot();
+        const glm::vec3 back = glm::normalize(glm::vec3(-camera.direction.x, 1.1f, -camera.direction.z));
+        camera.position = from + back * std::max(1.0f, std::min(22.0f, w.RaycastStatic(from, back, 22.0f) - 0.4f));
+    }
     const glm::vec3 camPos = camera.position + ShakeOffset();
     const glm::vec3 camDir = camera.direction;
 
     const glm::ivec2 px = m_renderer.PixelSize();
     const float aspect = px.y > 0 ? static_cast<float>(px.x) / static_cast<float>(px.y) : 16.0f / 9.0f;
-    const float fov = player.EffectOn(sim::AccessoryEffect::ZOOM) ? FOV_Y * player.active->fovMultiplier : FOV_Y;
+    const float fov = glm::radians(m_settings.fieldOfView) *
+                      (player.EffectOn(sim::AccessoryEffect::ZOOM) ? player.active->fovMultiplier : 1.0f);
     const glm::mat4 proj = glm::perspectiveRH_ZO(fov, aspect, 0.1f, 800.0f);
     const glm::mat4 viewMat = glm::lookAtRH(camPos, camPos + camDir, glm::vec3(0, 1, 0));
     m_lastViewProj = proj * viewMat;
@@ -3591,6 +3800,11 @@ void Game::DrawHud(const game::ClientView& view, const sim::Tank& player, glm::v
     m_hud.maxHitPoints = player.stats.maxHitPoints;
     m_hud.charge = player.charge;
     m_hud.capacitor = player.stats.capacitor;
+    const auto withKey = [this](game::ControlAction action, const std::string& name)
+    {
+        const std::string key = KeyFor(action);
+        return key.empty() ? name : key + " " + name;
+    };
     for (std::size_t slot = 0; slot < sim::WEAPON_SLOTS; ++slot)
     {
         const sim::WeaponDef* w = player.weapons[slot];
@@ -3599,7 +3813,7 @@ void Game::DrawHud(const game::ClientView& view, const sim::Tank& player, glm::v
             continue;
         }
         ui::HudWeapon hw;
-        hw.name = std::string(slot == 0 ? "LMB " : "RMB ") + w->name;
+        hw.name = withKey(slot == 0 ? game::ControlAction::FIRE : game::ControlAction::FIRE_ALT, w->name);
         hw.color = w->color;
         hw.ready = w->cooldown > 0.0f ? 1.0f - player.cooldown[slot] / w->cooldown : 1.0f;
         hw.usable = player.charge >= w->chargeCost && (!w->UsesAmmo() || player.ammo[slot] > 0);
@@ -3613,7 +3827,7 @@ void Game::DrawHud(const game::ClientView& view, const sim::Tank& player, glm::v
     }
     if (const sim::AccessoryDef* a = player.active)
     {
-        m_hud.activeName = "Space " + a->name;
+        m_hud.activeName = withKey(game::ControlAction::ACTIVE, a->name);
         m_hud.activeOn = player.activeOn;
         if (a->effect == sim::AccessoryEffect::DRONE && player.activeCooldown > 0.0f)
         {
@@ -3628,9 +3842,13 @@ void Game::DrawHud(const game::ClientView& view, const sim::Tank& player, glm::v
             m_hud.activeState = player.charge >= std::max(a->activationCost, 1.0f) ? "ready" : "no charge";
         }
     }
-    m_hud.hint = Practice() ? "Tab: loadout" : "Tab: loadout  |  Q: scores  |  B: score list";
+    m_hud.hint = HudHint();
     FillMatchHud(view, player);
-    if (!player.alive && MatchPlaying())
+    if (player.waiting && MatchPlaying())
+    {
+        FillSpawnPrompt(player);
+    }
+    else if (!player.alive && MatchPlaying())
     {
         m_hud.notice = std::format("Destroyed. Respawning in {:.1f} s", std::max(0.0f, player.respawnTimer));
     }
@@ -3653,7 +3871,7 @@ void Game::DrawHud(const game::ClientView& view, const sim::Tank& player, glm::v
     }
 
     // Respawn countdown while destroyed.
-    if (!player.alive && MatchPlaying())
+    if (!player.alive && !player.waiting && MatchPlaying())
     {
         m_renderer.DrawRect({0, 0}, size, {0.15f, 0.0f, 0.0f, 0.45f});
         const float fraction = 1.0f - player.respawnTimer / player.chassis->respawnTime;
@@ -3792,10 +4010,9 @@ void Game::FillMatchHud(const game::ClientView& view, const sim::Tank& player)
         }
     }
 
-    // Scoreboard: held Q, or between matches.
-    const bool* keys = SDL_GetKeyboardState(nullptr);
+    // Scoreboard: while its key is held, or between matches.
     const bool intermission = match.phase == sim::MatchPhase::INTERMISSION;
-    h.scoreboard = intermission || (keys[SDL_SCANCODE_Q] && !m_ui.OverlayOpen());
+    h.scoreboard = intermission || (Held(game::ControlAction::SCOREBOARD) && !m_ui.OverlayOpen());
     h.showCaptures = ctf;
     h.sideList = m_sideList;
     {

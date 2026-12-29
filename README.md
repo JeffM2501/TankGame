@@ -54,6 +54,7 @@ server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--identity FILE] [--dm-contacts FILE] [--watch-maps] [--debug-port N] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
+       [--bots N] [--bot-skill easy|normal|hard]   (a match against bots, on --map in --mode; default tdm)
        [--offline] [--map NAME|FILE] [--mode ffa|tdm|ctf] [--autopilot] [--loadout-screen] [--no-sound] [--reticle hit|fixed|fixed:METRES]
        [--connect host[:port]] [--name NAME] [--room NAME] [--cache DIR] [--frames N] [-v]
        [--central URL] [--no-auth] [--claim-server CODE] [--no-remember]
@@ -73,7 +74,9 @@ tests                              # doctest unit tests
 ```
 
 Without arguments the client opens its main menu: connect to a server (recent ones
-are kept), or play offline on a map, against its targets (practice, no match rules)
+are kept); play a match against bots (Play vs bots: the map, mode, number of bots and
+their skill; the client runs the server itself, on 127.0.0.1 only, so nobody else can join and
+no account is needed); or explore a map alone, against its targets (practice, no match rules)
 or alone under a mode's rules. Your name, recent servers, crosshair choice and last
 offline game are kept in `settings.json` in the user's app data folder (on Windows
 `%APPDATA%\TankGame\TankGame\`). `--connect` goes straight to a server, and
@@ -104,7 +107,9 @@ and the new room's map is fetched if you lack it. F10 goes back to the lobby.
 Create room in the browser opens a room of your own, with the maps, modes, scripts
 and limits the server offers; others can join it, and it closes once it has been
 empty for a minute. The config's `playerRooms` says what players may open (see
-`src/game/RoomManager.h`), or `"playerRooms": false` turns it off. Rooms tick in
+`src/game/RoomManager.h`), or `"playerRooms": false` turns it off. A room's `weapons` in
+the config changes weapon values there only, such as `"weapons": { "cannon": {
+"damage": 60 } }` (see `docs/guides/WEAPONS.md`). Rooms tick in
 parallel on worker threads, one per core less one by default (`--workers N`; 0
 ticks them in turn on the network thread). Log lines from
 a room start with its name.
@@ -234,6 +239,12 @@ its data (defs + map) hashes differently. Online, the window title shows
 snapshot stats and the size of the last prediction correction.
 
 ### Client controls
+These are the usual keys. Settings (on the main menu and in the Esc menu) changes
+them, two to an action, with the mouse sensitivity and inverted mouse; its Video page
+has full screen, vertical sync, field of view, graphics quality and effects, and its
+Sound page the volumes. All of it is kept in `settings.json`. Keys go by their place on
+the keyboard, so W, A, S and D stay together on every layout.
+
 | Input | Action |
 |---|---|
 | W / S | Drive forward / reverse |
@@ -251,10 +262,15 @@ snapshot stats and the size of the last prediction correction.
 | Enter | Online: chat (`/help` lists the commands; Enter sends, Esc cancels) |
 | F8 / F10 | Online: room browser / back to the lobby |
 | F9 | Friends (signed in) |
+| F11 | Full screen on or off |
+| H | The controls, over the game; in your first match they come up by themselves until you have driven, aimed and fired |
 | P | Performance overlay: frame and GPU timings, draw calls |
-| Esc | Menu: resume, rooms, loadout, leave room, disconnect, quit (Esc again resumes) |
+| Esc | Menu: resume, rooms, loadout, settings, leave room, disconnect, quit (Esc again resumes) |
 
-A loadout change applies at once inside your spawn zone, otherwise at your next
+When you join a match you wait above your spawn point, free to choose a loadout,
+and spawn when you first fire. After that you respawn by yourself.
+
+A loadout change applies at once before you spawn or inside your spawn zone, otherwise at your next
 respawn. The loadout screen only offers parts the chosen chassis can mount, and a
 pick that doesn't fit replaces the oldest accessory competing for the slot.
 The HUD panel (bottom left) shows each weapon's cooldown and special ammo, the
@@ -274,10 +290,24 @@ than 12 players).
 Sound effects (`data/sounds/`, CC0 recordings listed in `LICENSES.md`) are
 positioned from the camera: weapons by type, impacts, explosions, pickups, flag and
 match announcements, menu clicks, and the engines of your tank and those nearby.
-The menu's Sound section sets the master, effects, engine and interface volumes.
+The Sound page of Settings has the master, effects, engine and interface volumes.
 `--no-sound` turns them off. P shows the performance overlay (`--perf` starts with it).
 
 Set `SDL_GPU_DRIVER=vulkan` to force the Vulkan backend on Windows.
+
+### Logs and crash reports
+The client, server and editor each write a log file per run, named for the program,
+the time and the process (`client-20261227-141252-1234.log`), in `logs` in the user's
+app data folder (`%APPDATA%\TankGame\TankGame\logs`, or
+`~/.local/share/TankGame/TankGame/logs` on Linux); `TANKGAME_LOGS` names another folder.
+The newest 10 runs of each are kept, and the newest 10 that crashed; a log is at most
+two files of 10 MB. The server prints players' chat on its console but not in the file.
+
+A crash adds `.crash.txt` (what went wrong and the call stack) and, on Windows, `.dmp`,
+a minidump: open it in Visual Studio with that build's `.pdb` files beside it. On Linux,
+`addr2line -Cfe PROGRAM 0xOFFSET`, with that build's unstripped program, names a line of
+the stack. Nothing is sent anywhere: players send the files, from Settings, Help.
+`--test-crash access|throw|abort|overflow|thread` crashes the client or server on purpose.
 
 ## Packages
 
@@ -314,7 +344,7 @@ are the references behind them.
 | `data/models/pickups/`, `projectiles/`, `objects/` | Pickups, each projectile weapon's shots, the Drone Turret, the flag and the team marker, named in `data/defs/visuals.json`; made in Blender by `tools/blender/make_pickups.py` and `tools/blender/make_gameplay_models.py` |
 | `data/models/props/` | Placeholder props (crates, barrier, tower, ramp, pillar, bunker) with collision authored as `col_*` nodes (the bunker's is set up in the editor instead) (see `src/sim/ModelCollision.h`), which a `<model>.model.json` sidecar from the editor's model inspector can replace (see `src/sim/ModelSetup.h`); made in Blender by `blender -b --factory-startup --python tools/blender/make_props.py [-- NAME...]` |
 | `data/prefabs/` | Prefabs: entity groups maps place with a transform and overrides |
-| `data/scripts/` | Node-graph scripts (format described in `src/script/Graph.h`; the nodes are listed by `scriptc --nodes`): `modes/` (the stock rules), `maps/gatehouse` (king of the hill), `maps/crossroads` (the Juggernaut) and `examples/` (kill streak, kill points, sudden death). `modes/` and `maps/` are loaded by convention (see Run), anything else with `server --script`; see `docs/SCRIPTING.md` |
+| `data/scripts/` | Node-graph scripts (format described in `src/script/Graph.h`; the nodes are listed by `scriptc --nodes`): `modes/` (the stock rules), `maps/gatehouse` (king of the hill), `maps/crossroads` (the Juggernaut), `functions/` (functions that scripts share by importing them) and `examples/` (kill streak, kill points, sudden death). `modes/` and `maps/` are loaded by convention (see Run), anything else with `server --script`; see `docs/SCRIPTING.md` |
 
 ## Layout
 | Path | Contents |
@@ -332,6 +362,7 @@ are the references behind them.
 | `src/edit` | The editor's documents (key order and unknown fields kept), undo and redo, the edits it makes (map, model setup and script graph), mapc's checks, scene and picking, camera |
 | `src/editor` | The editor's Dear ImGui panels (entities, Add, inspector, problems, log), its viewport (camera, ImGuizmo handles, placing), the model inspector, the node-graph editor for scripts and its debugger client |
 | `tools/package.py` | Release packages: the Windows zip and Linux tarball, and their checks (`tools/test_package.py`; see [docs/RELEASE.md](docs/RELEASE.md)) |
+| `tools/test_crash.py` | Crashes the built server and client on purpose and checks the reports |
 | `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tools/scriptc` | Script checker (`scriptc`): checks, lists and draws node-graph scripts |
 | `tests/` | Unit tests |

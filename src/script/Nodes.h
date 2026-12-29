@@ -16,6 +16,10 @@
 //   Pure    no exec pins: queries, maths and comparisons, worked out when a
 //           node needs their value.
 //
+// The nodes a script's own functions use (function.call, function.entry and
+// function.return) are not in the registry: their pins come from each
+// function's inputs and outputs (see script/Graph.h).
+//
 // Pin names: exec inputs are "exec" (a gate has several), exec outputs "then"
 // (or "true"/"false", "body"/"completed"...). A node may have one wildcard
 // type T: every wildcard pin has type T (or list<T>), bound from what is
@@ -47,6 +51,9 @@ enum class NodeSpecial : std::uint8_t
     VARIABLE_SET,  // var.set: likewise
     HOOK_RETURN,   // hook.return: T = the hook's result type
     CALL_PREVIOUS, // hook.call_previous: likewise
+    FUNCTION_ENTRY,  // function.entry: a function's inputs, where its chain starts
+    FUNCTION_RETURN, // function.return: a function's outputs, where its chain ends
+    FUNCTION_CALL,   // function.call: setting "function"
 };
 
 struct PinDecl

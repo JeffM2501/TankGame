@@ -6,11 +6,13 @@
 // Renderer::SetUiLayer. What the player picks in the menus comes back to the
 // game as UiActions (TakeActions()); the game decides what each one does.
 
+#include "game/Controls.h"
 #include "game/LoadoutEditor.h"
 #include "sim/Defs.h"
 
 #include <glm/vec3.hpp>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -92,6 +94,18 @@ struct HudPerf
     double budgetMs = 1000.0 / 60.0;
 };
 
+// The list of controls over a match.
+struct HudHelpRow
+{
+    std::string keys, what;
+    bool done = false; // ticked off
+};
+struct HudHelp
+{
+    std::vector<HudHelpRow> rows; // empty: not shown
+    std::string note;
+};
+
 struct HudState
 {
     bool visible = false;
@@ -101,10 +115,12 @@ struct HudState
     std::string activeName;  // empty = no active accessory
     std::string activeState; // "ready", "on", "12 s"...
     bool activeOn = false;
-    std::string notice; // centre of the screen (respawn countdown)
-    std::string hint;   // bottom right
+    std::string notice;       // centre of the screen (respawn countdown)
+    std::string noticeDetail; // a smaller line under it
+    std::string hint;         // bottom right
     HudMatch match;
     HudPerf perf;
+    HudHelp help;
 };
 
 enum class MessageKind
@@ -123,6 +139,9 @@ struct MainMenuState
     std::vector<std::string> maps;   // offline
     std::string offlineMap;
     std::string offlineMode; // "", ffa, tdm or ctf
+    // Against bots.
+    std::string botMap, botMode, botSkill;
+    int botCount = 7;
     std::string status;
     bool statusBad = false;
     bool busy = false;   // connecting: the buttons wait
@@ -196,6 +215,7 @@ struct UiAction
     {
         CONNECT,      // name, address
         PLAY_OFFLINE, // name, map, mode
+        PLAY_BOTS,    // name, map, mode, text: the bots' skill, count
         QUIT,
         RESUME, // the in-game menu closed
         OPEN_ROOMS,
@@ -223,8 +243,14 @@ struct UiAction
         FRIEND_APPEAR_OFFLINE, // flag
         OPEN_STATS,
         STATS_CLOSED,
-        STATS_SEASON,   // text: the season to show
-        CYCLE_GRAPHICS, // the in-game menu's Graphics button: the next quality preset
+        STATS_SEASON, // text: the season to show
+        OPEN_SETTINGS,
+        SETTINGS_CLOSED,
+        ADJUST_SETTING, // text: sensitivity or fov, flag: up (else down); or invert, fullscreen or vsync to switch
+        BIND_KEY,       // control, slot, input (0 clears it)
+        RESET_CONTROLS,
+        OPEN_LOGS,      // the folder of log files and crash reports
+        CYCLE_GRAPHICS, // the settings' Graphics button: the next quality preset
         TOGGLE_EFFECT,  // text: the effect (bloom, fxaa, ssao, lights, decals) to switch
         ADJUST_VOLUME,  // text: master, effects, engines or interface; flag: up (else down)
     };
@@ -235,8 +261,32 @@ struct UiAction
     bool noAuth = false; // Connect: without the account service
     std::int64_t accountId = 0;
     std::string text;
+    int count = 0;
     bool flag = false;
+    game::ControlAction control = game::ControlAction::COUNT;
+    std::size_t slot = 0;
+    int input = 0;
     CreateRoomForm form;
+};
+
+// The settings screen's mouse, keys and display (graphics and sound have their own setters).
+struct SettingsKeyRow
+{
+    game::ControlAction action = game::ControlAction::COUNT;
+    std::string name;
+    std::array<std::string, game::KEYS_PER_ACTION> keys; // "W", "Left mouse"; empty: none
+};
+struct SettingsState
+{
+    std::string sensitivity; // "1.0"
+    std::string fieldOfView; // "70"
+    bool invertMouse = false;
+    bool fullscreen = false;
+    bool vsync = true;
+    bool vsyncChoice = true; // the window can do without
+    std::vector<SettingsKeyRow> keys;
+    std::string logFile; // this run's, or why there is none
+    std::string note;    // "F was Reverse, which now has no key"
 };
 
 // The friends window: lists on the left, the chat with one friend on the right.
@@ -313,6 +363,9 @@ public:
     bool Init(render::Renderer& renderer, const std::filesystem::path& dataDir, const sim::Defs& defs,
               std::string* error);
     void Shutdown();
+    // The rules the loadout screen shows: a room can change weapon values. They
+    // must outlive the Ui or the next SetDefs(). An open loadout edit is dropped.
+    void SetDefs(const sim::Defs& defs);
 
     // Passes an event to the UI. Returns true when the UI used it (the game
     // should then ignore it).
@@ -371,11 +424,16 @@ public:
     void SetStats(const StatsState& state);
     // The menus offer Stats (an account service is set).
     void SetStatsAvailable(bool available);
-    // What the in-game menu's Graphics button shows ("High", ...).
+    // Settings: controls, video and sound, from either menu. SetSettings refreshes them.
+    void ShowSettings();
+    void HideSettings();
+    [[nodiscard]] bool SettingsOpen() const;
+    void SetSettings(const SettingsState& state);
+    // What the settings' Graphics button shows ("High", ...).
     void SetGraphicsQuality(std::string label);
-    // The in-game menu's effect switches, as on or off.
+    // The settings' effect switches, as on or off.
     void SetEffectSwitches(bool bloom, bool fxaa, bool ssao, bool lights, bool decals);
-    // The in-game menu's volumes, in percent.
+    // The settings' volumes, in percent.
     void SetVolumes(int master, int effects, int engines, int ui);
 
     // Any screen that takes the mouse and keys (everything but the HUD).

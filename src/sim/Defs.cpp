@@ -994,10 +994,12 @@ std::optional<Defs> LoadDefs(const std::filesystem::path& dataDir, std::string* 
         }
     }
     // The modes' rules, as scripts.
+    script::CheckOptions check;
+    check.imports = script::ImportsFrom(dataDir);
     for (int mode = 0; mode < GAME_MODE_COUNT; ++mode)
     {
         const auto file = script::ScriptPath(dataDir, std::string("modes/") + ModeId(static_cast<GameMode>(mode)));
-        script::CompileResult compiled = script::CompileFile(file);
+        script::CompileResult compiled = script::CompileFile(file, {}, check);
         if (!compiled.program)
         {
             std::string why = "mode script " + file.generic_string() + ":";

@@ -16,7 +16,7 @@
 // Threads: the owner calls everything from one thread (the network thread).
 // Tick() hands the rooms' ticks to a worker pool and returns once all are
 // done; rooms share nothing they change (the Defs and compiled scripts are
-// read-only), so each plays exactly as it would alone. A player room is
+// read-only; a room with its own weapon values has its own copy of the Defs), so each plays exactly as it would alone. A player room is
 // built on a thread of its own, and opens (or is refused) at a later tick.
 //
 // Clients are not trusted: each has a budget of messages and bytes, and of
@@ -37,7 +37,8 @@
 //       "scoreLimit": 3, "timeLimit": 15,     // minutes; leave out for the mode's defaults, 0 = none
 //       "bots": 6, "botSkill": "normal",      // training (for testing), easy, normal, hard
 //       "botLoadout": "",                     // a preset or chassis id; empty = a mix
-//       "scripts": ["examples/sudden_death"] } // override scripts (see sim/RoomScripts.h)
+//       "scripts": ["examples/sudden_death"], // override scripts (see sim/RoomScripts.h)
+//       "weapons": { "cannon": { "damage": 60 } } } // this room's weapon values (see sim/WeaponOverrides.h)
 //   ],
 //   "playerRooms": {                          // or false: players can't open rooms
 //     "maps": ["twin_bases", "gatehouse"],    // default: every map in data/maps/
@@ -57,6 +58,7 @@
 #include "net/Ticket.h"
 #include "sim/Defs.h"
 #include "sim/MapBinary.h"
+#include "sim/WeaponOverrides.h"
 
 #include "core/WorkerPool.h"
 
@@ -92,6 +94,7 @@ struct RoomSpec
     std::string botLoadout; // preset or chassis id; empty = cycle through all
     BotSkill botSkill = BotSkill::NORMAL;
     std::vector<std::string> scripts; // override scripts
+    std::vector<sim::WeaponOverride> weapons = {}; // values it changes from the defs
 };
 
 // What players may open rooms with.
@@ -196,11 +199,12 @@ private:
     RoomSpec m_spec;                 // what it was built from (to build it again)
     std::filesystem::path m_mapFile; // the map file it loaded
     // What a reload watches: the map file, its script (there or not) and the
-    // room's scripts; their times when loaded, and newer ones seen (it
-    // reloads once they hold still).
+    // room's scripts, with the function files they import; their times when
+    // loaded, and newer ones seen (it reloads once they hold still).
     std::vector<std::filesystem::path> m_watched;
     std::vector<std::filesystem::file_time_type> m_stamp, m_seenStamp;
     sim::CompiledMap m_compiled;
+    std::unique_ptr<sim::Defs> m_defs; // the room's own, if it changes weapons; m_room points into it
     std::unique_ptr<ServerRoom> m_room;
     std::vector<std::string> m_description;
 };

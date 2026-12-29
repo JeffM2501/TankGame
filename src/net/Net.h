@@ -7,7 +7,7 @@ namespace tg::net
 {
 
 inline constexpr std::uint16_t DEFAULT_PORT = 27650;
-inline constexpr std::uint32_t PROTOCOL_VERSION = 19; // 19: manifests list model setups (sidecars)
+inline constexpr std::uint32_t PROTOCOL_VERSION = 21; // 21: Ready says whether to wait for the player to fire
 
 // ENet channels.
 inline constexpr std::uint8_t CHANNEL_RELIABLE = 0;

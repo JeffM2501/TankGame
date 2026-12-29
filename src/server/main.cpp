@@ -3,6 +3,7 @@
 // beside the lobby, where newcomers land).
 
 #include "core/FixedTimestep.h"
+#include "core/CrashReport.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Version.h"
@@ -80,6 +81,7 @@ struct Options
     double timeLimitMinutes = -1.0;
     std::vector<std::string> scripts; // room overrides, layered over the mode's and the map's scripts
     std::uint32_t contentKBps = 256;  // per client
+    std::string testCrash;            // --test-crash: how
     std::size_t maxPerAddress = tg::net::DEFAULT_MAX_PER_ADDRESS; // connections from one IP address
     std::string config;                                           // server config file; empty = one room from the flags
     std::string identity = "server_identity.key";                 // the server's private key (made on first start)
@@ -130,6 +132,10 @@ bool ParseOptions(int argc, char** argv, Options& opt)
             {
                 return false;
             }
+        }
+        else if (arg == "--test-crash" && hasValue)
+        {
+            opt.testCrash = argv[++i];
         }
         else if (arg == "--ticks" && hasValue)
         {
@@ -322,6 +328,8 @@ int main(int argc, char** argv)
                    "dm_contacts.json)\n"
                    "              [--watch-maps]   (reload a room when its JSON map file or a script of it is saved)\n"
                    "              [--debug-port N]   (script debugging for the editor; --no-auth only)\n"
+                   "              [--test-crash access|throw|abort|overflow|thread]   (crash, to try the crash "
+                   "reports)\n"
                    "              [--sim-latency MS] [--sim-jitter MS] [--sim-loss PERCENT] [-v]\n",
                    stderr);
         return 2;
@@ -329,6 +337,7 @@ int main(int argc, char** argv)
     tg::log::Init("server", opt.verbose);
     TG_INFO("{} server {} ({}), protocol {}", tg::GAME_NAME, tg::VERSION_STRING, tg::sim::BuildInfo(),
             tg::net::PROTOCOL_VERSION);
+    tg::crash::OnPurpose(opt.testCrash);
 
     const auto dataDir = tg::FindDataDir();
     if (!dataDir)

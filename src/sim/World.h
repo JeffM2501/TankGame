@@ -163,12 +163,15 @@ struct Tank
     std::uint32_t markedBy = 0;
     bool alive = false;
     float respawnTimer = 0.0f;
+    // Its player has just joined: not in the world until they fire (AddTank).
+    bool waiting = false;
     // Client side: an enemy this client can't see. Only its roster entry (name,
     // team, build, score, alive) is known; position and motion are not.
     bool hidden = false;
 
     std::optional<Loadout> pendingLoadout; // server only: applied at the next spawn
     bool bot = false;                      // server only: a bot drives it
+    bool holdFire = false;                 // server only: the press that spawned it isn't a shot, until let go
     // Server only: seconds before its build may change in the spawn zone
     // (recently fought or refitted), and who hurt it last, how long ago.
     float refitLock = 0.0f;
@@ -416,7 +419,9 @@ public:
     // loadout names unknown parts (slot rules are the caller's job). Scripts
     // hear of it (player_joined, tank_spawned) at the next step.
     // With a spawnDelay it is added destroyed and spawns that many seconds later.
-    std::uint32_t AddTank(const Loadout& loadout, int team = 0, float spawnDelay = 0.0f);
+    // `waiting`: it spawns once its player fires (and the delay is over), and
+    // can change its loadout freely until then.
+    std::uint32_t AddTank(const Loadout& loadout, int team = 0, float spawnDelay = 0.0f, bool waiting = false);
     // Convenience: the chassis with just a main weapon (tests, tools).
     std::uint32_t AddTank(const std::string& chassisId, const std::string& mainWeaponId, int team = 0);
     void RemoveTank(std::uint32_t id);
@@ -425,7 +430,7 @@ public:
     // a way out of a lost fight. True if it was.
     bool ForfeitTank(std::uint32_t id);
     void SetInput(std::uint32_t tankId, const TankInput& input);
-    // Applied at once if the tank is alive inside its spawn zone (a full refit)
+    // Applied at once if the tank is waiting to spawn, or alive inside its spawn zone (a full refit)
     // and hasn't fired, been hurt (REFIT_COMBAT_SECONDS) or changed its build
     // (REFIT_SECONDS) just now; otherwise as soon as all that holds, or at its
     // next respawn. Asking for the build it has changes nothing: no refit.

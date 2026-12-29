@@ -5,11 +5,11 @@
     <style>
         body { pointer-events: none; }
         #panel {
-            position: absolute; left: 20dp; bottom: 20dp; width: 290dp;
+            position: absolute; left: 20dp; bottom: 20dp; width: 336dp;
             padding: 10dp 12dp; background-color: #0d141a99; border-radius: 6dp;
         }
         .row { display: flex; align-items: center; height: 20dp; }
-        .label { width: 104dp; font-size: 13dp; white-space: nowrap; overflow: hidden; }
+        .label { width: 150dp; font-size: 13dp; white-space: nowrap; overflow: hidden; }
         .value { width: 36dp; text-align: right; font-size: 13dp; }
         .bar { flex: 1; height: 8dp; background-color: #00000088; border-radius: 2dp; }
         .fill { height: 100%; border-radius: 2dp; }
@@ -27,6 +27,10 @@
             position: absolute; left: 0; right: 0; top: 40%; text-align: center;
             font-size: 22dp; font-weight: bold; color: #ffffff;
         }
+        #notice .main { display: block; }
+        #notice .detail { display: block; font-size: 15dp; font-weight: normal; margin-top: 6dp; }
+        #notice.boxed { left: 50%; right: auto; width: 520dp; margin-left: -260dp; padding: 12dp 14dp; box-sizing: border-box;
+            background-color: #0d141add; border-radius: 6dp; }
         /* Chat: lower left, above the panel. */
         #chat { position: absolute; left: 20dp; bottom: 236dp; width: 460dp; }
         .chatrow {
@@ -50,6 +54,19 @@
         #perf .gpu .pfill { background-color: #b98cff; }
         #perf .gpu .pname { color: #d2bdff; }
         #perf .over .pnum { color: #ff9d90; }
+        /* The controls (H, and by itself in a first match): left, below the message feed. */
+        #help {
+            position: absolute; left: 20dp; top: 150dp; width: 330dp;
+            padding: 10dp 14dp; background-color: #0d141add; border-radius: 6dp;
+        }
+        #help.beside { left: 370dp; }
+        #help .title { font-size: 16dp; font-weight: bold; color: #ffffff; margin-bottom: 4dp; }
+        #help .hrow { display: flex; align-items: center; height: 22dp; font-size: 14dp; }
+        #help .keys { width: 122dp; font-weight: bold; color: #ffcf5a; white-space: nowrap; overflow: hidden; }
+        #help .what { flex: 1; }
+        #help .tick { width: 40dp; text-align: right; font-size: 12dp; font-weight: bold; color: #9ef0b0; }
+        #help .done .keys, #help .done .what { color: #77808a; }
+        #help .note { display: block; font-size: 13dp; line-height: 17dp; color: #9fb4c4; margin-top: 6dp; }
         #hint { position: absolute; right: 20dp; bottom: 20dp; font-size: 13dp; color: #c7d0d6cc; text-align: right; }
 
         /* Match bar: top centre. */
@@ -106,7 +123,10 @@
         <div data-for="m : messages" class="msg" data-class-good="m.kind == 'good'" data-class-bad="m.kind == 'bad'"
              data-style-opacity="m.opacity">{{ m.text }}</div>
     </div>
-    <div id="notice" data-if="notice != ''">{{ notice }}</div>
+    <div id="notice" data-if="notice != ''" data-class-boxed="notice_detail != ''">
+        <span class="main">{{ notice }}</span>
+        <span class="detail" data-if="notice_detail != ''">{{ notice_detail }}</span>
+    </div>
     <div id="chat">
         <div data-for="c : chat" class="chatrow" data-if="c.opacity > 0" data-style-opacity="c.opacity">
             <span class="who" data-if="c.who != ''" data-style-color="c.who_color">{{ c.who }}</span>
@@ -135,6 +155,13 @@
             <div class="bar"><div class="fill" style="background-color: #4cb8ff;" data-style-width="charge_fill"></div></div>
             <div class="value">{{ charge_text }}</div>
         </div>
+    </div>
+    <div id="help" data-if="help_visible" data-class-beside="perf_visible">
+        <div class="title">Controls</div>
+        <div data-for="h : help_rows" class="hrow" data-class-done="h.done">
+            <span class="keys">{{ h.keys }}</span><span class="what">{{ h.what }}</span><span class="tick" data-if="h.done">done</span>
+        </div>
+        <span class="note">{{ help_note }}</span>
     </div>
     <div id="hint">{{ hint }}</div>
     <div id="perf" data-if="perf_visible">

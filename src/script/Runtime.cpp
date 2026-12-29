@@ -61,6 +61,7 @@ struct Runtime::Frame
     bool* answered = nullptr;
     std::size_t used = 0;   // instructions this run
     std::int32_t node = -1; // the node it is in (for the debugger)
+    bool returned = false;  // ... a function call, after its function ran
     std::uint64_t run = 0;
 };
 
@@ -280,6 +281,7 @@ bool Runtime::EnterNode(std::size_t layer, Frame& frame, std::int32_t node)
     v.layer = layer;
     v.program = m_layers[layer]->program.get();
     v.node = node;
+    v.returned = frame.returned = frame.pc == v.program->nodes[static_cast<std::size_t>(node)].resume;
     v.regs = &frame.regs;
     v.what = frame.what;
     v.run = frame.run;
@@ -308,6 +310,7 @@ void Runtime::LeaveNode(std::size_t layer, const Frame& frame)
     v.layer = layer;
     v.program = m_layers[layer]->program.get();
     v.node = frame.node;
+    v.returned = frame.returned;
     v.regs = &frame.regs;
     v.what = frame.what;
     v.run = frame.run;
@@ -944,6 +947,32 @@ void Runtime::Execute(std::size_t layer, Frame& frame)
             frame.pc = frame.returns.back();
             frame.returns.pop_back();
             break;
+        case Op::COPY:
+            frame.regs[static_cast<std::size_t>(ins.a)] = frame.regs[static_cast<std::size_t>(ins.b)];
+            break;
+        case Op::CALL_FUNCTION:
+            if (frame.returns.size() >= 1024)
+            {
+                Report(layer, ins.node, frame.what, "chains nested too deep; stopped");
+                return;
+            }
+            frame.regs[static_cast<std::size_t>(ins.a)] =
+                Value::Integer(static_cast<std::int32_t>(frame.returns.size()));
+            frame.returns.push_back(ins.b);
+            break;
+        case Op::FUNCTION_RETURN:
+        {
+            // Out of any loops and sequences the function was in, then back to the caller.
+            const auto depth = static_cast<std::size_t>(frame.regs[static_cast<std::size_t>(ins.a)].i);
+            if (depth >= frame.returns.size())
+            {
+                Report(layer, ins.node, frame.what, "returned from a function it isn't in (a compiler bug); stopped");
+                return;
+            }
+            frame.pc = frame.returns[depth];
+            frame.returns.resize(depth);
+            break;
+        }
         case Op::FOR_EACH_START:
         {
             const Loop& loop = p.loops[static_cast<std::size_t>(ins.a)];

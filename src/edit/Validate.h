@@ -21,6 +21,8 @@ struct Problem
     bool error = false; // else a warning
     std::string text;
     std::optional<std::size_t> source; // index in the file's "entities"
+    std::string function{};            // a script's: the function it is in (source: a node of its graph)
+    std::string import{};              // ... and the function file that is in, if imported
 };
 
 // The problems of a document. `scene` is the result of building it (valid or

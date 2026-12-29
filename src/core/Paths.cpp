@@ -1,5 +1,7 @@
 #include "core/Paths.h"
 
+#include "core/Version.h"
+
 #include <cstdlib>
 #include <system_error>
 
@@ -55,6 +57,37 @@ std::optional<std::filesystem::path> FindDataDir()
         dir = dir.parent_path();
     }
     return std::nullopt;
+}
+
+std::optional<std::filesystem::path> UserDataDir()
+{
+    std::filesystem::path base;
+#ifdef _WIN32
+    if (const wchar_t* appData = _wgetenv(L"APPDATA"); appData && *appData)
+    {
+        base = appData;
+    }
+#else
+    if (const char* data = std::getenv("XDG_DATA_HOME"); data && *data)
+    {
+        base = data;
+    }
+    else if (const char* home = std::getenv("HOME"); home && *home)
+    {
+        base = std::filesystem::path(home) / ".local" / "share";
+    }
+#endif
+    if (base.empty())
+    {
+        return std::nullopt;
+    }
+    return base / GAME_NAME / GAME_NAME;
+}
+
+std::string PathText(const std::filesystem::path& path)
+{
+    const auto text = path.generic_u8string();
+    return {text.begin(), text.end()};
 }
 
 } // namespace tg

@@ -118,25 +118,44 @@ void Editor::ShowDebugStop()
     {
         return;
     }
-    if (InGraph() && GraphDebugKey() == stop->script)
+    const ScriptDebugClient::Place& at = stop->place;
+    // An imported function's node is in its file, open or not.
+    const auto shown = InGraph() ? m_debugger.GetStopIn(GraphDebugKey()) : std::nullopt;
+    if (shown && (at.import.empty() || !shown->script.empty()))
     {
-        CenterGraphOn(stop->node);
-        SetStatus("Paused at '" + stop->node + "' (" + stop->event + "). F8: continue  F10: step over  F11: step");
+        ShowGraphNode(at.function, at.id);
+        m_graphView->debugCall = m_graphView->function.empty() ? std::string() : shown->Call();
+        SetStatus("Paused at '" + at.id + "'" +
+                  (at.function.empty() ? "" : " in " + at.function + ", called by '" + shown->Call() + "'") + " (" +
+                  stop->event + "). F8: continue  F10: step over  F11: step");
         return;
     }
     if (const ScriptDebugClient::Script* s = m_debugger.GetScript(stop->script))
     {
-        SetStatus("Paused in " + s->name + " at '" + stop->node + "': Show it from the Debug panel");
+        SetStatus("Paused in " + s->name + " at '" + stop->node + "'" +
+                  (at.import.empty() ? "" : " (" + script::FunctionFileName(at.import) + ")") +
+                  ": Show it from the Debug panel");
     }
 }
 
-void Editor::OpenDebugScript(const ScriptDebugClient::Script& script, const std::string& node)
+void Editor::OpenDebugScript(const ScriptDebugClient::Script& script, const ScriptDebugClient::Place& at)
 {
+    if (!at.import.empty())
+    {
+        if (OpenImport(at.import, at.function, at.id))
+        {
+            ScriptDebugClient::Place seen = at;
+            seen.script = script.key;
+            m_graphView->debugCall = seen.Call();
+        }
+        return;
+    }
     if (InGraph() && GraphDebugKey() == script.key)
     {
-        if (!node.empty())
+        if (!at.id.empty())
         {
-            CenterGraphOn(node);
+            ShowGraphNode(at.function, at.id);
+            m_graphView->debugCall = m_graphView->function.empty() ? std::string() : at.Call();
         }
         return;
     }
@@ -149,9 +168,10 @@ void Editor::OpenDebugScript(const ScriptDebugClient::Script& script, const std:
                                  ? script.key
                                  : std::filesystem::path(script.file).filename().string();
     OpenScript(std::filesystem::path(script.file), name);
-    if (InGraph() && !node.empty())
+    if (InGraph() && !at.id.empty())
     {
-        m_graphView->showNode = node; // once its boxes are laid out
+        m_graphView->showNode = at.id; // once its boxes are laid out
+        m_graphView->showFunction = at.function;
     }
 }
 
@@ -170,11 +190,12 @@ void Editor::ToggleGraphBreakpoints()
     }
     for (const std::string& id : nodes)
     {
-        m_debugger.ToggleBreakpoint(key, id);
+        m_debugger.ToggleBreakpoint(key, GraphBreakpoint(id));
     }
-    const bool on = m_debugger.HasBreakpoint(key, nodes.front());
+    const bool on = m_debugger.HasBreakpoint(key, GraphBreakpoint(nodes.front()));
     SetStatus(std::string(on ? "Breakpoint on " : "No breakpoint on ") +
               (nodes.size() == 1 ? "'" + nodes.front() + "'" : std::to_string(nodes.size()) + " nodes") +
+              (on && !m_graphView->function.empty() ? ", in every call" : "") +
               (m_debugger.GetState() == ScriptDebugClient::State::ATTACHED
                    ? ""
                    : " (it works once the debugger is attached)"));
@@ -349,11 +370,15 @@ void Editor::DrawDebugPanel()
         {
             const ScriptDebugClient::Script* s = m_debugger.GetScript(stop->script);
             ImGui::TextColored(PAUSED_COLOR, "Paused%s at '%s' in %s (%s)", stop->breakpoint ? " at a breakpoint" : "",
-                               stop->node.c_str(), s ? s->name.c_str() : stop->script.c_str(), stop->event.c_str());
+                               stop->place.id.c_str(), s ? s->name.c_str() : stop->script.c_str(), stop->event.c_str());
             ImGui::SameLine();
             if (s && ImGui::SmallButton("Show"))
             {
-                OpenDebugScript(*s, stop->node);
+                OpenDebugScript(*s, stop->place);
+            }
+            if (s)
+            {
+                DrawDebugCalls(*s);
             }
             if (!stop->inputs.empty() &&
                 ImGui::BeginTable("##stopInputs", 2, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp))
@@ -402,6 +427,38 @@ void Editor::DrawDebugPanel()
                 }
             }
             ImGui::PopID();
+        }
+        // Breakpoints in shared functions, which stop whichever script calls them.
+        std::string clear, show;
+        for (const auto& [key, nodes] : m_debugger.AllBreakpoints())
+        {
+            if (nodes.empty() || !key.starts_with(script::FUNCTION_FOLDER))
+            {
+                continue;
+            }
+            ImGui::PushID(key.c_str());
+            if (ImGui::SmallButton(open == key ? "Shown" : "Open"))
+            {
+                show = key.substr(script::FUNCTION_FOLDER.size());
+            }
+            ImGui::SameLine();
+            ImGui::TextUnformatted(key.c_str());
+            ImGui::SameLine();
+            ImGui::TextColored(BAD, "%zu breakpoint%s", nodes.size(), nodes.size() == 1 ? "" : "s");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Clear"))
+            {
+                clear = key;
+            }
+            ImGui::PopID();
+        }
+        if (!clear.empty())
+        {
+            m_debugger.ClearBreakpoints(clear);
+        }
+        if (!show.empty())
+        {
+            OpenImport(show, {});
         }
     }
     ImGui::End();

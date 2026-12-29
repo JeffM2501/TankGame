@@ -46,8 +46,19 @@ public:
         std::string pin;
         std::string value;
     };
+    // A node in a function: whose graph it is in and the calls it runs in, outermost first.
+    struct Place
+    {
+        std::string function, id; // no function: the script's own graph
+        std::vector<std::pair<std::string, std::string>> calls; // (function, call node)
+        std::string import;       // the function file it is in, if imported
+        std::size_t ownCalls = 0; // how many of the calls are in the script's own file
+        std::string script;       // set where a function file is looked at: the script that is running
+        [[nodiscard]] std::string Call() const; // "outer/inner", or "modes/tdm: outer/inner"
+    };
     struct NodeRun
     {
+        Place place;
         std::uint64_t count = 0; // runs since attaching
         double lastSeen = -1e9;  // when the last trace with it came (the client's clock)
         std::vector<Pin> inputs, outputs;
@@ -55,6 +66,7 @@ public:
     struct Stop
     {
         std::string script, node, event;
+        Place place;
         bool breakpoint = false;
         std::vector<Pin> inputs;
     };
@@ -111,7 +123,10 @@ public:
     {
         return m_tracing;
     }
-    // What ran of a script: node id -> runs (empty if none, or not attached).
+    // Where it is paused as seen from a script or function file ("functions/name"), if it is in that.
+    [[nodiscard]] std::optional<Place> GetStopIn(const std::string& key) const;
+    // What ran of a script: node id ("call/node" in a function) -> runs (empty if none, or not attached).
+    // For a function file: what ran of it, whichever script called it.
     [[nodiscard]] const std::map<std::string, NodeRun>& GetTrace(const std::string& script) const;
     // Lines for the log (connection news, notes, errors), oldest first.
     [[nodiscard]] std::vector<std::pair<bool, std::string>> TakeLines()
@@ -124,13 +139,21 @@ public:
         return std::exchange(m_newStop, false);
     }
 
-    // Breakpoints, by script key.
+    // Breakpoints, by script key. A node in a function is script::BreakpointId's "function:node".
     [[nodiscard]] bool HasBreakpoint(const std::string& script, const std::string& node) const;
     void ToggleBreakpoint(const std::string& script, const std::string& node);
     void ClearBreakpoints(const std::string& script);
     [[nodiscard]] const std::set<std::string>& Breakpoints(const std::string& script) const;
+    [[nodiscard]] const std::map<std::string, std::set<std::string>>& AllBreakpoints() const
+    {
+        return m_breakpoints;
+    }
     // A node renamed or deleted in the editor.
     void RenameBreakpoint(const std::string& script, const std::string& from, const std::string& to);
+    // A function renamed (or, with no new name, deleted).
+    void RenameFunction(const std::string& script, const std::string& from, const std::string& to);
+    // A function moved to another file.
+    void MoveFunction(const std::string& from, const std::string& to, const std::string& function);
 
 private:
     void Send(const nlohmann::json& message);
@@ -141,6 +164,7 @@ private:
         m_lines.emplace_back(bad, std::move(text));
     }
     static std::vector<Pin> Pins(const nlohmann::json& list);
+    static Place PlaceOf(const nlohmann::json& message, const std::string& node);
 
     net::EnetLibrary m_enet;
     std::unique_ptr<net::EnetClientTransport> m_transport;

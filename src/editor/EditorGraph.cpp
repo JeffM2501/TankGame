@@ -87,11 +87,6 @@ std::string Str(const edit::DocJson& j, const char* key, const std::string& fall
     return j.is_object() && j.contains(key) && j[key].is_string() ? j[key].get<std::string>() : fallback;
 }
 
-const script::NodeDecl* DeclOf(const edit::DocJson& node)
-{
-    return script::FindNode(Str(node, "type"));
-}
-
 std::string VariableOf(const edit::DocJson& node)
 {
     return node.is_object() && node.contains("settings") && node["settings"].is_object()
@@ -103,7 +98,8 @@ std::string TitleOf(const script::NodeDecl* decl, const edit::DocJson& node)
 {
     if (!decl)
     {
-        return Str(node, "type", "?");
+        const std::string callee = edit::CalledFunction(node);
+        return callee.empty() ? Str(node, "type", "?") : "Call " + callee + "?";
     }
     if (decl->special == script::NodeSpecial::VARIABLE_GET)
     {
@@ -114,6 +110,20 @@ std::string TitleOf(const script::NodeDecl* decl, const edit::DocJson& node)
         return "Set " + (VariableOf(node).empty() ? std::string("?") : VariableOf(node));
     }
     return decl->title;
+}
+
+// The node an entry of the node lists adds, as it would be written.
+edit::DocJson NodeJson(const std::string& what)
+{
+    const auto colon = what.find(':');
+    const std::string type = what.substr(0, colon);
+    edit::DocJson n{{"type", type}};
+    if (colon != std::string::npos)
+    {
+        n["settings"] =
+            edit::DocJson{{type == "function.call" ? "function" : "variable", what.substr(colon + 1)}};
+    }
+    return n;
 }
 
 bool Matches(const std::string& text, const char* filter)
@@ -208,6 +218,10 @@ ImU32 KindColor(const script::NodeDecl* decl)
     {
         return IM_COL32(110, 40, 40, 255);
     }
+    if (decl->special == script::NodeSpecial::FUNCTION_CALL)
+    {
+        return IM_COL32(25, 115, 120, 255);
+    }
     switch (decl->kind)
     {
     case script::NodeKind::EVENT:
@@ -234,25 +248,6 @@ glm::vec2 Gv(ImVec2 v)
     return {v.x, v.y};
 }
 
-// The variable types a script may declare.
-const std::vector<std::string>& VariableTypes()
-{
-    static const std::vector<std::string> types = []
-    {
-        std::vector<std::string> out;
-        for (int b = 1; b < script::BASE_TYPE_COUNT; ++b)
-        {
-            out.push_back(script::BaseTypeName(static_cast<script::BaseType>(b)));
-        }
-        for (int b = 1; b < script::BASE_TYPE_COUNT; ++b)
-        {
-            out.push_back(std::string("list<") + script::BaseTypeName(static_cast<script::BaseType>(b)) + ">");
-        }
-        return out;
-    }();
-    return types;
-}
-
 float BezierDistance(glm::vec2 p, glm::vec2 a, glm::vec2 b, float bend)
 {
     const glm::vec2 c1 = a + glm::vec2(bend, 0), c2 = b - glm::vec2(bend, 0);
@@ -274,10 +269,10 @@ float BezierDistance(glm::vec2 p, glm::vec2 a, glm::vec2 b, float bend)
 
 bool Editor::IsScriptJson(const edit::DocJson& json)
 {
-    return json.is_object() && json.contains("nodes") && !json.contains("entities");
+    return json.is_object() && (json.contains("nodes") || edit::IsFunctionFile(json)) && !json.contains("entities");
 }
 
-void Editor::OpenScript(const std::filesystem::path& file, const std::string& name)
+bool Editor::OpenScript(const std::filesystem::path& file, const std::string& name)
 {
     std::string error;
     std::optional<edit::MapDocument> doc;
@@ -288,12 +283,12 @@ void Editor::OpenScript(const std::filesystem::path& file, const std::string& na
         if (!doc)
         {
             SetStatus("Could not open the script: " + error, true);
-            return;
+            return false;
         }
         if (!IsScriptJson(doc->GetJson()))
         {
             SetStatus(file.filename().string() + " is not a script", true);
-            return;
+            return false;
         }
     }
     else
@@ -301,9 +296,10 @@ void Editor::OpenScript(const std::filesystem::path& file, const std::string& na
         doc = edit::MapDocument::FromText(edit::BlankGraph(name).dump(2), &error);
         doc->SetPath(file);
     }
+    doc->SetImportLoader(FunctionFileLoader());
     if ((InGraph() || InModel()) && !ConfirmDiscard())
     {
-        return;
+        return false;
     }
 
     GraphView view;
@@ -321,6 +317,30 @@ void Editor::OpenScript(const std::filesystem::path& file, const std::string& na
         }
     }
     view.checkEntities = name.rfind("maps/", 0) == 0 && !view.entities.empty();
+    if (edit::IsFunctionFile(doc->GetJson()))
+    { // it has no graph of its own: show its first function
+        if (const edit::DocJson& j = doc->GetJson(); j.contains("functions") && j["functions"].is_array())
+        {
+            for (std::size_t i = 0; i < j["functions"].size() && view.function.empty(); ++i)
+            {
+                view.function = Str(j["functions"][i], "name");
+                view.functionIndex = i;
+            }
+        }
+        if (name.starts_with(script::FUNCTION_FOLDER))
+        {
+            const std::string import = name.substr(script::FUNCTION_FOLDER.size());
+            for (const std::string& s : ScriptFiles(false))
+            {
+                const auto json = LoadJsonFile(script::ScriptPath(m_dataDir, s), nullptr);
+                const auto imports = json ? edit::GraphImports(*json) : std::vector<std::string>();
+                if (std::find(imports.begin(), imports.end(), import) != imports.end())
+                {
+                    view.importers.push_back(s);
+                }
+            }
+        }
+    }
 
     m_placing.reset();
     m_handleDrag.reset();
@@ -336,7 +356,8 @@ void Editor::OpenScript(const std::filesystem::path& file, const std::string& na
     m_sceneRevision = ~0ull;
     m_checkedRevision = ~0ull;
     TG_INFO("editing script {}", file.empty() ? name : file.string());
-    SetStatus("Editing script " + name);
+    SetStatus((InFunctionFile() ? "Editing shared functions " : "Editing script ") + name);
+    return true;
 }
 
 void Editor::NewScript()
@@ -404,31 +425,54 @@ void Editor::RefreshGraph()
     {
         // Nodes the file doesn't place are laid out (written with the next save).
         g.laidOut = true;
-        m_doc.ApplyAsLoaded(edit::LayoutUnplacedNodes(m_doc,
-                                                      [&](const script::Node& n)
-                                                      {
-                                                          const auto i = edit::FindGraphNode(m_doc, n.id);
-                                                          return GraphNodeSize(n.decl, i ? edit::GraphNodes(m_doc)[*i]
-                                                                                         : edit::DocJson::object());
-                                                      }));
+        g.decls = edit::GraphDecls(m_doc);
+        std::vector<std::string> graphs{{}};
+        if (m_doc.GetJson().contains("functions") && m_doc.GetJson()["functions"].is_array())
+        {
+            for (const edit::DocJson& f : m_doc.GetJson()["functions"])
+            {
+                graphs.push_back(Str(f, "name"));
+            }
+        }
+        std::vector<edit::DocEdit> places;
+        for (std::size_t k = 0; k < graphs.size(); ++k)
+        {
+            if (k > 0 && graphs[k].empty())
+            {
+                continue; // a function with no name: the problems say so
+            }
+            const edit::GraphRef graph(m_doc, graphs[k]);
+            const auto laid = edit::LayoutUnplacedNodes(graph,
+                                                        [&](const script::Node& n)
+                                                        {
+                                                            const auto i = edit::FindGraphNode(graph, n.id);
+                                                            return GraphNodeSize(n.decl,
+                                                                                 i ? edit::GraphNodes(graph)[*i]
+                                                                                   : edit::DocJson::object());
+                                                        });
+            places.insert(places.end(), laid.begin(), laid.end());
+        }
+        m_doc.ApplyAsLoaded(places);
     }
     if (g.checkedRevision == m_doc.Revision())
     {
         return;
     }
     g.checkedRevision = m_doc.Revision();
+    g.decls = edit::GraphDecls(m_doc);
+    FollowGraphFunction();
     g.checked = edit::CheckGraphDocument(m_doc, GraphCheckOptions());
     // Showing one event alone: what to hide (nothing, once the event is gone,
     // or the debugger wants to show a hidden node).
     g.hidden.clear();
     g.hiddenComments.clear();
-    if (!g.focus.empty() && !edit::FindGraphNode(m_doc, g.focus))
+    if (!g.focus.empty() && !edit::FindGraphNode(Shown(), g.focus))
     {
         g.focus.clear();
     }
     if (!g.focus.empty())
     {
-        for (const std::string& id : edit::GraphHiddenBesides(m_doc, g.focus))
+        for (const std::string& id : edit::GraphHiddenBesides(Shown(), g.focus))
         {
             if (g.focusKnown.count(id))
             {
@@ -443,7 +487,7 @@ void Editor::RefreshGraph()
     }
     g.boxes.clear();
     std::vector<std::pair<glm::vec2, glm::vec2>> hiddenBoxes;
-    for (const edit::DocJson& n : edit::GraphNodes(m_doc))
+    for (const edit::DocJson& n : edit::GraphNodes(Shown()))
     {
         const std::string id = Str(n, "id");
         if (id.empty())
@@ -453,16 +497,16 @@ void Editor::RefreshGraph()
         if (g.hidden.count(id))
         {
             const glm::vec2 at = edit::PositionOf(n.value("position", edit::DocJson())).value_or(glm::vec2(0.0f));
-            hiddenBoxes.emplace_back(at, at + GraphNodeSize(DeclOf(n), n));
+            hiddenBoxes.emplace_back(at, at + GraphNodeSize(GraphDecl(n), n));
             continue;
         }
         const glm::vec2 at = edit::PositionOf(n.value("position", edit::DocJson())).value_or(glm::vec2(0.0f));
-        g.boxes[id] = {at, GraphNodeSize(DeclOf(n), n)};
+        g.boxes[id] = {at, GraphNodeSize(GraphDecl(n), n)};
     }
     // A comment framing only hidden nodes is hidden with them.
-    if (!g.hidden.empty() && m_doc.GetJson().contains("comments") && m_doc.GetJson()["comments"].is_array())
+    if (!g.hidden.empty() && Shown().Json().contains("comments") && Shown().Json()["comments"].is_array())
     {
-        const edit::DocJson& comments = m_doc.GetJson()["comments"];
+        const edit::DocJson& comments = Shown().Json()["comments"];
         for (std::size_t i = 0; i < comments.size(); ++i)
         {
             const glm::vec2 p =
@@ -502,8 +546,19 @@ void Editor::RefreshGraph()
         {
             text = "node '" + d.node + "' " + text;
         }
+        if (!d.function.empty())
+        {
+            text = "function '" + d.function + "' " + text;
+        }
+        if (!d.import.empty())
+        {
+            text = script::FunctionFileName(d.import) + ": " + text;
+        }
         problems.push_back({d.severity == script::Diagnostic::Severity::FAILURE, text,
-                            d.node.empty() ? std::nullopt : edit::FindGraphNode(m_doc, d.node)});
+                            d.node.empty() || !d.import.empty()
+                                ? std::nullopt
+                                           : edit::FindGraphNode(edit::GraphRef(m_doc, d.function), d.node),
+                            d.function, d.import});
     }
     m_problems = std::move(problems);
     m_sceneError.clear();
@@ -517,12 +572,12 @@ void Editor::RefreshGraph()
                       }
                       if (const auto c = IndexAfter(key, COMMENT_PREFIX))
                       {
-                          return !m_doc.GetJson().contains("comments") || *c >= m_doc.GetJson()["comments"].size() ||
+                          return !Shown().Json().contains("comments") || *c >= Shown().Json()["comments"].size() ||
                                  g.hiddenComments.count(*c);
                       }
                       if (const auto l = IndexAfter(key, LINK_PREFIX))
                       {
-                          const edit::DocJson& links = edit::GraphLinks(m_doc);
+                          const edit::DocJson& links = edit::GraphLinks(Shown());
                           if (*l >= links.size())
                           {
                               return true;
@@ -540,7 +595,7 @@ void Editor::SetGraphFocus(const std::string& root)
     GraphView& g = *m_graphView;
     g.focus = root;
     g.focusKnown.clear();
-    for (const edit::DocJson& n : edit::GraphNodes(m_doc))
+    for (const edit::DocJson& n : edit::GraphNodes(Shown()))
     {
         g.focusKnown.insert(Str(n, "id"));
     }
@@ -549,8 +604,8 @@ void Editor::SetGraphFocus(const std::string& root)
     FrameGraph(false);
     if (!root.empty())
     {
-        const auto i = edit::FindGraphNode(m_doc, root);
-        const std::string title = i ? TitleOf(DeclOf(edit::GraphNodes(m_doc)[*i]), edit::GraphNodes(m_doc)[*i]) : root;
+        const auto i = edit::FindGraphNode(Shown(), root);
+        const std::string title = i ? TitleOf(GraphDecl(edit::GraphNodes(Shown())[*i]), edit::GraphNodes(Shown())[*i]) : root;
         SetStatus("Showing only " + title + std::format(" ({} nodes hidden)", g.hidden.size()));
     }
     else
@@ -588,7 +643,7 @@ bool Editor::ApplyGraph(const std::string& label, const edit::GraphEdits& edits,
 
 void Editor::PlaceGraphNode(const std::string& what, glm::vec2 at, const std::optional<edit::GraphPin>& linkFrom)
 {
-    // "var.get:streak" names a variable node and its variable.
+    // "var.get:streak" names a variable node and its variable, "function.call:award" a call.
     std::string type = what, variable;
     if (const auto colon = what.find(':'); colon != std::string::npos)
     {
@@ -600,19 +655,20 @@ void Editor::PlaceGraphNode(const std::string& what, glm::vec2 at, const std::op
     {
         at = glm::round(at / SNAP_STEP) * SNAP_STEP;
     }
-    const edit::GraphEdits add = edit::AddGraphNode(m_doc, type, at, &id, variable);
+    const edit::GraphEdits add = edit::AddGraphNode(Shown(), type, at, &id, variable);
     if (!add.Ok())
     {
         SetStatus(add.error, true);
         return;
     }
     std::vector<edit::DocEdit> edits = add.edits;
+    const edit::DocJson placed = NodeJson(what);
+    const script::NodeDecl* decl = GraphDecl(placed);
     // Dropped from a link: joined to the first pin that takes it.
-    if (linkFrom)
+    if (linkFrom && decl)
     {
         edit::MapDocument scratch = m_doc;
         scratch.Apply("", add.edits);
-        const script::NodeDecl* decl = script::FindNode(type);
         std::vector<std::string> pins;
         for (const auto& p : decl->inputs)
         {
@@ -624,7 +680,7 @@ void Editor::PlaceGraphNode(const std::string& what, glm::vec2 at, const std::op
         }
         for (const std::string& pin : pins)
         {
-            const edit::GraphEdits link = edit::LinkGraphPins(scratch, *linkFrom, {id, pin}, GraphCheckOptions());
+            const edit::GraphEdits link = edit::LinkGraphPins(edit::GraphRef(scratch, m_graphView->function), *linkFrom, {id, pin}, GraphCheckOptions());
             if (link.Ok())
             {
                 edits.insert(edits.end(), link.edits.begin(), link.edits.end());
@@ -632,11 +688,11 @@ void Editor::PlaceGraphNode(const std::string& what, glm::vec2 at, const std::op
             }
         }
     }
-    const script::NodeDecl* decl = script::FindNode(type);
-    if (m_doc.Apply("add " + (decl ? decl->title : type), edits))
+    const std::string title = TitleOf(decl, placed);
+    if (m_doc.Apply("add " + title, edits))
     {
         m_selection = {NodeKey(id)};
-        SetStatus("Added " + (decl ? decl->title : type));
+        SetStatus("Added " + title);
     }
 }
 
@@ -659,20 +715,20 @@ void Editor::DeleteGraphSelection()
     // Links by index first (a node's removal takes its own), then nodes, then comments.
     if (!links.empty())
     {
-        const edit::GraphEdits e = edit::UnlinkGraph(m_doc, links);
+        const edit::GraphEdits e = edit::UnlinkGraph(Shown(), links);
         edits.insert(edits.end(), e.edits.begin(), e.edits.end());
     }
     if (!nodes.empty())
     {
         edit::MapDocument scratch = m_doc;
         scratch.Apply("", edits);
-        const edit::GraphEdits e = edit::RemoveGraphNodes(scratch, nodes);
+        const edit::GraphEdits e = edit::RemoveGraphNodes(edit::GraphRef(scratch, m_graphView->function), nodes);
         edits.insert(edits.end(), e.edits.begin(), e.edits.end());
     }
     std::sort(comments.rbegin(), comments.rend());
     for (const std::size_t c : comments)
     {
-        edits.push_back(edit::DocEdit::Remove(edit::DocPointer("/comments/" + std::to_string(c))));
+        edits.push_back(edit::DocEdit::Remove(edit::DocPointer(Shown().Path() + "/comments/" + std::to_string(c))));
     }
     if (edits.empty())
     {
@@ -689,7 +745,7 @@ void Editor::DeleteGraphSelection()
 void Editor::DuplicateGraphSelection()
 {
     std::vector<std::string> copies;
-    const edit::GraphEdits e = edit::DuplicateGraphNodes(m_doc, SelectedGraphNodes(), {32, 32}, &copies);
+    const edit::GraphEdits e = edit::DuplicateGraphNodes(Shown(), SelectedGraphNodes(), {32, 32}, &copies);
     if (!e.Ok())
     {
         return;
@@ -792,15 +848,16 @@ void Editor::DrawGraphToolbar()
     {
         ImGui::SetTooltip("Zoom (click for 100%%)");
     }
-    ImGui::SameLine(0.0f, 18.0f);
+    if (m_graphView->function.empty() && !InFunctionFile())
     {
+        ImGui::SameLine(0.0f, 18.0f);
         // Show one event or hook alone.
         GraphView& g = *m_graphView;
         std::string current = "Every event";
         std::vector<std::pair<std::string, std::string>> roots; // id, shown
-        for (const edit::DocJson& n : edit::GraphNodes(m_doc))
+        for (const edit::DocJson& n : edit::GraphNodes(Shown()))
         {
-            const script::NodeDecl* d = DeclOf(n);
+            const script::NodeDecl* d = GraphDecl(n);
             if (!d || (d->kind != script::NodeKind::EVENT && d->kind != script::NodeKind::HOOK))
             {
                 continue;
@@ -871,10 +928,10 @@ void Editor::DrawGraphToolbar()
         }
         edit::DocJson c{
             {"text", "Comment"}, {"position", edit::PositionJson(lo)}, {"size", edit::PositionJson(hi - lo)}};
-        const std::size_t index = m_doc.GetJson().contains("comments") ? m_doc.GetJson()["comments"].size() : 0;
+        const std::size_t index = Shown().Json().contains("comments") ? Shown().Json()["comments"].size() : 0;
         const bool ok = index == 0
-                            ? m_doc.Set("add a comment", edit::DocPointer("/comments"), edit::DocJson::array({c}))
-                            : m_doc.Insert("add a comment", edit::DocPointer("/comments/-"), c);
+                            ? m_doc.Set("add a comment", edit::DocPointer(Shown().Path() + "/comments"), edit::DocJson::array({c}))
+                            : m_doc.Insert("add a comment", edit::DocPointer(Shown().Path() + "/comments/-"), c);
         if (ok)
         {
             m_selection = {CommentKey(index)};
@@ -915,6 +972,7 @@ void Editor::DrawGraphToolbar()
         ImGui::SameLine();
         DrawDebugControls(true);
     }
+    DrawFunctionToolbar();
     ImGui::EndGroup();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
 }
@@ -923,6 +981,10 @@ void Editor::DrawGraphCanvas()
 {
     GraphView& g = *m_graphView;
     RefreshGraph();
+    if (g.framed && !g.showNode.empty() && g.showFunction != g.function)
+    {
+        SetGraphFunction(g.showFunction);
+    }
     ImGuiIO& io = ImGui::GetIO();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -985,7 +1047,7 @@ void Editor::DrawGraphCanvas()
         glm::vec2 pos{0.0f}, size{0.0f};
     };
     std::vector<DrawNode> nodes;
-    for (const edit::DocJson& n : edit::GraphNodes(m_doc))
+    for (const edit::DocJson& n : edit::GraphNodes(Shown()))
     {
         const std::string id = Str(n, "id");
         const auto box = g.boxes.find(id);
@@ -995,9 +1057,9 @@ void Editor::DrawGraphCanvas()
         }
         DrawNode d;
         d.id = id;
-        d.decl = DeclOf(n);
-        const int ci = g.checked.graph.FindNode(id);
-        d.checked = ci >= 0 ? &g.checked.graph.nodes[static_cast<std::size_t>(ci)] : nullptr;
+        d.decl = GraphDecl(n);
+        const int ci = ShownChecked().FindNode(id);
+        d.checked = ci >= 0 ? &ShownChecked().nodes[static_cast<std::size_t>(ci)] : nullptr;
         d.json = &n;
         d.pos = edit::PositionOf(n.value("position", edit::DocJson())).value_or(box->second.first);
         d.size = box->second.second;
@@ -1028,7 +1090,7 @@ void Editor::DrawGraphCanvas()
     };
     // Which pins have links.
     std::set<std::string> linked;
-    const edit::DocJson& links = edit::GraphLinks(m_doc);
+    const edit::DocJson& links = edit::GraphLinks(Shown());
     for (const edit::DocJson& l : links)
     {
         linked.insert(Str(l, "from"));
@@ -1038,8 +1100,8 @@ void Editor::DrawGraphCanvas()
     {
         return std::find(m_selection.begin(), m_selection.end(), key) != m_selection.end();
     };
-    const edit::DocJson& comments = m_doc.GetJson().contains("comments") && m_doc.GetJson()["comments"].is_array()
-                                        ? m_doc.GetJson()["comments"]
+    const edit::DocJson& comments = Shown().Json().contains("comments") && Shown().Json()["comments"].is_array()
+                                        ? Shown().Json()["comments"]
                                         : edit::DocJson::array();
 
     // What is under the mouse.
@@ -1154,6 +1216,7 @@ void Editor::DrawGraphCanvas()
         }
         return h;
     };
+    std::optional<std::string> enter; // a call double-clicked: its function, opened once this frame is drawn
     const Hit hit = hovered || g.linking || g.pressed ? hitTest() : Hit{};
 
     // Zoom about the mouse; pan with the right or middle button.
@@ -1194,13 +1257,21 @@ void Editor::DrawGraphCanvas()
         g.pressed = true;
         g.pressAt = mouse;
         g.pressHit.clear();
+        if (hit.kind == Hit::Kind::NODE && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        {
+            const DrawNode* d = findDraw(hit.node);
+            if (const std::string callee = d ? edit::CalledFunction(*d->json) : std::string(); !callee.empty())
+            {
+                enter = callee;
+            }
+        }
         const bool ctrl = io.KeyCtrl || io.KeyShift;
         switch (hit.kind)
         {
         case Hit::Kind::PIN:
             if (io.KeyAlt)
             {
-                ApplyGraph("break links", edit::UnlinkGraphPin(m_doc, {hit.node, hit.pin}));
+                ApplyGraph("break links", edit::UnlinkGraphPin(Shown(), {hit.node, hit.pin}));
                 g.pressed = false;
             }
             else
@@ -1335,7 +1406,7 @@ void Editor::DrawGraphCanvas()
             }
             m_doc.Apply(
                 "resize a comment",
-                {edit::DocEdit::Set(edit::DocPointer("/comments/" + std::to_string(*g.drag->resizing) + "/size"),
+                {edit::DocEdit::Set(edit::DocPointer(Shown().Path() + "/comments/" + std::to_string(*g.drag->resizing) + "/size"),
                                     edit::PositionJson(s))},
                 g.drag->token);
         }
@@ -1360,10 +1431,10 @@ void Editor::DrawGraphCanvas()
             {
                 moved.emplace_back(id, p + snapped);
             }
-            std::vector<edit::DocEdit> edits = edit::MoveGraphNodes(m_doc, moved).edits;
+            std::vector<edit::DocEdit> edits = edit::MoveGraphNodes(Shown(), moved).edits;
             for (const auto& [c, p] : g.drag->comments)
             {
-                edits.push_back(edit::DocEdit::Set(edit::DocPointer("/comments/" + std::to_string(c) + "/position"),
+                edits.push_back(edit::DocEdit::Set(edit::DocPointer(Shown().Path() + "/comments/" + std::to_string(c) + "/position"),
                                                    edit::PositionJson(p + snapped)));
             }
             if (snapped != g.drag->applied)
@@ -1381,7 +1452,7 @@ void Editor::DrawGraphCanvas()
         if (g.verdictFor != key)
         {
             g.verdictFor = key;
-            g.verdict = edit::LinkGraphPins(m_doc, *g.linking, {hit.node, hit.pin}, GraphCheckOptions());
+            g.verdict = edit::LinkGraphPins(Shown(), *g.linking, {hit.node, hit.pin}, GraphCheckOptions());
         }
     }
     if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
@@ -1534,13 +1605,16 @@ void Editor::DrawGraphCanvas()
     std::set<std::string> errorNodes, warningNodes;
     for (const script::Diagnostic& d : g.checked.diagnostics)
     {
-        (d.severity == script::Diagnostic::Severity::FAILURE ? errorNodes : warningNodes).insert(d.node);
+        if (d.function == g.function) // a node of the graph shown
+        {
+            (d.severity == script::Diagnostic::Severity::FAILURE ? errorNodes : warningNodes).insert(d.node);
+        }
     }
     // The script debugger: breakpoints, what ran (glowing for two seconds,
     // with its latest values) and the node a paused room stopped at.
     const std::string debugKey = GraphDebugKey();
-    const auto& debugTrace = m_debugger.GetTrace(debugKey);
-    const auto& debugStop = m_debugger.GetStop();
+    const auto debugTrace = ShownTrace();
+    const auto debugStop = m_debugger.GetStopIn(debugKey);
     const double debugNow = MonotonicSeconds();
     for (const DrawNode& d : nodes)
     {
@@ -1552,7 +1626,11 @@ void Editor::DrawGraphCanvas()
         const float r = 6.0f * zoom;
         const auto run = debugTrace.find(d.id);
         const bool ran = run != debugTrace.end();
-        const bool stoppedHere = debugStop && debugStop->script == debugKey && debugStop->node == d.id;
+        const bool stoppedHere = StoppedAt(d.id);
+        // Paused in the function this node calls.
+        const bool stoppedInside =
+            debugStop && std::find(debugStop->calls.begin(), debugStop->calls.end(), std::pair(g.function, d.id)) !=
+                             debugStop->calls.end();
         if (ran && !stoppedHere)
         {
             const float age = static_cast<float>(debugNow - run->second.lastSeen);
@@ -1573,6 +1651,11 @@ void Editor::DrawGraphCanvas()
                              : hit.kind == Hit::Kind::NODE && hit.node == d.id ? IM_COL32(255, 255, 255, 110)
                                                                                : IM_COL32(0, 0, 0, 160);
         draw->AddRect(Iv(lo), Iv(hi), border, r, 0, sel || errorNodes.count(d.id) ? 2.0f : 1.0f);
+        if (stoppedInside)
+        {
+            const glm::vec2 grow(3.0f * zoom);
+            draw->AddRect(Iv(lo - grow), Iv(hi + grow), IM_COL32(255, 212, 76, 140), r + 3.0f * zoom, 0, 2.0f);
+        }
         if (stoppedHere)
         {
             const glm::vec2 grow(3.0f * zoom);
@@ -1581,7 +1664,7 @@ void Editor::DrawGraphCanvas()
             draw->AddTriangleFilled(ImVec2(x - s, y - s), ImVec2(x - s, y + s), ImVec2(x + s, y),
                                     IM_COL32(255, 212, 76, 255));
         }
-        if (m_debugger.HasBreakpoint(debugKey, d.id))
+        if (m_debugger.HasBreakpoint(debugKey, GraphBreakpoint(d.id)))
         {
             draw->AddCircleFilled(ImVec2(lo.x - 10.0f * zoom, lo.y + header * zoom * 0.5f), 5.5f * std::max(zoom, 0.6f),
                                   IM_COL32(230, 60, 55, 255));
@@ -1650,7 +1733,7 @@ void Editor::DrawGraphCanvas()
             // Debugger values: what an output last held, what a paused node's inputs hold.
             if (!t.IsExec() && ((output && ran) || (!output && stoppedHere)))
             {
-                const auto& list = output ? run->second.outputs : debugStop->inputs;
+                const auto& list = output ? run->second.latest->outputs : m_debugger.GetStop()->inputs;
                 for (const auto& v : list)
                 {
                     if (v.pin != p.name)
@@ -1753,9 +1836,8 @@ void Editor::DrawGraphCanvas()
     // A ghost of the node being placed.
     if (hovered && m_placing && m_placing->kind == "node")
     {
-        const std::string type = m_placing->name.substr(0, m_placing->name.find(':'));
-        const script::NodeDecl* decl = script::FindNode(type);
-        const glm::vec2 s = GraphNodeSize(decl, edit::DocJson{{"type", type}}) * zoom;
+        const edit::DocJson ghost = NodeJson(m_placing->name);
+        const glm::vec2 s = GraphNodeSize(GraphDecl(ghost), ghost) * zoom;
         draw->AddRectFilled(Iv(mouse), Iv(mouse + s), IM_COL32(255, 185, 60, 40), 6.0f * zoom);
         draw->AddRect(Iv(mouse), Iv(mouse + s), IM_COL32(255, 185, 60, 160), 6.0f * zoom);
     }
@@ -1764,7 +1846,8 @@ void Editor::DrawGraphCanvas()
     std::string hint;
     if (m_placing && m_placing->kind == "node")
     {
-        hint = "Click to add " + m_placing->name + "   Shift+click: add more   Esc: stop";
+        const edit::DocJson ghost = NodeJson(m_placing->name);
+        hint = "Click to add " + TitleOf(GraphDecl(ghost), ghost) + "   Shift+click: add more   Esc: stop";
     }
     else if (g.linking)
     {
@@ -1817,19 +1900,27 @@ void Editor::DrawGraphCanvas()
                 std::string tip = d->decl->title + " (" + d->decl->type + ")\n" + d->decl->description;
                 if (const auto run = debugTrace.find(d->id); run != debugTrace.end())
                 {
-                    tip += "\n\nRan " + std::to_string(run->second.count) + " times since the debugger attached; last:";
-                    for (const auto& v : run->second.inputs)
+                    tip += "\n\nRan " + std::to_string(run->second.count) + " times since the debugger attached; last" +
+                           (run->second.latest->place.calls.empty() ? ""
+                                                                     : " in " + run->second.latest->place.Call()) +
+                           ":";
+                    for (const auto& v : run->second.latest->inputs)
                     {
                         tip += "\n  " + v.pin + " = " + v.value;
                     }
-                    for (const auto& v : run->second.outputs)
+                    for (const auto& v : run->second.latest->outputs)
                     {
                         tip += "\n  -> " + v.pin + " = " + v.value;
                     }
                 }
-                if (m_debugger.HasBreakpoint(debugKey, d->id))
+                if (!edit::CalledFunction(*d->json).empty())
                 {
-                    tip += "\n\nBreakpoint (F9 to remove)";
+                    tip += "\n\nDouble-click to open the function";
+                }
+                if (m_debugger.HasBreakpoint(debugKey, GraphBreakpoint(d->id)))
+                {
+                    tip += g.function.empty() ? "\n\nBreakpoint (F9 to remove)"
+                                              : "\n\nBreakpoint, in every call (F9 to remove)";
                 }
                 ImGui::SetTooltip("%s", tip.c_str());
             }
@@ -1837,6 +1928,11 @@ void Editor::DrawGraphCanvas()
     }
     DrawGraphPalette();
     DrawGraphLiteralPopup();
+    DrawFunctionPopup();
+    if (enter)
+    {
+        SetGraphFunction(*enter);
+    }
 }
 
 void Editor::DrawGraphPalette()
@@ -1869,10 +1965,10 @@ void Editor::DrawGraphPalette()
     bool fromOutput = false;
     if (g.paletteFrom)
     {
-        const int ci = g.checked.graph.FindNode(g.paletteFrom->node);
+        const int ci = ShownChecked().FindNode(g.paletteFrom->node);
         if (ci >= 0)
         {
-            const script::Node& n = g.checked.graph.nodes[static_cast<std::size_t>(ci)];
+            const script::Node& n = ShownChecked().nodes[static_cast<std::size_t>(ci)];
             if (n.decl)
             {
                 const int op = n.decl->OutputIndex(g.paletteFrom->pin), ip = n.decl->InputIndex(g.paletteFrom->pin);
@@ -1922,9 +2018,7 @@ void Editor::DrawGraphPalette()
         }
     };
     // Variables first: their get and set nodes, ready set.
-    const edit::DocJson& vars = m_doc.GetJson().contains("variables") && m_doc.GetJson()["variables"].is_array()
-                                    ? m_doc.GetJson()["variables"]
-                                    : edit::DocJson::array();
+    const edit::DocJson vars = GraphVariables();
     bool header = false;
     for (const edit::DocJson& v : vars)
     {
@@ -1949,10 +2043,36 @@ void Editor::DrawGraphPalette()
             }
         }
     }
+    header = false;
+    for (const std::string& what : FunctionNodes())
+    {
+        const edit::DocJson n = NodeJson(what);
+        const script::NodeDecl* d = GraphDecl(n);
+        if (!d || !fits(*d) || !(Matches(d->title, g.paletteFilter) || Matches("function", g.paletteFilter)))
+        {
+            continue;
+        }
+        if (!header)
+        {
+            ImGui::SeparatorText("Functions");
+            header = true;
+        }
+        offer(what, d->title);
+        ImGui::PushID(what.c_str());
+        if (ImGui::Selectable(d->title.c_str()))
+        {
+            chosen = what;
+        }
+        if (!d->description.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        {
+            ImGui::SetTooltip("%s", d->description.c_str());
+        }
+        ImGui::PopID();
+    }
     std::string category;
     for (const script::NodeDecl& d : script::NodeRegistry())
     {
-        if (!fits(d) || !(Matches(d.title, g.paletteFilter) || Matches(d.type, g.paletteFilter) ||
+        if (!CanPlace(d) || !fits(d) || !(Matches(d.title, g.paletteFilter) || Matches(d.type, g.paletteFilter) ||
                           Matches(d.category, g.paletteFilter)))
         {
             continue;
@@ -2008,15 +2128,15 @@ void Editor::DrawGraphLiteralPopup()
     {
         return;
     }
-    const auto i = g.literalPin ? edit::FindGraphNode(m_doc, g.literalPin->node) : std::nullopt;
-    const int ci = g.literalPin ? g.checked.graph.FindNode(g.literalPin->node) : -1;
+    const auto i = g.literalPin ? edit::FindGraphNode(Shown(), g.literalPin->node) : std::nullopt;
+    const int ci = g.literalPin ? ShownChecked().FindNode(g.literalPin->node) : -1;
     if (!i || ci < 0)
     {
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
     }
-    const script::Node& n = g.checked.graph.nodes[static_cast<std::size_t>(ci)];
+    const script::Node& n = ShownChecked().nodes[static_cast<std::size_t>(ci)];
     const int p = n.decl ? n.decl->InputIndex(g.literalPin->pin) : -1;
     if (p < 0)
     {
@@ -2029,7 +2149,7 @@ void Editor::DrawGraphLiteralPopup()
     ImGui::Text("%s.%s", g.literalPin->node.c_str(), pd.name.c_str());
     ImGui::SameLine();
     ImGui::TextDisabled("%s", script::TypeName(t).c_str());
-    const edit::DocJson& node = edit::GraphNodes(m_doc)[*i];
+    const edit::DocJson& node = edit::GraphNodes(Shown())[*i];
     edit::DocJson value =
         node.contains("inputs") && node["inputs"].is_object() && node["inputs"].contains(pd.name)
             ? node["inputs"][pd.name]
@@ -2041,11 +2161,11 @@ void Editor::DrawGraphLiteralPopup()
     }
     if (GraphLiteralWidget("##value", t, pd.options, value))
     {
-        ApplyGraph("set " + pd.name, edit::SetGraphLiteral(m_doc, g.literalPin->node, pd.name, value), ItemToken());
+        ApplyGraph("set " + pd.name, edit::SetGraphLiteral(Shown(), g.literalPin->node, pd.name, value), ItemToken());
     }
     if (ImGui::Button("Default"))
     {
-        ApplyGraph("reset " + pd.name, edit::SetGraphLiteral(m_doc, g.literalPin->node, pd.name, nullptr));
+        ApplyGraph("reset " + pd.name, edit::SetGraphLiteral(Shown(), g.literalPin->node, pd.name, nullptr));
     }
     if (!pd.description.empty())
     {
@@ -2260,11 +2380,16 @@ void Editor::DrawGraphOutliner()
             g.pan = it->second.first + it->second.second * 0.5f - (m_viewMax - m_viewMin) * 0.5f / g.zoom;
         }
     };
-    if (ImGui::CollapsingHeader("Events and hooks", ImGuiTreeNodeFlags_DefaultOpen))
+    if (ImGui::CollapsingHeader("Functions", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        for (const edit::DocJson& n : edit::GraphNodes(m_doc))
+        DrawFunctionList(filter);
+    }
+    if (g.function.empty() && !InFunctionFile() &&
+        ImGui::CollapsingHeader("Events and hooks", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        for (const edit::DocJson& n : edit::GraphNodes(Shown()))
         {
-            const script::NodeDecl* d = DeclOf(n);
+            const script::NodeDecl* d = GraphDecl(n);
             if (!d || (d->kind != script::NodeKind::EVENT && d->kind != script::NodeKind::HOOK))
             {
                 continue;
@@ -2310,9 +2435,9 @@ void Editor::DrawGraphOutliner()
     }
     if (ImGui::CollapsingHeader("Nodes"))
     {
-        for (const edit::DocJson& n : edit::GraphNodes(m_doc))
+        for (const edit::DocJson& n : edit::GraphNodes(Shown()))
         {
-            const script::NodeDecl* d = DeclOf(n);
+            const script::NodeDecl* d = GraphDecl(n);
             const std::string id = Str(n, "id");
             if (!Matches(TitleOf(d, n) + " " + id, filter))
             {
@@ -2395,9 +2520,7 @@ void Editor::DrawGraphAddPanel()
         }
         ImGui::PopID();
     };
-    const edit::DocJson& vars = m_doc.GetJson().contains("variables") && m_doc.GetJson()["variables"].is_array()
-                                    ? m_doc.GetJson()["variables"]
-                                    : edit::DocJson::array();
+    const edit::DocJson vars = GraphVariables();
     if (!vars.empty() && ImGui::CollapsingHeader("Variables", ImGuiTreeNodeFlags_DefaultOpen))
     {
         for (const edit::DocJson& v : vars)
@@ -2417,11 +2540,23 @@ void Editor::DrawGraphAddPanel()
             }
         }
     }
+    if (const auto functions = FunctionNodes();
+        !functions.empty() && ImGui::CollapsingHeader("Functions", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        for (const std::string& what : functions)
+        {
+            const script::NodeDecl* d = GraphDecl(NodeJson(what));
+            if (d && (Matches(d->title, filter) || Matches("function", filter)))
+            {
+                item(what, d->title, d->description);
+            }
+        }
+    }
     std::string category;
     bool open = false;
     for (const script::NodeDecl& d : script::NodeRegistry())
     {
-        if (!(Matches(d.title, filter) || Matches(d.type, filter) || Matches(d.category, filter)))
+        if (!CanPlace(d) || !(Matches(d.title, filter) || Matches(d.type, filter) || Matches(d.category, filter)))
         {
             continue;
         }
@@ -2455,8 +2590,13 @@ void Editor::InspectGraph()
             return InspectGraphLink(*l);
         }
     }
+    if (!m_graphView->function.empty())
+    {
+        return InspectFunction();
+    }
     // The script itself: its name, description and variables.
-    ImGui::SeparatorText("Script");
+    const bool shared = InFunctionFile();
+    ImGui::SeparatorText(shared ? "Shared functions" : "Script");
     const edit::DocJson& j = m_doc.GetJson();
     ImGui::TextDisabled("Name");
     ImGui::SetNextItemWidth(-FLT_MIN);
@@ -2471,134 +2611,29 @@ void Editor::InspectGraph()
         m_doc.Set("describe the script", edit::DocPointer("/description"), *text);
     }
 
-    ImGui::SeparatorText("Variables");
-    ImGui::TextWrapped("Room variables are one value for the room; tank variables one per tank (their get and set "
-                       "nodes take a tank).");
-    const edit::DocJson vars =
-        j.contains("variables") && j["variables"].is_array() ? j["variables"] : edit::DocJson::array();
-    std::optional<std::size_t> remove;
-    for (std::size_t i = 0; i < vars.size(); ++i)
+    if (shared)
     {
-        const edit::DocJson& v = vars[i];
-        const std::string base = "/variables/" + std::to_string(i);
-        ImGui::PushID(static_cast<int>(i));
-        ImGui::Separator();
-        const std::string oldName = Str(v, "name");
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 60.0f);
-        if (const auto name = TextField("##vname", oldName, script::Limits{}.nameLength))
-        {
-            // Renamed: the nodes that use it follow.
-            std::vector<edit::DocEdit> edits{edit::DocEdit::Set(edit::DocPointer(base + "/name"), *name)};
-            const edit::DocJson& nodes = edit::GraphNodes(m_doc);
-            for (std::size_t n = 0; n < nodes.size(); ++n)
-            {
-                if (VariableOf(nodes[n]) == oldName && !oldName.empty())
-                {
-                    edits.push_back(edit::DocEdit::Set(
-                        edit::DocPointer("/nodes/" + std::to_string(n) + "/settings/variable"), *name));
-                }
-            }
-            m_doc.Apply("rename a variable", edits);
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Delete"))
-        {
-            remove = i;
-        }
-        const std::string type = Str(v, "type", "int");
-        ImGui::SetNextItemWidth(110.0f);
-        if (ImGui::BeginCombo("##type", type.c_str()))
-        {
-            for (const std::string& t : VariableTypes())
-            {
-                if (ImGui::Selectable(t.c_str(), t == type) && t != type)
-                {
-                    std::vector<edit::DocEdit> edits{edit::DocEdit::Set(edit::DocPointer(base + "/type"), t)};
-                    if (v.contains("default"))
-                    {
-                        edits.push_back(edit::DocEdit::Remove(edit::DocPointer(base + "/default")));
-                    }
-                    m_doc.Apply("change a variable's type", edits);
-                }
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SameLine();
-        const std::string scope = Str(v, "scope", "room");
-        ImGui::SetNextItemWidth(80.0f);
-        if (ImGui::BeginCombo("##scope", scope.c_str()))
-        {
-            for (const char* s : {"room", "tank"})
-            {
-                if (ImGui::Selectable(s, scope == s) && scope != s)
-                {
-                    m_doc.Set("change a variable's scope", edit::DocPointer(base + "/scope"), s);
-                }
-            }
-            ImGui::EndCombo();
-        }
-        if (const auto t = script::ParseType(type); t && script::HasLiteral(*t))
-        {
-            edit::DocJson value =
-                v.contains("default") ? v["default"] : edit::DocJson::parse(script::ZeroLiteral(*t).dump());
-            ImGui::TextDisabled("Starts at");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            if (GraphLiteralWidget("##default", *t, {}, value))
-            {
-                m_doc.Apply("set a variable's start", {edit::DocEdit::Set(edit::DocPointer(base + "/default"), value)},
-                            ItemToken());
-            }
-        }
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (const auto d = TextField("##vdesc", Str(v, "description"), script::Limits{}.descriptionLength))
-        {
-            m_doc.Set("describe a variable", edit::DocPointer(base + "/description"), *d);
-        }
-        ImGui::PopID();
+        InspectImports();
+        return;
     }
-    if (remove)
-    {
-        m_doc.Remove("delete a variable", edit::DocPointer("/variables/" + std::to_string(*remove)));
-    }
-    if (ImGui::Button("Add variable"))
-    {
-        std::set<std::string> used;
-        for (const edit::DocJson& v : vars)
-        {
-            used.insert(Str(v, "name"));
-        }
-        std::string name = "value";
-        for (int n = 2; used.count(name); ++n)
-        {
-            name = "value" + std::to_string(n);
-        }
-        const edit::DocJson v{{"name", name}, {"type", "int"}, {"scope", "room"}};
-        if (j.contains("variables") && j["variables"].is_array())
-        {
-            m_doc.Insert("add a variable", edit::DocPointer("/variables/-"), v);
-        }
-        else
-        {
-            m_doc.Set("add a variable", edit::DocPointer("/variables"), edit::DocJson::array({v}));
-        }
-    }
+    InspectGraphVariables();
     ImGui::SeparatorText("Graph");
-    ImGui::Text("%zu nodes, %zu links", edit::GraphNodes(m_doc).size(), edit::GraphLinks(m_doc).size());
+    ImGui::Text("%zu nodes, %zu links", edit::GraphNodes(Shown()).size(), edit::GraphLinks(Shown()).size());
+    InspectImports(); // last: it may open another file
 }
 
 void Editor::InspectGraphNode(const std::string& id)
 {
     GraphView& g = *m_graphView;
-    const auto i = edit::FindGraphNode(m_doc, id);
+    const auto i = edit::FindGraphNode(Shown(), id);
     if (!i)
     {
         return;
     }
-    const edit::DocJson node = edit::GraphNodes(m_doc)[*i];
-    const script::NodeDecl* decl = DeclOf(node);
-    const int ci = g.checked.graph.FindNode(id);
-    const script::Node* checked = ci >= 0 ? &g.checked.graph.nodes[static_cast<std::size_t>(ci)] : nullptr;
+    const edit::DocJson node = edit::GraphNodes(Shown())[*i];
+    const script::NodeDecl* decl = GraphDecl(node);
+    const int ci = ShownChecked().FindNode(id);
+    const script::Node* checked = ci >= 0 ? &ShownChecked().nodes[static_cast<std::size_t>(ci)] : nullptr;
     ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.25f, 1.0f), "%s", TitleOf(decl, node).c_str());
     ImGui::SameLine();
     if (ImGui::SmallButton("Delete"))
@@ -2612,7 +2647,7 @@ void Editor::InspectGraphNode(const std::string& id)
     }
     ImGui::SameLine();
     {
-        const std::string key = GraphDebugKey(), nodeId = Str(node, "id");
+        const std::string key = GraphDebugKey(), nodeId = GraphBreakpoint(id);
         bool breakpoint = m_debugger.HasBreakpoint(key, nodeId);
         if (ImGui::Checkbox("Breakpoint", &breakpoint))
         {
@@ -2620,7 +2655,9 @@ void Editor::InspectGraphNode(const std::string& id)
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
         {
-            ImGui::SetTooltip("Pause the room's scripts here, with the debugger attached (F9)");
+            ImGui::SetTooltip(g.function.empty()
+                                  ? "Pause the room's scripts here, with the debugger attached (F9)"
+                                  : "Pause here in every call of the function, with the debugger attached (F9)");
         }
     }
     ImGui::TextDisabled("%s%s", Str(node, "type").c_str(),
@@ -2631,15 +2668,32 @@ void Editor::InspectGraphNode(const std::string& id)
         return;
     }
     ImGui::TextWrapped("%s", decl->description.c_str());
+    if (const std::string callee = edit::CalledFunction(node); !callee.empty())
+    {
+        if (ImGui::Button("Open the function"))
+        {
+            SetGraphFunction(callee);
+            return;
+        }
+    }
+    else if (decl->special == script::NodeSpecial::FUNCTION_ENTRY ||
+             decl->special == script::NodeSpecial::FUNCTION_RETURN)
+    {
+        if (ImGui::Button("Edit inputs and outputs"))
+        {
+            m_selection.clear(); // the inspector shows the function
+            return;
+        }
+    }
     ImGui::TextDisabled("Id");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (const auto renamed = TextField("##id", id, script::Limits{}.idLength))
     {
-        if (ApplyGraph("rename a node", edit::RenameGraphNode(m_doc, id, *renamed)))
+        if (ApplyGraph("rename a node", edit::RenameGraphNode(Shown(), id, *renamed)))
         {
             m_selection = {NodeKey(*renamed)};
-            m_debugger.RenameBreakpoint(GraphDebugKey(), id, *renamed);
+            m_debugger.RenameBreakpoint(GraphDebugKey(), GraphBreakpoint(id), GraphBreakpoint(*renamed));
         }
     }
     if (decl->special == script::NodeSpecial::VARIABLE_GET || decl->special == script::NodeSpecial::VARIABLE_SET)
@@ -2650,15 +2704,12 @@ void Editor::InspectGraphNode(const std::string& id)
         const std::string current = VariableOf(node);
         if (ImGui::BeginCombo("##variable", current.empty() ? "(choose)" : current.c_str()))
         {
-            if (m_doc.GetJson().contains("variables") && m_doc.GetJson()["variables"].is_array())
+            for (const edit::DocJson& v : GraphVariables())
             {
-                for (const edit::DocJson& v : m_doc.GetJson()["variables"])
+                const std::string name = Str(v, "name");
+                if (ImGui::Selectable(name.c_str(), name == current) && name != current)
                 {
-                    const std::string name = Str(v, "name");
-                    if (ImGui::Selectable(name.c_str(), name == current) && name != current)
-                    {
-                        ApplyGraph("choose a variable", edit::SetGraphNodeVariable(m_doc, id, name));
-                    }
+                    ApplyGraph("choose a variable", edit::SetGraphNodeVariable(Shown(), id, name));
                 }
             }
             ImGui::EndCombo();
@@ -2666,7 +2717,7 @@ void Editor::InspectGraphNode(const std::string& id)
     }
     // Inputs: each one's link, or its value.
     std::map<std::string, std::string> linkedFrom;
-    for (const edit::DocJson& l : edit::GraphLinks(m_doc))
+    for (const edit::DocJson& l : edit::GraphLinks(Shown()))
     {
         if (const auto to = edit::ParseGraphPin(Str(l, "to")); to && to->node == id)
         {
@@ -2700,7 +2751,7 @@ void Editor::InspectGraphNode(const std::string& id)
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Unlink"))
                 {
-                    ApplyGraph("unlink", edit::UnlinkGraphPin(m_doc, {id, pd.name}));
+                    ApplyGraph("unlink", edit::UnlinkGraphPin(Shown(), {id, pd.name}));
                 }
             }
             else if (t.IsExec())
@@ -2722,14 +2773,14 @@ void Editor::InspectGraphNode(const std::string& id)
                 ImGui::SetNextItemWidth(given ? -60.0f : -FLT_MIN);
                 if (GraphLiteralWidget("##v", t, pd.options, value))
                 {
-                    ApplyGraph("set " + pd.name, edit::SetGraphLiteral(m_doc, id, pd.name, value), ItemToken());
+                    ApplyGraph("set " + pd.name, edit::SetGraphLiteral(Shown(), id, pd.name, value), ItemToken());
                 }
                 if (given)
                 {
                     ImGui::SameLine();
                     if (ImGui::SmallButton("Default"))
                     {
-                        ApplyGraph("reset " + pd.name, edit::SetGraphLiteral(m_doc, id, pd.name, nullptr));
+                        ApplyGraph("reset " + pd.name, edit::SetGraphLiteral(Shown(), id, pd.name, nullptr));
                     }
                 }
             }
@@ -2753,7 +2804,7 @@ void Editor::InspectGraphNode(const std::string& id)
     bool header = false;
     for (const script::Diagnostic& d : g.checked.diagnostics)
     {
-        if (d.node != id)
+        if (d.node != id || d.function != g.function)
         {
             continue;
         }
@@ -2770,7 +2821,7 @@ void Editor::InspectGraphNode(const std::string& id)
 
 void Editor::InspectGraphComment(std::size_t index)
 {
-    const edit::DocJson& c = m_doc.GetJson()["comments"][index];
+    const edit::DocJson& c = Shown().Json()["comments"][index];
     const std::string base = "/comments/" + std::to_string(index);
     ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.25f, 1.0f), "Comment");
     ImGui::SameLine();
@@ -2805,7 +2856,7 @@ void Editor::InspectGraphComment(std::size_t index)
 
 void Editor::InspectGraphLink(std::size_t index)
 {
-    const edit::DocJson& l = edit::GraphLinks(m_doc)[index];
+    const edit::DocJson& l = edit::GraphLinks(Shown())[index];
     ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.25f, 1.0f), "Link");
     ImGui::SameLine();
     if (ImGui::SmallButton("Delete"))

@@ -169,6 +169,31 @@ TEST_CASE("Sealed packets that were altered, replayed, reordered, cut or misdire
         CHECK(p.server.Open(CHANNEL_UNRELIABLE, second) == message);
         CHECK_FALSE(p.server.Open(CHANNEL_UNRELIABLE, first));
     }
+    SUBCASE("unreliable sliding replay window accepts out-of-order, ignores replays, rejects tampering")
+    {
+        std::vector<std::uint8_t> plain;
+        CHECK(p.server.OpenPacket(CHANNEL_UNRELIABLE, second, true, &plain) == SecureChannel::OpenStatus::OK);
+        CHECK(plain == message);
+        // Out-of-order packet within the 64-packet window is accepted once.
+        CHECK(p.server.OpenPacket(CHANNEL_UNRELIABLE, first, true, &plain) == SecureChannel::OpenStatus::OK);
+        CHECK(plain == message);
+        // Replaying either is reported as STALE (non-fatal on unreliable channels).
+        CHECK(p.server.OpenPacket(CHANNEL_UNRELIABLE, first, true, &plain) == SecureChannel::OpenStatus::STALE);
+        CHECK(p.server.OpenPacket(CHANNEL_UNRELIABLE, second, true, &plain) == SecureChannel::OpenStatus::STALE);
+        // Jumping ahead by > 64 makes an older packet STALE.
+        auto old = p.client.Seal(CHANNEL_UNRELIABLE, message);
+        std::vector<std::uint8_t> newest;
+        for (int i = 0; i < 65; ++i)
+        {
+            newest = p.client.Seal(CHANNEL_UNRELIABLE, message);
+        }
+        CHECK(p.server.OpenPacket(CHANNEL_UNRELIABLE, newest, true, &plain) == SecureChannel::OpenStatus::OK);
+        CHECK(p.server.OpenPacket(CHANNEL_UNRELIABLE, old, true, &plain) == SecureChannel::OpenStatus::STALE);
+        // Tampered packet with a fresh counter is still INVALID (drops connection).
+        auto tampered = p.client.Seal(CHANNEL_UNRELIABLE, message);
+        tampered.back() ^= 1;
+        CHECK(p.server.OpenPacket(CHANNEL_UNRELIABLE, tampered, true, &plain) == SecureChannel::OpenStatus::INVALID);
+    }
     SUBCASE("lost packets in between are fine")
     {
         (void)p.client.Seal(CHANNEL_UNRELIABLE, message);
@@ -690,6 +715,7 @@ std::vector<std::vector<std::uint8_t>> FuzzSeeds(const sim::Defs& defs, const si
     welcome.clientId = 7;
     welcome.mapName = "proving_ground";
     welcome.manifest.push_back({ManifestEntry::Kind::MODEL, "m", 1, {}});
+    welcome.weapons.push_back({"cannon", "damage", 60.0f});
     seeds.push_back(Encode(welcome));
     seeds.push_back(Encode(Reject{"full"}));
     InputMessage input;

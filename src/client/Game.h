@@ -9,6 +9,8 @@
 #include "game/ClientSession.h"
 #include "game/ClientSettings.h"
 #include "game/Content.h"
+#include "game/ControlsHelp.h"
+#include "game/LocalServer.h"
 #include "net/Transport.h"
 #include "online/CentralClient.h"
 #include "render/Explosions.h"
@@ -49,6 +51,8 @@ struct GameOptions
     std::optional<std::vector<std::string>> passives;
 
     std::string map = "proving_ground"; // offline only; online the server picks
+    int bots = 0;                       // > 0: a match against them on map, in mode (default tdm)
+    std::string botSkill = "easy";      // easy, normal or hard
     std::string mode;                   // offline: ffa, tdm or ctf; empty = practice (no match rules)
     bool sound = true;
     bool autopilot = false;         // drives and fires on its own (smoke tests, demos)
@@ -115,12 +119,28 @@ private:
     };
 
     bool Connect(std::string* error);
-    bool StartOnline(std::string* error);  // connect, then play
+    bool StartOnline(std::string* error); // connect, then play
+    // A match against bots: joins a server of our own (game/LocalServer.h).
+    bool StartBots(std::string* error);    // m_options.map, mode, bots and botSkill
     bool StartOffline(std::string* error); // m_options.map and mode
     void EnterPlay();                      // the world is ready: set up the view, take the mouse
     void DropGame();                       // forgets the session or offline world
     void OpenMainMenu(const std::string& status, bool bad);
     void SaveSettings();
+    // The settings screen (GameSettings.cpp): the mouse, the keys and the display.
+    void ApplyDisplay(); // full screen and vertical sync, from the settings
+    void SetFullscreen(bool on);
+    void RefreshSettings(const std::string& note = {}); // the window, from the settings
+    void HandleSettingsAction(const ui::UiAction& a);
+    [[nodiscard]] bool Held(game::ControlAction action) const; // a key or button of it is down
+    // The first key for an action, short, as the HUD shows it ("Tab", "LMB"), or "" if it has none.
+    [[nodiscard]] std::string KeyFor(game::ControlAction action) const;
+    [[nodiscard]] std::string HudHint() const;
+    void FillControlsHelp();                        // m_hud.help
+    void FillSpawnPrompt(const sim::Tank& player);  // not in the world yet: how to get there
+    void ControlsLearned();                         // the list of controls no longer comes up by itself
+    void HandleControl(game::ControlAction action); // one that acts when pressed
+    bool m_vsync = true;                            // as the window has it
     // Sets the renderer's shadow quality and what the in-game menu shows.
     void ApplyGraphicsQuality(render::Quality quality);
     void HandleUiActions();
@@ -191,6 +211,9 @@ private:
     // Player or bot name for messages ("tank 7" if unknown).
     [[nodiscard]] std::string TankName(std::uint32_t id) const;
     [[nodiscard]] std::optional<glm::vec2> Project(const glm::vec3& world) const;
+    // The rules in play: ours, with the weapon values the room we are in changes.
+    [[nodiscard]] const sim::Defs& RoomDefs() const;
+    void MakeShieldArcs(const sim::Defs& defs); // panels for its shields' arcs
     [[nodiscard]] glm::vec3 WeaponColor(std::uint16_t weaponIndex) const;
 
     SDL_Window* m_window = nullptr;
@@ -203,6 +226,9 @@ private:
     // Where each frame's time goes (the performance overlay, P).
     FrameProfile m_profile;
     bool m_perfVisible = false;
+    game::ControlsHelp m_controlsHelp;
+    bool m_spawnPressed = false; // fired while waiting to spawn: asked for until the tank is in
+    bool m_holdFire = false;     // and that press isn't a shot
     std::size_t m_lastViewTanks = 0;
     // How far each tank's treads and wheels have rolled, by tank id.
     std::unordered_map<std::uint32_t, sim::TrackMotion> m_trackMotion;
@@ -243,6 +269,7 @@ private:
     std::unordered_map<std::uint32_t, glm::vec3> m_trailNozzles; // by projectile id: where its trail left off
 
     // Online.
+    std::unique_ptr<game::LocalServer> m_localServer; // in a match against bots; outlives the connection to it
     std::unique_ptr<net::EnetClientTransport> m_transport;
     std::unique_ptr<game::ClientSession> m_session;
     std::unique_ptr<game::ContentCache> m_cache;

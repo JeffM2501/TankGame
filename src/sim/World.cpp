@@ -918,7 +918,7 @@ float World::TopFor(const CollisionShape& shape, glm::vec2 xz) const
     return Walkable(shape) ? shape.base.y + shape.SurfaceAt(xz) : shape.Top();
 }
 
-std::uint32_t World::AddTank(const Loadout& loadout, int team, float spawnDelay)
+std::uint32_t World::AddTank(const Loadout& loadout, int team, float spawnDelay, bool waiting)
 {
     Tank tank;
     if (!ApplyLoadout(m_defs, loadout, tank))
@@ -931,17 +931,23 @@ std::uint32_t World::AddTank(const Loadout& loadout, int team, float spawnDelay)
     {
         m_scripts->Queue(ScriptEvent::PLAYER_JOINED, {script::Value::Tank(tank.id)});
     }
-    if (spawnDelay > 0.0f)
+    if (spawnDelay > 0.0f || waiting)
     {
         for (const SpawnPoint& sp : m_spawns)
         {
             if (m_rules.teams <= 1 || sp.team == team)
             {
                 tank.position = sp.position; // where its player looks from until then
+                tank.hullYaw = tank.aimYaw = sp.yaw;
                 break;
             }
         }
-        tank.respawnTimer = spawnDelay;
+        tank.respawnTimer = std::max(spawnDelay, 0.0f);
+        tank.waiting = waiting;
+        if (waiting)
+        {
+            Refit(tank); // its player sees a full tank to come
+        }
     }
     else
     {
@@ -1091,7 +1097,7 @@ LoadoutChange World::RequestLoadout(std::uint32_t tankId, const Loadout& loadout
         tank->pendingLoadout.reset();
         return LoadoutChange::APPLIED;
     }
-    if (tank->alive && tank->refitLock <= 0.0f && InSpawnZone(*tank))
+    if (tank->waiting || (tank->alive && tank->refitLock <= 0.0f && InSpawnZone(*tank)))
     {
         ChangeLoadout(*tank, loadout);
         return LoadoutChange::APPLIED;
@@ -1225,6 +1231,8 @@ void World::SpawnTank(Tank& tank)
     tank.markedByTeam = -1;
     tank.markedBy = 0;
     tank.alive = true;
+    tank.waiting = false;
+    tank.holdFire = false;
     tank.respawnTimer = 0.0f;
     tank.refitLock = 0.0f;
     tank.lastHitBy = 0;
@@ -1370,10 +1378,12 @@ void World::StepTank(Tank& tank, const TankInput& input, float dt)
 {
     if (!tank.alive)
     {
-        tank.respawnTimer -= dt;
-        if (tank.respawnTimer <= 0.0f)
+        tank.respawnTimer = std::max(0.0f, tank.respawnTimer - dt);
+        if (tank.respawnTimer <= 0.0f && (!tank.waiting || input.fire))
         {
+            const bool pressed = tank.waiting;
             SpawnTank(tank);
+            tank.holdFire = pressed;
         }
         return;
     }
@@ -1383,7 +1393,10 @@ void World::StepTank(Tank& tank, const TankInput& input, float dt)
     {
         ChangeLoadout(tank, *tank.pendingLoadout);
     }
-    const unsigned fired = AdvanceTank(tank, input, dt);
+    tank.holdFire = tank.holdFire && input.fire;
+    TankInput used = input;
+    used.fire = input.fire && !tank.holdFire;
+    const unsigned fired = AdvanceTank(tank, used, dt);
     if (fired != 0)
     {
         tank.refitLock = std::max(tank.refitLock, REFIT_COMBAT_SECONDS);
@@ -2766,7 +2779,10 @@ void World::StartMatch()
     for (Tank& t : m_tanks)
     {
         t.score = t.kills = t.deaths = t.captures = 0;
-        SpawnTank(t);
+        if (!t.waiting) // still choosing a tank: they come in when they fire
+        {
+            SpawnTank(t);
+        }
     }
 }
 

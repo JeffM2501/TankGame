@@ -870,3 +870,104 @@ TEST_CASE("Leaving a room mid-fight costs the life, and coming back doesn't skip
     const std::uint32_t back = Enter(room, 1, sniper);
     CHECK(world.FindTank(back)->alive);
 }
+
+TEST_CASE("A player who asks to wait spawns when they first fire, in the build they chose meanwhile")
+{
+    const GameData& d = GetGameData();
+    ServerRoom room(d.defs, d.map, {"proving_ground", d.hash, 2});
+    const net::Hello hello = MakeHello();
+    room.OnConnect(1);
+    room.OnPacket(1, net::Encode(hello));
+    room.OnPacket(1, net::Encode(net::Ready{true}));
+    const std::uint32_t id = room.TankOf(1);
+    REQUIRE(id != 0);
+    const auto tank = [&]() -> const sim::Tank&
+    {
+        return *room.GetWorld().FindTank(id);
+    };
+
+    std::uint32_t seq = 0;
+    int spawned = 0, shots = 0;
+    const auto run = [&](int ticks, const sim::TankInput& input)
+    {
+        for (int i = 0; i < ticks; ++i)
+        {
+            SendInput(room, 1, ++seq, input, 0);
+            room.Tick();
+            for (const sim::SimEvent& e : room.GetWorld().Events())
+            {
+                spawned += e.type == sim::SimEvent::Type::TANK_SPAWNED && e.a == id;
+                shots += e.type == sim::SimEvent::Type::SHOT_FIRED && e.a == id;
+            }
+        }
+    };
+
+    // However long they take, and whatever else they press.
+    sim::TankInput idle;
+    sim::TankInput drive;
+    drive.forward = 1.0f;
+    drive.fireAlt = true;
+    const glm::vec3 at = tank().position;
+    run(300, idle);
+    run(60, drive);
+    CHECK(tank().waiting);
+    CHECK_FALSE(tank().alive);
+    CHECK(tank().position == at);
+    CHECK(spawned == 0);
+
+    // Changes apply at once, one after another.
+    for (const char* chassis : {"heavy", "light"})
+    {
+        room.OnPacket(1, net::Encode(net::LoadoutRequest{ToWire(d.defs.DefaultLoadout(chassis))}));
+        CHECK(tank().loadout == d.defs.DefaultLoadout(chassis));
+        CHECK_FALSE(tank().pendingLoadout);
+    }
+    CHECK(tank().waiting);
+
+    // Firing brings them in; that press isn't a shot, the next one is.
+    sim::TankInput fire;
+    fire.fire = true;
+    run(30, fire);
+    CHECK(tank().alive);
+    CHECK_FALSE(tank().waiting);
+    CHECK(tank().loadout.chassis == "light");
+    CHECK(spawned == 1);
+    CHECK(shots == 0);
+    run(2, idle);
+    run(2, fire);
+    CHECK(shots > 0);
+}
+
+TEST_CASE("Waiting to spawn: a delay still counts, a new match doesn't bring them in, and only the first spawn waits")
+{
+    const GameData& d = GetGameData();
+    sim::WorldRules rules;
+    rules.teams = 2;
+    rules.timeLimit = 3.0f;
+    sim::World world(d.defs, d.map, rules);
+    const std::uint32_t id = world.AddTank(d.defs.DefaultLoadout("medium"), 0, 1.0f, true);
+    sim::TankInput fire;
+    fire.fire = true;
+    world.SetInput(id, fire);
+    for (int i = 0; i < 30; ++i)
+    {
+        world.Step(1.0f / 60.0f);
+    }
+    CHECK_FALSE(world.FindTank(id)->alive); // half a second left
+    for (int i = 0; i < 40; ++i)
+    {
+        world.Step(1.0f / 60.0f);
+    }
+    CHECK(world.FindTank(id)->alive);
+
+    const std::uint32_t other = world.AddTank(d.defs.DefaultLoadout("medium"), 1, 0.0f, true);
+    const auto match = world.Match().number;
+    for (int i = 0; i < 60 * 60 && world.Match().number == match; ++i)
+    {
+        world.Step(1.0f / 60.0f);
+    }
+    REQUIRE(world.Match().number != match);
+    CHECK(world.FindTank(id)->alive);
+    CHECK_FALSE(world.FindTank(other)->alive);
+    CHECK(world.FindTank(other)->waiting);
+}

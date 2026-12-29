@@ -11,6 +11,14 @@
 // return address so a chain's end comes back to them. An event's entry fills
 // the event node's output registers with the event's values and starts at
 // its block.
+//
+// Function calls are copied in before that: each function.call gets its own
+// copy of the function's nodes (ids "call/node") and so its own registers. A
+// call copies its inputs to the copy's entry, sets its locals and outputs to
+// their starting values, and pushes the address after the call, so a chain
+// that ends inside comes back to the caller. function.return copies the
+// outputs out and drops whatever loops and sequences the function was in. A
+// pure function's nodes are worked out where the call's value is needed.
 
 #include "script/Graph.h"
 #include "script/Value.h"
@@ -42,6 +50,9 @@ enum class Op : std::uint8_t
     ONCE_RESET,     // a: state slot; then returns
     HOOK_RETURN,    // a: answer register; the run ends
     CALL_PREVIOUS,  // a: result register
+    COPY,           // a: destination register, b: source
+    CALL_FUNCTION,  // a: register that keeps how deep the call is, b: where the function returns to
+    FUNCTION_RETURN, // a: the call's depth register; back to where it was called
 };
 
 struct Instr
@@ -142,6 +153,19 @@ struct NodeSlots
     bool pure = false;
     std::vector<PinSlot> inputs;  // data inputs, in declared order
     std::vector<PinSlot> outputs; // data outputs, in declared order
+    // Function calls: where the code after the call starts (an action's), and
+    // the function's entry node in the call's copy; -1 if none.
+    std::int32_t resume = -1;
+    std::int32_t entry = -1;
+};
+
+// Where a node was written: a function's nodes are copied in for each call.
+struct NodeOrigin
+{
+    std::string function;   // whose graph it is in; empty: the script's own
+    std::string id;         // its id there
+    std::int32_t call = -1; // the graph node that calls the function
+    std::string import{};   // the function file the function comes from, if it is imported
 };
 
 struct Program
@@ -158,7 +182,8 @@ struct Program
     std::map<std::string, std::vector<Entry>, std::less<>> events; // event type -> entries, in node order
     std::map<std::string, Entry, std::less<>> hooks;               // hook type -> entry
     std::vector<std::string> nodeIds;
-    std::vector<NodeSlots> nodes; // [graph node]
+    std::vector<NodeSlots> nodes;    // [graph node]
+    std::vector<NodeOrigin> origins; // [graph node]
 
     [[nodiscard]] bool HandlesEvent(std::string_view type) const
     {
@@ -175,6 +200,10 @@ struct CompileOptions
 {
     // Map entity ids to the indices the game uses; required if the script has entity literals.
     std::function<std::optional<int>(const Guid&)> entityIndex;
+    // A script's size with its function calls copied in. Registers are copied for every run.
+    std::size_t maxNodes = 4096;
+    std::size_t maxLinks = 16384;
+    std::size_t maxRegisters = 32768;
 };
 
 struct CompileResult

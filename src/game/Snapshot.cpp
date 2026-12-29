@@ -161,7 +161,7 @@ std::uint8_t TankFlags(const sim::Tank& t)
 {
     return static_cast<std::uint8_t>((t.grounded ? 1 : 0) | (t.alive ? 2 : 0) | (t.activeOn ? 4 : 0) |
                                      (t.activeHeld ? 8 : 0) | (t.shieldUp ? 16 : 0) | (t.jammed ? 32 : 0) |
-                                     (t.hidden ? 64 : 0));
+                                     (t.hidden ? 64 : 0) | (t.waiting ? 128 : 0));
 }
 
 std::uint32_t TankDiff(const sim::Tank& t, const sim::Tank* b)
@@ -441,6 +441,7 @@ bool ReadTank(BinaryReader& in, sim::Tank& t, std::uint32_t m, const sim::Defs& 
         t.shieldUp = (flags & 16) != 0;
         t.jammed = (flags & 32) != 0;
         t.hidden = (flags & 64) != 0;
+        t.waiting = (flags & 128) != 0;
     }
     if (m & TANK_HIT_POINTS)
     {

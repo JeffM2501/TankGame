@@ -82,7 +82,7 @@ void ClientSession::OnPacket(std::span<const std::uint8_t> bytes)
                 }
                 m_welcome = *welcome;
                 m_dt = 1.0f / static_cast<float>(std::max<std::uint16_t>(welcome->tickRate, 1));
-                m_state = State::WELCOMED;
+                m_state = ApplyRoomWeapons() ? State::WELCOMED : State::REJECTED;
             }
         }
         break;
@@ -181,6 +181,27 @@ std::vector<std::uint8_t> ClientSession::CreateRoom(const net::CreateRoom& room)
     return net::Encode(room);
 }
 
+bool ClientSession::ApplyRoomWeapons()
+{
+    m_ownDefs = !m_welcome.weapons.empty();
+    if (!m_ownDefs)
+    {
+        return true;
+    }
+    std::vector<sim::WeaponOverride> overrides;
+    for (const net::WeaponOverride& w : m_welcome.weapons)
+    {
+        overrides.push_back({w.weapon, w.field, w.value});
+    }
+    m_roomDefs = m_defs;
+    if (const std::string why = sim::ApplyWeaponOverrides(m_roomDefs, overrides); !why.empty())
+    {
+        m_rejectReason = "the room's weapon values don't fit our game rules (data/defs): " + why;
+        return false;
+    }
+    return true;
+}
+
 void ClientSession::ForgetRoom()
 {
     m_world.reset();
@@ -201,7 +222,7 @@ void ClientSession::ForgetRoom()
     m_readyEvents.clear();
 }
 
-std::vector<std::uint8_t> ClientSession::Start(const sim::Map& map)
+std::vector<std::uint8_t> ClientSession::Start(const sim::Map& map, bool waitToSpawn)
 {
     sim::WorldRules rules;
     rules.teams = std::max(1, int{m_welcome.teams});
@@ -210,9 +231,9 @@ std::vector<std::uint8_t> ClientSession::Start(const sim::Map& map)
     rules.scoreLimit = m_welcome.scoreLimit;
     rules.timeLimit = m_welcome.timeLimit;
     rules.modeScript = false; // the server runs the rules; this World only predicts
-    m_world = std::make_unique<sim::World>(m_defs, map, rules);
+    m_world = std::make_unique<sim::World>(GetDefs(), map, rules);
     m_state = State::JOINING;
-    return net::Encode(net::Ready{});
+    return net::Encode(net::Ready{waitToSpawn});
 }
 
 const WorldSnapshot* ClientSession::FindSnapshot(std::uint32_t tick) const
@@ -240,7 +261,7 @@ void ClientSession::HandleSnapshot(std::span<const std::uint8_t> bytes)
         return;
     }
     const WorldSnapshot* baseline = header->baselineTick ? FindSnapshot(header->baselineTick) : nullptr;
-    auto snapshot = DecodeSnapshot(bytes, baseline, m_defs);
+    auto snapshot = DecodeSnapshot(bytes, baseline, GetDefs());
     if (!snapshot)
     {
         ++m_snapshotsDropped;

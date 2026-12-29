@@ -1591,6 +1591,50 @@ Linux tarball; servers stay on Docker (`docs/OPERATIONS.md`).
    archives, and the library readers). *Open:* the repository has no
    LICENSE for TankGame itself (see docs/RELEASE.md).
 
+**Phase 12 — Script functions**
+
+*Why:* most of the size of the shipped mode graphs is logic built more than
+once: 46 of team deathmatch's 64 nodes work out who leads, twice. A function
+is a graph with typed inputs and outputs, built once and used as one node.
+
+*Rules:*
+- **Kinds**: an action function has exec pins and does things; a pure one only
+  works out values.
+- **Calls copy the function in** at compile time, so the VM hardly changes.
+  Inputs are read once, when the function is called; locals start over with
+  each call. An early return works inside a loop, and a chain that ends
+  without a return carries on in the caller with the outputs at zero or none.
+- **Refused**: functions that call themselves, events and hook answers inside
+  a function, gates and do-once nodes inside one (it is unclear whether calls
+  should share their state), and wildcard pins in a signature.
+  `flow.delay` is allowed in action functions.
+
+*Milestones:*
+1. ✅ **Format and checker**: `functions` in the script file, call nodes with
+   pins from the signature, bodies checked like any graph, problems naming the
+   function; `scriptc` lists and draws functions.
+2. ✅ **Compiler and VM**: calls copied in (ids `call/node`), with caps on the
+   total nodes, links and values; instructions for copying a value, calling
+   and returning, which drops the loops and sequences the function was in.
+   Tests: nested calls, early returns, delays, locals, hooks, budgets, size
+   limits, damaged files.
+3. ✅ **Stock modes**: the leader logic of `ffa` (`tank_leader`), `tdm` and
+   `ctf` (`team_leader`, since shared: see 5) is a function, giving who
+   leads (nobody, if the lead is shared) and the score. The scripts' own
+   graphs went from 65, 64 and 111 nodes to 26, 29 and 76. Every match test
+   passes unchanged, and old and new took the same actions in 100,000 random
+   situations a mode. The script's part of a tick costs no more than before.
+4. ✅ **Editor and debugger**: open a function from its call, edit its inputs,
+   outputs and locals, turn selected nodes into a function; breakpoints work
+   in every call, and traces and pauses say which call is running (editor
+   and server must match).
+5. ✅ **Shared function files** (`data/scripts/functions/`), imported by name and
+   using only their own inputs and locals. `tdm` and `ctf` import
+   `team_leader`. Function files import nothing themselves, and all names a
+   script sees must differ. The editor opens, imports and makes them; a
+   breakpoint in one stops whichever script calls it (debug protocol 3);
+   `--watch-maps` reloads a room when one is saved.
+
 ### First milestone (decided): Desktop MVP
 Phases 0, 1, 2 and 4, with a subset: 3 chassis, about 4 weapons, about 3 accessories, and one hand-written JSON map. Desktop only, ENet only. ✅ done on Windows and Linux (WSL2 Ubuntu 24.04: builds warning-free with GCC 13, all tests pass, server and client run). Beyond Phases 0, 1, 2 and 4 it includes the three MVP game modes (free-for-all, team deathmatch, capture the flag with flags, team spawns, score and time limits, intermission and restart, a scoreboard and match bar), bots that play the objective, the `twin_bases` capture-the-flag map, and basic positional sound effects (synthesized placeholders on an SDL3 audio stream).
 

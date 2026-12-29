@@ -1,0 +1,103 @@
+<rml>
+<head>
+    <title>Settings</title>
+    <link type="text/rcss" href="base.rcss"/>
+    <style>
+        body { background-color: #05090cb0; }
+        #window {
+            position: absolute; left: 50%; top: 50%; width: 680dp; height: 580dp;
+            margin-left: -340dp; margin-top: -290dp; display: flex; flex-direction: column;
+        }
+        #tabs { margin: 10dp 0 12dp 0; }
+        #tabs .btn { margin: 0 8dp 0 0; }
+        .page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+        .row { display: flex; align-items: center; height: 34dp; font-size: 15dp; }
+        .row .name { flex: 1; color: #c5d2dc; }
+        .row .value { width: 90dp; text-align: center; }
+        .row .btn { margin: 0; padding: 0 12dp; height: 26dp; line-height: 26dp; font-size: 14dp; }
+        .row .btn.step { width: 38dp; padding: 0; }
+        .row .btn.switch { width: 142dp; }
+        .row .btn.effect { margin-left: 6dp; padding: 0; width: 66dp; font-size: 13dp; color: #6b757e; }
+        .row .btn.on { color: #e8eef2; background-color: #2f5f8f; }
+        .row .btn.on:hover { background-color: #3a70a5; }
+        .page p { font-size: 15dp; line-height: 21dp; margin-bottom: 10dp; color: #c5d2dc; }
+        .page p.dim { font-size: 13dp; color: #8b98a3; word-break: break-word; }
+        h2.section { margin: 10dp 0 4dp 0; }
+        #keys { flex: 1; min-height: 0; overflow-y: auto; }
+        #keys .row { height: 30dp; }
+        #keys .btn { width: 142dp; padding: 0; margin-left: 8dp; font-weight: normal; }
+        #keys .btn.capturing { background-color: #3a7bd5; color: #ffffff; }
+        #footer { display: flex; align-items: center; margin-top: 12dp; }
+        #footer .note { flex: 1; font-size: 13dp; }
+        scrollbarvertical { width: 8dp; margin-left: 6dp; }
+        scrollbarvertical slidertrack { background-color: #0f161c; border-radius: 4dp; }
+        scrollbarvertical sliderbar { background-color: #3a4c5a; border-radius: 4dp; min-height: 24dp; }
+        scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { width: 0; height: 0; }
+    </style>
+</head>
+<body data-model="settings">
+<div id="window" class="panel">
+    <h1>Settings</h1>
+    <div id="tabs">
+        <div class="btn" data-class-primary="page == 'controls'" data-event-click="show('controls')">Controls</div><div
+             class="btn" data-class-primary="page == 'video'" data-event-click="show('video')">Video</div><div
+             class="btn" data-class-primary="page == 'sound'" data-event-click="show('sound')">Sound</div><div
+             class="btn" data-class-primary="page == 'help'" data-event-click="show('help')">Help</div>
+    </div>
+    <div class="page" data-if="page == 'controls'">
+        <div class="row"><div class="name">Mouse sensitivity</div><div class="btn step" data-event-click="less('sensitivity')">-</div><div
+             class="value">{{ sensitivity }}</div><div class="btn step" data-event-click="more('sensitivity')">+</div></div>
+        <div class="row"><div class="name">Invert mouse up and down</div><div class="btn switch" data-class-on="invert_y"
+             data-event-click="more('invert')">{{ invert_y ? 'On' : 'Off' }}</div></div>
+        <h2 class="section">Keys and buttons</h2>
+        <div id="keys">
+            <div data-for="k : keys" class="row">
+                <div class="name">{{ k.name }}</div>
+                <div class="btn" data-class-capturing="capturing == k.first" data-event-click="capture(k.first)">{{ capturing == k.first ? 'Press a key...' : k.key1 }}</div>
+                <div class="btn" data-class-capturing="capturing == k.second" data-event-click="capture(k.second)">{{ capturing == k.second ? 'Press a key...' : k.key2 }}</div>
+            </div>
+        </div>
+    </div>
+    <div class="page" data-if="page == 'video'">
+        <div class="row"><div class="name">Full screen</div><div class="btn switch" data-class-on="fullscreen"
+             data-event-click="more('fullscreen')">{{ fullscreen ? 'On' : 'Off' }}</div></div>
+        <div class="row"><div class="name">Vertical sync</div><div class="btn switch" data-class-on="vsync"
+             data-class-disabled="!vsync_choice" data-event-click="more('vsync')">{{ vsync ? 'On' : 'Off' }}</div></div>
+        <div class="row"><div class="name">Field of view (up and down)</div><div class="btn step" data-event-click="less('fov')">-</div><div
+             class="value">{{ fov }}</div><div class="btn step" data-event-click="more('fov')">+</div></div>
+        <div class="row"><div class="name">Graphics quality</div><div class="btn switch" data-event-click="graphics()">{{ graphics }}</div></div>
+        <div class="row"><div class="name">Effects</div><div
+             class="btn effect" data-class-on="fx_bloom" data-event-click="effect('bloom')">Bloom</div><div
+             class="btn effect" data-class-on="fx_fxaa" data-event-click="effect('fxaa')">FXAA</div><div
+             class="btn effect" data-class-on="fx_ssao" data-event-click="effect('ssao')">SSAO</div><div
+             class="btn effect" data-class-on="fx_lights" data-event-click="effect('lights')">Lights</div><div
+             class="btn effect" data-class-on="fx_decals" data-event-click="effect('decals')">Decals</div></div>
+    </div>
+    <div class="page" data-if="page == 'sound'">
+        <div class="row"><div class="name">Volume</div><div class="btn step" data-event-click="quieter('master')">-</div><div
+             class="value">{{ vol_master }}%</div><div class="btn step" data-event-click="louder('master')">+</div></div>
+        <div class="row"><div class="name">Effects</div><div class="btn step" data-event-click="quieter('effects')">-</div><div
+             class="value">{{ vol_effects }}%</div><div class="btn step" data-event-click="louder('effects')">+</div></div>
+        <div class="row"><div class="name">Engines</div><div class="btn step" data-event-click="quieter('engines')">-</div><div
+             class="value">{{ vol_engines }}%</div><div class="btn step" data-event-click="louder('engines')">+</div></div>
+        <div class="row"><div class="name">Interface</div><div class="btn step" data-event-click="quieter('interface')">-</div><div
+             class="value">{{ vol_interface }}%</div><div class="btn step" data-event-click="louder('interface')">+</div></div>
+    </div>
+    <div class="page" data-if="page == 'help'">
+        <h2 class="section">If something goes wrong</h2>
+        <p>The game writes down what it does in a log file, and a report if it crashes. They stay on this
+           computer: nothing is sent unless you send it.</p>
+        <p>To report a problem, open the folder and send the newest files whose names start with "client"
+           (.log, .crash.txt and .dmp). They can include your player name, the servers you joined and your
+           computer's user name.</p>
+        <p class="dim">{{ log_file }}</p>
+        <div class="row"><div class="btn" data-event-click="logs()">Open the folder</div></div>
+    </div>
+    <div id="footer">
+        <div class="note dim">{{ capturing >= 0 ? 'Esc keeps the old key, Backspace clears it.' : note }}</div>
+        <div class="btn" data-if="page == 'controls'" data-event-click="reset()">Reset controls</div>
+        <div class="btn primary" data-event-click="close()">Done</div>
+    </div>
+</div>
+</body>
+</rml>

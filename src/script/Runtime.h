@@ -67,6 +67,7 @@ struct NodeVisit
     std::uint64_t run = 0;                    // which run (kept across delays and pauses)
     std::size_t depth = 0;                    // sequences and loops it is inside
     bool canPause = false;
+    bool returned = false; // back at a function call whose function has run
 };
 
 class Debugger

@@ -5,6 +5,8 @@
 // was loaded plus the edits. Every edit is a list of changes at JSON pointers;
 // each one is recorded so it can be undone and redone.
 
+#include "script/Graph.h"
+
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
@@ -85,6 +87,15 @@ public:
     {
         m_path = std::move(path);
     }
+    // For a script: where the function files it imports are read from (its copies keep it).
+    void SetImportLoader(script::ImportLoader loader)
+    {
+        m_imports = std::move(loader);
+    }
+    [[nodiscard]] const script::ImportLoader& GetImportLoader() const
+    {
+        return m_imports;
+    }
 
     // Makes edits, in order, as one undoable step called `label`. Edits that
     // change nothing are dropped. Returns false, changing nothing, if nothing
@@ -164,6 +175,7 @@ private:
 
     DocJson m_json;
     std::filesystem::path m_path;
+    script::ImportLoader m_imports;
     std::vector<Step> m_undo;
     std::vector<Step> m_redo;
     std::uint64_t m_position = 0; // which edit state the document is in

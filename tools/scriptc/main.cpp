@@ -67,8 +67,9 @@ void Report(const std::string& arg, const script::CheckResult& r)
     }
 }
 
-std::optional<script::CheckResult> Load(const std::string& arg, const script::CheckOptions& options = {})
+std::optional<script::CheckResult> Load(const std::string& arg, script::CheckOptions options = {})
 {
+    options.imports = script::ImportsFrom(DataDir());
     const auto path = Resolve(arg);
     if (!path)
     {
@@ -167,8 +168,17 @@ int main(int argc, char** argv)
             Report(arg, *r);
             if (r->Ok())
             {
+                std::size_t nodes = r->graph.nodes.size(), links = r->graph.links.size();
+                if (r->graph.library)
+                { // a function file: its functions'
+                    for (const auto& f : r->graph.functions)
+                    {
+                        nodes += f->body.nodes.size();
+                        links += f->body.links.size();
+                    }
+                }
                 std::printf("ok: %s (\"%s\", %zu nodes, %zu links, %zu warnings)\n", arg.c_str(), r->graph.name.c_str(),
-                            r->graph.nodes.size(), r->graph.links.size(), r->Warnings());
+                            nodes, links, r->Warnings());
             }
             else
             {

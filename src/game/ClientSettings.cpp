@@ -3,9 +3,58 @@
 #include "core/Json.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 
 namespace tg::game
 {
+
+namespace
+{
+
+// {"forward": [26, 82], ...}: the numbers of Controls.h, 0 for no key. The
+// file's keys go first; an action it doesn't name (or not properly) then gets
+// its usual keys, but never one the player has put on something else.
+Controls ReadControls(const Json& json)
+{
+    Controls controls = Controls::None();
+    std::array<bool, CONTROL_ACTIONS> read{};
+    for (const ControlInfo& c : ControlList())
+    {
+        const auto it = json.find(std::string(c.id));
+        if (it == json.end() || !it->is_array() || it->size() > KEYS_PER_ACTION ||
+            !std::all_of(it->begin(), it->end(),
+                         [](const Json& key)
+                         {
+                             return key.is_number_integer();
+                         }))
+        {
+            continue;
+        }
+        read[static_cast<std::size_t>(c.action)] = true;
+        for (std::size_t slot = 0; slot < it->size(); ++slot)
+        {
+            const auto key = (*it)[slot].get<std::int64_t>();
+            if (key > 0 && key <= MOUSE_INPUT + MAX_MOUSE_BUTTON && !controls.ActionFor(static_cast<int>(key)))
+            {
+                controls.Bind(c.action, slot, static_cast<int>(key));
+            }
+        }
+    }
+    for (const ControlInfo& c : ControlList())
+    {
+        for (std::size_t slot = 0; slot < KEYS_PER_ACTION && !read[static_cast<std::size_t>(c.action)]; ++slot)
+        {
+            if (!controls.ActionFor(c.defaults[slot]))
+            {
+                controls.Bind(c.action, slot, c.defaults[slot]);
+            }
+        }
+    }
+    return controls;
+}
+
+} // namespace
 
 ClientSettings LoadClientSettings(const std::filesystem::path& file, std::string* error)
 {
@@ -31,6 +80,19 @@ ClientSettings LoadClientSettings(const std::filesystem::path& file, std::string
     get("reticleDistance", s.reticleDistance);
     get("offlineMap", s.offlineMap);
     get("offlineMode", s.offlineMode);
+    get("botMap", s.botMap);
+    get("botMode", s.botMode);
+    get("botSkill", s.botSkill);
+    get("botCount", s.botCount);
+    s.botCount = std::clamp(s.botCount, 1, MAX_BOTS);
+    if (s.botMode != "ffa" && s.botMode != "tdm" && s.botMode != "ctf")
+    {
+        s.botMode = ClientSettings{}.botMode;
+    }
+    if (s.botSkill != "easy" && s.botSkill != "normal" && s.botSkill != "hard")
+    {
+        s.botSkill = ClientSettings{}.botSkill;
+    }
     get("blockedNames", s.blockedNames);
     get("hideFiltered", s.hideFiltered);
     get("knownServers", s.knownServers);
@@ -43,6 +105,19 @@ ClientSettings LoadClientSettings(const std::filesystem::path& file, std::string
     for (float* v : {&s.masterVolume, &s.effectsVolume, &s.enginesVolume, &s.interfaceVolume})
     {
         *v = std::clamp(*v, 0.0f, 1.0f);
+    }
+    get("mouseSensitivity", s.mouseSensitivity);
+    get("invertMouse", s.invertMouse);
+    get("fullscreen", s.fullscreen);
+    get("vsync", s.vsync);
+    get("crashSeen", s.crashSeen);
+    get("controlsLearned", s.controlsLearned);
+    get("fieldOfView", s.fieldOfView);
+    s.mouseSensitivity = std::clamp(s.mouseSensitivity, MIN_MOUSE_SENSITIVITY, MAX_MOUSE_SENSITIVITY);
+    s.fieldOfView = std::clamp(s.fieldOfView, MIN_FIELD_OF_VIEW, MAX_FIELD_OF_VIEW);
+    if (const auto it = json->find("controls"); it != json->end() && it->is_object())
+    {
+        s.controls = ReadControls(*it);
     }
     if (s.graphicsQuality != "low" && s.graphicsQuality != "medium" && s.graphicsQuality != "high")
     {
@@ -93,6 +168,18 @@ bool SaveClientSettings(const std::filesystem::path& file, const ClientSettings&
     json["effectsVolume"] = s.effectsVolume;
     json["enginesVolume"] = s.enginesVolume;
     json["interfaceVolume"] = s.interfaceVolume;
+    json["mouseSensitivity"] = s.mouseSensitivity;
+    json["invertMouse"] = s.invertMouse;
+    json["fullscreen"] = s.fullscreen;
+    json["vsync"] = s.vsync;
+    json["crashSeen"] = s.crashSeen;
+    json["controlsLearned"] = s.controlsLearned;
+    json["fieldOfView"] = s.fieldOfView;
+    json["controls"] = Json::object();
+    for (const ControlInfo& c : ControlList())
+    {
+        json["controls"][std::string(c.id)] = s.controls.Keys(c.action);
+    }
     json["effects"] = Json::object();
     for (const auto& [name, on] : s.effectOverrides)
     {
@@ -101,6 +188,10 @@ bool SaveClientSettings(const std::filesystem::path& file, const ClientSettings&
     json["reticleDistance"] = s.reticleDistance;
     json["offlineMap"] = s.offlineMap;
     json["offlineMode"] = s.offlineMode;
+    json["botMap"] = s.botMap;
+    json["botMode"] = s.botMode;
+    json["botSkill"] = s.botSkill;
+    json["botCount"] = s.botCount;
     return SaveJsonFile(file, json);
 }
 

@@ -108,6 +108,34 @@ private:
     {
         std::string name;            // "maps/gatehouse", or the file's name
         std::string showNode;        // to centre on once laid out (the debugger opened it there)
+        std::string showFunction;    // ... in this function's graph
+        // Which graph is shown: the script's own (empty), or a function's. Its
+        // place in the file finds it again when an undo renames it.
+        std::string function;
+        std::size_t functionIndex = 0;
+        std::vector<std::string> functionNames; // as of the last check, in the file's order
+        std::map<std::string, std::pair<glm::vec2, float>> views; // pan and zoom of the graphs left
+        edit::GraphDecls decls;                                   // node types, functions' included
+        std::string debugCall; // in a function: the call whose trace is shown, or empty: every call
+        // A function file: the scripts that import it, as of opening it. A script:
+        // what to go back to from a function file opened from it, innermost last.
+        std::vector<std::string> importers;
+        struct Return
+        {
+            std::filesystem::path file;
+            std::string name, function;
+        };
+        std::vector<Return> back;
+        std::vector<std::string> functionFiles; // those there are, listed when the picker opens
+        // What FunctionNodes last made, and of what.
+        std::vector<std::string> offered;
+        std::uint64_t offeredRevision = ~0ull;
+        std::string offeredFunction;
+        // The popup that makes a function.
+        bool openFunctionPopup = false;
+        bool functionPure = false;
+        char functionName[65] = {};
+        std::string functionError;
         script::CheckResult checked; // as the game would load it, at checkedRevision
         std::uint64_t checkedRevision = ~0ull;
         std::map<std::string, std::pair<glm::vec2, glm::vec2>> boxes; // node id -> (position, size)
@@ -322,12 +350,54 @@ private:
     void SelectAll();      // Ctrl+A and Edit > Select all, in whichever mode is open
     [[nodiscard]] std::optional<std::size_t> PrimaryModelCollider() const;
 
+    // Script functions in the graph editor (EditorFunctions.cpp).
+    struct ShownRun // a node's runs, over the calls shown
+    {
+        std::uint64_t count = 0;
+        double lastSeen = 0.0;
+        const ScriptDebugClient::NodeRun* latest = nullptr;
+    };
+    [[nodiscard]] edit::GraphRef Shown() const; // the graph that is open
+    [[nodiscard]] const script::Graph& ShownChecked() const;
+    [[nodiscard]] const script::NodeDecl* GraphDecl(const edit::DocJson& node) const;
+    [[nodiscard]] edit::DocJson GraphVariables() const;
+    [[nodiscard]] const std::vector<std::string>& FunctionNodes();
+    [[nodiscard]] bool CanPlace(const script::NodeDecl& decl) const;
+    void SetGraphFunction(const std::string& name); // "" opens the script's own graph; an imported one its file
+    void FollowGraphFunction();
+    void ShowGraphChange(const edit::DocJson& before);
+    void ShowGraphNode(const std::string& function, const std::string& node);
+    bool ApplyFunctionEdit(const std::string& label, const edit::GraphEdits& edits, std::uint64_t token = 0);
+    void RenameGraphFunction(const std::string& name, const std::string& newName);
+    void DeleteGraphFunction(const std::string& name);
+    std::string MakeFunction(const std::string& name, bool pure);
+    std::string MakeFunctionOf(const std::vector<std::string>& nodes, const std::string& name);
+    void OpenFunctionPopup();
+    void DrawFunctionPopup();
+    void DrawFunctionToolbar();
+    // Shared functions: function files (data/scripts/functions/) and what imports them.
+    [[nodiscard]] bool InFunctionFile() const;
+    [[nodiscard]] script::ImportLoader FunctionFileLoader();
+    [[nodiscard]] std::vector<std::string> ScriptFiles(bool functions) const; // names, sorted
+    bool OpenImport(const std::string& import, const std::string& function, const std::string& node = {});
+    void BackFromImport();
+    void ShareGraphFunction(const std::string& name);
+    void InspectImports();
+    void NewFunctionFile();
+    [[nodiscard]] const char* OwnGraphName() const;
+    void DrawFunctionList(const char* filter);
+    void InspectFunction();
+    void InspectGraphVariables();
+    [[nodiscard]] std::string GraphBreakpoint(const std::string& node) const;
+    [[nodiscard]] std::map<std::string, ShownRun> ShownTrace() const;
+    [[nodiscard]] bool StoppedAt(const std::string& node) const;
+    void DrawDebugCalls(const ScriptDebugClient::Script& script);
     // The node-graph editor (EditorGraph.cpp).
     [[nodiscard]] bool InGraph() const
     {
         return m_graphView.has_value();
     }
-    void OpenScript(const std::filesystem::path& file, const std::string& name);
+    bool OpenScript(const std::filesystem::path& file, const std::string& name); // false: it didn't
     void NewScript();
     [[nodiscard]] static bool IsScriptJson(const edit::DocJson& json);
     void RefreshGraph();
@@ -386,7 +456,7 @@ private:
     [[nodiscard]] std::string GraphDebugKey() const;
     void ToggleGraphBreakpoints();
     void ShowDebugStop();
-    void OpenDebugScript(const ScriptDebugClient::Script& script, const std::string& node);
+    void OpenDebugScript(const ScriptDebugClient::Script& script, const ScriptDebugClient::Place& at);
     void DrawMakePrefabPopup();
     void InspectMap();
     void InspectEntity(std::size_t index);
@@ -415,6 +485,12 @@ private:
     std::vector<edit::Problem> m_problems;
     std::uint64_t m_checkedRevision = ~0ull;
     std::map<std::string, CachedPrefab> m_prefabCache;
+    struct CachedFunctions
+    {
+        std::filesystem::file_time_type time;
+        std::shared_ptr<const Json> json;
+    };
+    std::map<std::string, CachedFunctions> m_functionFiles; // function files scripts import, by name
     std::map<std::string, CachedColliders> m_colliderCache;
     std::map<std::string, render::Model> m_models;
     std::map<std::string, render::Model> m_kitModels;

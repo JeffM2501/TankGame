@@ -14,6 +14,7 @@
 #include "net/Messages.h"
 #include "sim/Defs.h"
 #include "sim/Map.h"
+#include "sim/WeaponOverrides.h"
 #include "sim/World.h"
 
 #include <algorithm>
@@ -97,6 +98,13 @@ public:
     {
         return m_welcome;
     }
+    // The rules of the room we are in: the client's Defs, with the weapon
+    // values the room's Welcome changes. The reference stays good while the
+    // session lives, but what it holds changes with the room.
+    [[nodiscard]] const sim::Defs& GetDefs() const
+    {
+        return m_ownDefs ? m_roomDefs : m_defs;
+    }
     [[nodiscard]] const std::string& RejectReason() const
     {
         return m_rejectReason;
@@ -106,7 +114,7 @@ public:
     // game/Content.h), checks the content hash, then starts with the map.
     // Returns the Ready packet to send (reliably); play begins when the
     // server answers with our tank.
-    [[nodiscard]] std::vector<std::uint8_t> Start(const sim::Map& map);
+    [[nodiscard]] std::vector<std::uint8_t> Start(const sim::Map& map, bool waitToSpawn = false);
 
     // Asks the server for a new build (send reliably). The answer arrives
     // through TakeLoadoutResult().
@@ -197,7 +205,11 @@ private:
     [[nodiscard]] const WorldSnapshot* FindSnapshot(std::uint32_t tick) const;
     [[nodiscard]] double RenderTick() const;
 
+    bool ApplyRoomWeapons(); // m_welcome's, into m_roomDefs; false if they don't fit
+
     const sim::Defs& m_defs;
+    sim::Defs m_roomDefs;   // m_defs with the room's weapon values...
+    bool m_ownDefs = false; // ...if it changes any
     net::Hello m_hello;
     State m_state = State::CONNECTING;
     net::Welcome m_welcome;

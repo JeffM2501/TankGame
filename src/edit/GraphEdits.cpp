@@ -40,30 +40,22 @@ GraphEdits Done(std::vector<DocEdit> edits, const char* nothing = "nothing to ch
     return out;
 }
 
-const script::NodeDecl* DeclOf(const DocJson& node)
-{
-    return node.is_object() && node.contains("type") && node["type"].is_string()
-               ? script::FindNode(node["type"].get<std::string>())
-               : nullptr;
-}
-
 std::string IdOf(const DocJson& node)
 {
     return node.is_object() && node.contains("id") && node["id"].is_string() ? node["id"].get<std::string>()
                                                                              : std::string();
 }
 
-std::string EndOf(const DocJson& link, const char* key)
+std::string TextAt(const DocJson& j, const char* key)
 {
-    return link.is_object() && link.contains(key) && link[key].is_string() ? link[key].get<std::string>()
-                                                                           : std::string();
+    return j.is_object() && j.contains(key) && j[key].is_string() ? j[key].get<std::string>() : std::string();
 }
 
 bool Touches(const DocJson& link, const std::string& node)
 {
     for (const char* key : {"from", "to"})
     {
-        const auto pin = ParseGraphPin(EndOf(link, key));
+        const auto pin = ParseGraphPin(TextAt(link, key));
         if (pin && pin->node == node)
         {
             return true;
@@ -91,27 +83,182 @@ std::set<std::string> ErrorsOf(const script::CheckResult& r)
 }
 
 // Removing array elements by index, highest first, so the others keep theirs.
-void RemoveIndices(std::vector<DocEdit>& edits, const char* array, std::vector<std::size_t> indices)
+void RemoveIndices(std::vector<DocEdit>& edits, const GraphRef& graph, const char* array,
+                   std::vector<std::size_t> indices)
 {
     std::sort(indices.rbegin(), indices.rend());
     indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
     for (const std::size_t i : indices)
     {
-        edits.push_back(DocEdit::Remove(DocPointer(std::string("/") + array + "/" + std::to_string(i))));
+        edits.push_back(DocEdit::Remove(DocPointer(graph.Path() + "/" + array + "/" + std::to_string(i))));
     }
 }
 
-void AppendTo(std::vector<DocEdit>& edits, const MapDocument& doc, const char* array, DocJson value)
+void AppendTo(std::vector<DocEdit>& edits, const GraphRef& graph, const char* array, DocJson value)
 {
-    if (!doc.GetJson().contains(array) || !doc.GetJson()[array].is_array())
+    const std::string path = graph.Path() + "/" + array;
+    if (!graph.Json().contains(array) || !graph.Json()[array].is_array())
     {
-        edits.push_back(DocEdit::Set(DocPointer(std::string("/") + array), DocJson::array({std::move(value)})));
+        edits.push_back(DocEdit::Set(DocPointer(path), DocJson::array({std::move(value)})));
         return;
     }
-    edits.push_back(DocEdit::Insert(DocPointer(std::string("/") + array + "/-"), std::move(value)));
+    edits.push_back(DocEdit::Insert(DocPointer(path + "/-"), std::move(value)));
+}
+
+// How many nodes or links the whole file has: its limits count functions too.
+std::size_t CountAll(const MapDocument& doc, const char* array)
+{
+    std::size_t total = 0;
+    const auto count = [&](const DocJson& j)
+    {
+        total += j.is_object() && j.contains(array) && j[array].is_array() ? j[array].size() : 0;
+    };
+    count(doc.GetJson());
+    if (doc.GetJson().contains("functions"))
+    {
+        for (const DocJson& f : doc.GetJson()["functions"])
+        {
+            count(f);
+        }
+    }
+    return total;
+}
+
+// Whether a function calls another, directly or through others (or is it).
+bool Reaches(const MapDocument& doc, const std::string& from, const std::string& to)
+{
+    std::set<std::string> seen{from};
+    std::vector<std::string> todo{from};
+    while (!todo.empty())
+    {
+        const std::string at = todo.back();
+        todo.pop_back();
+        if (at == to)
+        {
+            return true;
+        }
+        for (const DocJson& n : GraphNodes(GraphRef(doc, at)))
+        {
+            if (const std::string callee = CalledFunction(n); !callee.empty() && seen.insert(callee).second)
+            {
+                todo.push_back(callee);
+            }
+        }
+    }
+    return false;
 }
 
 } // namespace
+
+const DocJson& GraphRef::Json() const
+{
+    static const DocJson none;
+    if (function.empty())
+    {
+        return doc.GetJson();
+    }
+    const auto i = FindGraphFunction(doc, function);
+    return i ? doc.GetJson()["functions"][*i] : none;
+}
+
+std::string GraphRef::Path() const
+{
+    const auto i = function.empty() ? std::nullopt : FindGraphFunction(doc, function);
+    return i ? "/functions/" + std::to_string(*i) : std::string();
+}
+
+std::optional<std::size_t> FindGraphFunction(const MapDocument& doc, std::string_view name)
+{
+    const DocJson& j = doc.GetJson();
+    if (name.empty() || !j.is_object() || !j.contains("functions") || !j["functions"].is_array())
+    {
+        return std::nullopt;
+    }
+    for (std::size_t i = 0; i < j["functions"].size(); ++i)
+    {
+        const DocJson& f = j["functions"][i];
+        if (TextAt(f, "name") == name)
+        {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string CalledFunction(const DocJson& node)
+{
+    return TextAt(node, "type") == "function.call" && node.contains("settings") &&
+                   node["settings"].is_object() && node["settings"].contains("function") &&
+                   node["settings"]["function"].is_string()
+               ? node["settings"]["function"].get<std::string>()
+               : std::string();
+}
+
+GraphDecls::GraphDecls(const MapDocument& doc)
+{
+    // The checker makes the declarations; it needs only the signatures.
+    const DocJson& j = doc.GetJson();
+    const bool own = j.is_object() && j.contains("functions") && j["functions"].is_array();
+    if (!own && GraphImports(j).empty())
+    {
+        return;
+    }
+    DocJson script = BlankGraph("signatures");
+    script["imports"] = GraphImports(j);
+    script["functions"] = DocJson::array();
+    for (const DocJson& f : own ? j["functions"] : EmptyArray())
+    {
+        if (!f.is_object())
+        {
+            continue;
+        }
+        DocJson s = DocJson::object();
+        for (const char* key : {"name", "description", "pure", "inputs", "outputs"})
+        {
+            if (f.contains(key))
+            {
+                s[key] = f[key];
+            }
+        }
+        s["nodes"] = s["links"] = DocJson::array();
+        script["functions"].push_back(std::move(s));
+    }
+    script::CheckOptions options;
+    options.imports = doc.GetImportLoader();
+    m_functions = script::CheckGraph(Plain(script), options).graph.functions;
+}
+
+const script::Function* GraphDecls::Find(std::string_view name) const
+{
+    for (const auto& f : m_functions)
+    {
+        if (f->name == name)
+        {
+            return f.get();
+        }
+    }
+    return nullptr;
+}
+
+const script::NodeDecl* GraphDecls::Of(const DocJson& node, const std::string& function) const
+{
+    if (!node.is_object() || !node.contains("type") || !node["type"].is_string())
+    {
+        return nullptr;
+    }
+    const std::string type = node["type"].get<std::string>();
+    if (type == "function.call")
+    {
+        const script::Function* f = Find(CalledFunction(node));
+        return f ? &f->call : nullptr;
+    }
+    if (type == "function.entry" || type == "function.return")
+    {
+        const script::Function* f = Find(function);
+        return !f ? nullptr : type == "function.entry" ? &f->entry : &f->result;
+    }
+    return script::FindNode(type);
+}
 
 std::optional<GraphPin> ParseGraphPin(std::string_view text)
 {
@@ -134,21 +281,61 @@ DocJson BlankGraph(const std::string& name)
     return j;
 }
 
-const DocJson& GraphNodes(const MapDocument& doc)
+DocJson BlankFunctionFile(const std::string& name)
 {
-    const DocJson& j = doc.GetJson();
-    return j.contains("nodes") && j["nodes"].is_array() ? j["nodes"] : EmptyArray();
+    DocJson j = DocJson::object();
+    j["format"] = script::SCRIPT_FORMAT;
+    j["library"] = true;
+    j["name"] = name;
+    j["functions"] = DocJson::array();
+    return j;
 }
 
-const DocJson& GraphLinks(const MapDocument& doc)
+bool IsFunctionFile(const DocJson& json)
 {
-    const DocJson& j = doc.GetJson();
-    return j.contains("links") && j["links"].is_array() ? j["links"] : EmptyArray();
+    return json.is_object() && json.contains("library") && json["library"] == true;
 }
 
-std::optional<std::size_t> FindGraphNode(const MapDocument& doc, std::string_view id)
+std::vector<std::string> GraphImports(const DocJson& json)
 {
-    const DocJson& nodes = GraphNodes(doc);
+    std::vector<std::string> out;
+    if (json.is_object() && json.contains("imports") && json["imports"].is_array())
+    {
+        for (const DocJson& i : json["imports"])
+        {
+            if (i.is_string())
+            {
+                out.push_back(i.get<std::string>());
+            }
+        }
+    }
+    return out;
+}
+
+namespace
+{
+
+const DocJson& ArrayOf(const GraphRef& graph, const char* key)
+{
+    const DocJson& j = graph.Json();
+    return j.is_object() && j.contains(key) && j[key].is_array() ? j[key] : EmptyArray();
+}
+
+} // namespace
+
+const DocJson& GraphNodes(const GraphRef& graph)
+{
+    return ArrayOf(graph, "nodes");
+}
+
+const DocJson& GraphLinks(const GraphRef& graph)
+{
+    return ArrayOf(graph, "links");
+}
+
+std::optional<std::size_t> FindGraphNode(const GraphRef& graph, std::string_view id)
+{
+    const DocJson& nodes = GraphNodes(graph);
     for (std::size_t i = 0; i < nodes.size(); ++i)
     {
         if (IdOf(nodes[i]) == id)
@@ -159,14 +346,24 @@ std::optional<std::size_t> FindGraphNode(const MapDocument& doc, std::string_vie
     return std::nullopt;
 }
 
-DocPointer GraphNodePath(std::size_t index)
-{
-    return DocPointer("/nodes/" + std::to_string(index));
-}
-
 script::CheckResult CheckGraphDocument(const MapDocument& doc, const script::CheckOptions& options)
 {
-    return script::CheckGraph(Plain(doc.GetJson()), options);
+    script::CheckOptions with = options;
+    if (!with.imports)
+    {
+        with.imports = doc.GetImportLoader();
+    }
+    return script::CheckGraph(Plain(doc.GetJson()), with);
+}
+
+const script::Graph* CheckedGraph(const script::CheckResult& checked, const std::string& function)
+{
+    if (function.empty())
+    {
+        return &checked.graph;
+    }
+    const int f = checked.graph.FindFunction(function);
+    return f < 0 ? nullptr : &checked.graph.functions[static_cast<std::size_t>(f)]->body;
 }
 
 bool IsValidNodeId(std::string_view id)
@@ -183,7 +380,7 @@ bool IsValidNodeId(std::string_view id)
                        });
 }
 
-std::string NewNodeId(const MapDocument& doc, std::string_view type)
+std::string NewNodeId(const GraphRef& graph, std::string_view type, const std::string& subject)
 {
     // From the node's title ("Message player" -> message_player), else the type's last part.
     std::string base;
@@ -205,6 +402,10 @@ std::string NewNodeId(const MapDocument& doc, std::string_view type)
             base.pop_back();
         }
     }
+    if (type == "function.call")
+    {
+        base = subject; // the function's name
+    }
     if (base.empty())
     {
         base = std::string(type.substr(type.rfind('.') == std::string_view::npos ? 0 : type.rfind('.') + 1));
@@ -214,7 +415,7 @@ std::string NewNodeId(const MapDocument& doc, std::string_view type)
         base = "node";
     }
     std::unordered_set<std::string> used;
-    for (const DocJson& n : GraphNodes(doc))
+    for (const DocJson& n : GraphNodes(graph))
     {
         used.insert(IdOf(n));
     }
@@ -232,12 +433,13 @@ std::string NewNodeId(const MapDocument& doc, std::string_view type)
     }
 }
 
-std::set<std::string> GraphChainOf(const MapDocument& doc, const std::string& root)
+std::set<std::string> GraphChainOf(const GraphRef& graph, const std::string& root)
 {
+    const GraphDecls types(graph.doc);
     std::unordered_map<std::string, const script::NodeDecl*> decls;
-    for (const DocJson& n : GraphNodes(doc))
+    for (const DocJson& n : GraphNodes(graph))
     {
-        decls[IdOf(n)] = DeclOf(n);
+        decls[IdOf(n)] = types.Of(n, graph.function);
     }
     std::set<std::string> chain;
     const auto rootDecl = decls.find(root);
@@ -257,9 +459,9 @@ std::set<std::string> GraphChainOf(const MapDocument& doc, const std::string& ro
         bool exec = false;
     };
     std::vector<End> ends;
-    for (const DocJson& l : GraphLinks(doc))
+    for (const DocJson& l : GraphLinks(graph))
     {
-        const auto from = ParseGraphPin(EndOf(l, "from")), to = ParseGraphPin(EndOf(l, "to"));
+        const auto from = ParseGraphPin(TextAt(l, "from")), to = ParseGraphPin(TextAt(l, "to"));
         if (!from || !to || !decls.count(from->node) || !decls.count(to->node))
         {
             continue;
@@ -315,23 +517,24 @@ std::set<std::string> GraphChainOf(const MapDocument& doc, const std::string& ro
     return chain;
 }
 
-std::set<std::string> GraphHiddenBesides(const MapDocument& doc, const std::string& root)
+std::set<std::string> GraphHiddenBesides(const GraphRef& graph, const std::string& root)
 {
-    const std::set<std::string> shown = GraphChainOf(doc, root);
+    const std::set<std::string> shown = GraphChainOf(graph, root);
     std::set<std::string> hidden;
     if (shown.empty())
     {
         return hidden;
     }
-    for (const DocJson& n : GraphNodes(doc))
+    const GraphDecls types(graph.doc);
+    for (const DocJson& n : GraphNodes(graph))
     {
-        const script::NodeDecl* d = DeclOf(n);
+        const script::NodeDecl* d = types.Of(n, graph.function);
         const std::string id = IdOf(n);
         if (id == root || !d || (d->kind != script::NodeKind::EVENT && d->kind != script::NodeKind::HOOK))
         {
             continue;
         }
-        for (const std::string& other : GraphChainOf(doc, id))
+        for (const std::string& other : GraphChainOf(graph, id))
         {
             if (!shown.count(other))
             {
@@ -356,29 +559,66 @@ std::optional<glm::vec2> PositionOf(const DocJson& j)
     return glm::vec2(j[0].get<float>(), j[1].get<float>());
 }
 
-GraphEdits AddGraphNode(const MapDocument& doc, std::string_view type, glm::vec2 position, std::string* id,
-                        const std::string& variable)
+GraphEdits AddGraphNode(const GraphRef& graph, std::string_view type, glm::vec2 position, std::string* id,
+                        const std::string& subject)
 {
-    const script::NodeDecl* decl = script::FindNode(type);
+    if (!graph.function.empty() && !FindGraphFunction(graph.doc, graph.function))
+    {
+        return Fail("no function '" + graph.function + "'");
+    }
+    if (graph.function.empty() && IsFunctionFile(graph.doc.GetJson()))
+    {
+        return Fail("a function file holds functions only: open or make one first");
+    }
+    const std::string newId = NewNodeId(graph, type, subject);
+    DocJson node = DocJson::object();
+    node["id"] = newId;
+    node["type"] = type;
+    if (type == "function.call")
+    {
+        node["settings"] = DocJson{{"function", subject}};
+    }
+    const GraphDecls types(graph.doc);
+    const script::NodeDecl* decl = types.Of(node, graph.function);
     if (!decl)
     {
-        return Fail("no node type '" + std::string(type) + "'");
+        return Fail(type == "function.call"      ? "no function '" + subject + "'"
+                    : type.starts_with("function.") ? std::string(type) + " belongs in a function"
+                                                    : "no node type '" + std::string(type) + "'");
     }
-    if (GraphNodes(doc).size() >= script::Limits{}.nodes)
+    if (!graph.function.empty())
+    {
+        const script::Function* f = types.Find(graph.function);
+        if (const auto why = script::WhyNotInFunction(*decl, subject, f->pure))
+        {
+            return Fail(*why);
+        }
+        if (type == "function.call" && Reaches(graph.doc, subject, graph.function))
+        {
+            return Fail("'" + graph.function + "' would call itself");
+        }
+        if (type == "function.entry" || (type == "function.return" && f->pure))
+        {
+            for (const DocJson& n : GraphNodes(graph))
+            {
+                if (TextAt(n, "type") == type)
+                {
+                    return Fail("the function has its " + std::string(type) + " already");
+                }
+            }
+        }
+    }
+    if (CountAll(graph.doc, "nodes") >= script::Limits{}.nodes)
     {
         return Fail("the script has as many nodes as it may");
     }
-    DocJson node = DocJson::object();
-    const std::string newId = NewNodeId(doc, type);
-    node["id"] = newId;
-    node["type"] = decl->type;
     if (decl->special == script::NodeSpecial::VARIABLE_GET || decl->special == script::NodeSpecial::VARIABLE_SET)
     {
-        node["settings"] = DocJson{{"variable", variable}};
+        node["settings"] = DocJson{{"variable", subject}};
     }
     node["position"] = PositionJson(position);
     std::vector<DocEdit> edits;
-    AppendTo(edits, doc, "nodes", std::move(node));
+    AppendTo(edits, graph, "nodes", std::move(node));
     if (id)
     {
         *id = newId;
@@ -386,17 +626,17 @@ GraphEdits AddGraphNode(const MapDocument& doc, std::string_view type, glm::vec2
     return Done(std::move(edits));
 }
 
-GraphEdits RemoveGraphNodes(const MapDocument& doc, const std::vector<std::string>& ids)
+GraphEdits RemoveGraphNodes(const GraphRef& graph, const std::vector<std::string>& ids)
 {
     std::vector<std::size_t> nodes, links;
     for (const std::string& id : ids)
     {
-        if (const auto i = FindGraphNode(doc, id))
+        if (const auto i = FindGraphNode(graph, id))
         {
             nodes.push_back(*i);
         }
     }
-    const DocJson& all = GraphLinks(doc);
+    const DocJson& all = GraphLinks(graph);
     for (std::size_t i = 0; i < all.size(); ++i)
     {
         for (const std::string& id : ids)
@@ -409,16 +649,17 @@ GraphEdits RemoveGraphNodes(const MapDocument& doc, const std::vector<std::strin
         }
     }
     std::vector<DocEdit> edits;
-    RemoveIndices(edits, "links", links);
-    RemoveIndices(edits, "nodes", nodes);
+    RemoveIndices(edits, graph, "links", links);
+    RemoveIndices(edits, graph, "nodes", nodes);
     return Done(std::move(edits), "no such nodes");
 }
 
-GraphEdits DuplicateGraphNodes(const MapDocument& doc, const std::vector<std::string>& ids, glm::vec2 by,
+GraphEdits DuplicateGraphNodes(const GraphRef& graph, const std::vector<std::string>& ids, glm::vec2 by,
                                std::vector<std::string>* copies)
 {
     // New ids, taken one after another so the copies don't share one.
-    MapDocument scratch = doc;
+    MapDocument scratchDoc = graph.doc;
+    const GraphRef scratch(scratchDoc, graph.function);
     std::unordered_map<std::string, std::string> renamed;
     std::vector<DocEdit> edits;
     for (const std::string& id : ids)
@@ -429,23 +670,28 @@ GraphEdits DuplicateGraphNodes(const MapDocument& doc, const std::vector<std::st
             continue;
         }
         DocJson node = GraphNodes(scratch)[*i];
-        const std::string copy = NewNodeId(scratch, node.value("type", std::string("node")));
+        const std::string type = node.value("type", std::string("node"));
+        if (type == "function.entry")
+        {
+            continue; // a function has one
+        }
+        const std::string copy = NewNodeId(scratch, type, CalledFunction(node));
         renamed[id] = copy;
         node["id"] = copy;
         node["position"] = PositionJson(PositionOf(node.value("position", DocJson())).value_or(glm::vec2(0.0f)) + by);
         std::vector<DocEdit> add;
         AppendTo(add, scratch, "nodes", node);
-        scratch.Apply("", add);
+        scratchDoc.Apply("", add);
         edits.insert(edits.end(), add.begin(), add.end());
         if (copies)
         {
             copies->push_back(copy);
         }
     }
-    for (const DocJson& link : GraphLinks(doc))
+    for (const DocJson& link : GraphLinks(graph))
     {
-        const auto from = ParseGraphPin(EndOf(link, "from"));
-        const auto to = ParseGraphPin(EndOf(link, "to"));
+        const auto from = ParseGraphPin(TextAt(link, "from"));
+        const auto to = ParseGraphPin(TextAt(link, "to"));
         if (!from || !to || !renamed.count(from->node) || !renamed.count(to->node))
         {
             continue;
@@ -455,28 +701,28 @@ GraphEdits DuplicateGraphNodes(const MapDocument& doc, const std::vector<std::st
         copy["to"] = renamed[to->node] + "." + to->pin;
         std::vector<DocEdit> add;
         AppendTo(add, scratch, "links", copy);
-        scratch.Apply("", add);
+        scratchDoc.Apply("", add);
         edits.insert(edits.end(), add.begin(), add.end());
     }
     return Done(std::move(edits), "no such nodes");
 }
 
-GraphEdits MoveGraphNodes(const MapDocument& doc, const std::vector<std::pair<std::string, glm::vec2>>& positions)
+GraphEdits MoveGraphNodes(const GraphRef& graph, const std::vector<std::pair<std::string, glm::vec2>>& positions)
 {
     std::vector<DocEdit> edits;
     for (const auto& [id, p] : positions)
     {
-        if (const auto i = FindGraphNode(doc, id))
+        if (const auto i = FindGraphNode(graph, id))
         {
-            edits.push_back(DocEdit::Set(DocPointer("/nodes/" + std::to_string(*i) + "/position"), PositionJson(p)));
+            edits.push_back(DocEdit::Set(DocPointer(graph.Path() + "/nodes/" + std::to_string(*i) + "/position"), PositionJson(p)));
         }
     }
     return Done(std::move(edits), "no such nodes");
 }
 
-GraphEdits RenameGraphNode(const MapDocument& doc, const std::string& id, const std::string& newId)
+GraphEdits RenameGraphNode(const GraphRef& graph, const std::string& id, const std::string& newId)
 {
-    const auto i = FindGraphNode(doc, id);
+    const auto i = FindGraphNode(graph, id);
     if (!i)
     {
         return Fail("no node '" + id + "'");
@@ -489,36 +735,37 @@ GraphEdits RenameGraphNode(const MapDocument& doc, const std::string& id, const 
     {
         return Fail("a node id is letters, digits, _ and -");
     }
-    if (FindGraphNode(doc, newId))
+    if (FindGraphNode(graph, newId))
     {
         return Fail("there is already a node '" + newId + "'");
     }
-    std::vector<DocEdit> edits{DocEdit::Set(DocPointer("/nodes/" + std::to_string(*i) + "/id"), newId)};
-    const DocJson& links = GraphLinks(doc);
+    std::vector<DocEdit> edits{DocEdit::Set(DocPointer(graph.Path() + "/nodes/" + std::to_string(*i) + "/id"), newId)};
+    const DocJson& links = GraphLinks(graph);
     for (std::size_t l = 0; l < links.size(); ++l)
     {
         for (const char* key : {"from", "to"})
         {
-            if (const auto pin = ParseGraphPin(EndOf(links[l], key)); pin && pin->node == id)
+            if (const auto pin = ParseGraphPin(TextAt(links[l], key)); pin && pin->node == id)
             {
                 edits.push_back(
-                    DocEdit::Set(DocPointer("/links/" + std::to_string(l) + "/" + key), newId + "." + pin->pin));
+                    DocEdit::Set(DocPointer(graph.Path() + "/links/" + std::to_string(l) + "/" + key), newId + "." + pin->pin));
             }
         }
     }
     return Done(std::move(edits));
 }
 
-GraphEdits SetGraphLiteral(const MapDocument& doc, const std::string& node, const std::string& pin,
+GraphEdits SetGraphLiteral(const GraphRef& graph, const std::string& node, const std::string& pin,
                            const DocJson& value)
 {
-    const auto i = FindGraphNode(doc, node);
+    const auto i = FindGraphNode(graph, node);
     if (!i)
     {
         return Fail("no node '" + node + "'");
     }
-    const DocJson& n = GraphNodes(doc)[*i];
-    const script::NodeDecl* decl = DeclOf(n);
+    const DocJson& n = GraphNodes(graph)[*i];
+    const GraphDecls types(graph.doc);
+    const script::NodeDecl* decl = types.Of(n, graph.function);
     if (!decl)
     {
         return Fail("node '" + node + "' has an unknown type");
@@ -529,7 +776,7 @@ GraphEdits SetGraphLiteral(const MapDocument& doc, const std::string& node, cons
         return Fail(decl->type + " has no input '" + pin + "'");
     }
     const script::PinDecl& pd = decl->inputs[static_cast<std::size_t>(p)];
-    const std::string base = "/nodes/" + std::to_string(*i) + "/inputs";
+    const std::string base = graph.Path() + "/nodes/" + std::to_string(*i) + "/inputs";
     const bool has = n.contains("inputs") && n["inputs"].is_object() && n["inputs"].contains(pin);
     if (value.is_null())
     {
@@ -557,15 +804,15 @@ GraphEdits SetGraphLiteral(const MapDocument& doc, const std::string& node, cons
     return Done({DocEdit::Set(DocPointer(base + "/" + pin), value)});
 }
 
-GraphEdits SetGraphNodeVariable(const MapDocument& doc, const std::string& node, const std::string& variable)
+GraphEdits SetGraphNodeVariable(const GraphRef& graph, const std::string& node, const std::string& variable)
 {
-    const auto i = FindGraphNode(doc, node);
+    const auto i = FindGraphNode(graph, node);
     if (!i)
     {
         return Fail("no node '" + node + "'");
     }
-    const std::string path = "/nodes/" + std::to_string(*i) + "/settings";
-    const DocJson& n = GraphNodes(doc)[*i];
+    const std::string path = graph.Path() + "/nodes/" + std::to_string(*i) + "/settings";
+    const DocJson& n = GraphNodes(graph)[*i];
     if (!n.contains("settings") || !n["settings"].is_object())
     {
         return Done({DocEdit::Set(DocPointer(path), DocJson{{"variable", variable}})});
@@ -573,17 +820,18 @@ GraphEdits SetGraphNodeVariable(const MapDocument& doc, const std::string& node,
     return Done({DocEdit::Set(DocPointer(path + "/variable"), variable)});
 }
 
-GraphEdits LinkGraphPins(const MapDocument& doc, const GraphPin& a, const GraphPin& b,
+GraphEdits LinkGraphPins(const GraphRef& graph, const GraphPin& a, const GraphPin& b,
                          const script::CheckOptions& options)
 {
-    const auto na = FindGraphNode(doc, a.node);
-    const auto nb = FindGraphNode(doc, b.node);
+    const auto na = FindGraphNode(graph, a.node);
+    const auto nb = FindGraphNode(graph, b.node);
     if (!na || !nb)
     {
         return Fail("no such node");
     }
-    const script::NodeDecl* da = DeclOf(GraphNodes(doc)[*na]);
-    const script::NodeDecl* db = DeclOf(GraphNodes(doc)[*nb]);
+    const GraphDecls types(graph.doc);
+    const script::NodeDecl* da = types.Of(GraphNodes(graph)[*na], graph.function);
+    const script::NodeDecl* db = types.Of(GraphNodes(graph)[*nb], graph.function);
     if (!da || !db)
     {
         return Fail("a node of an unknown type can't be linked");
@@ -621,10 +869,10 @@ GraphEdits LinkGraphPins(const MapDocument& doc, const GraphPin& a, const GraphP
 
     // What it replaces: the link into a data input, the link out of an exec output.
     std::vector<std::size_t> replaced;
-    const DocJson& links = GraphLinks(doc);
+    const DocJson& links = GraphLinks(graph);
     for (std::size_t i = 0; i < links.size(); ++i)
     {
-        const std::string lf = EndOf(links[i], "from"), lt = EndOf(links[i], "to");
+        const std::string lf = TextAt(links[i], "from"), lt = TextAt(links[i], "to");
         if (lf == from.Text() && lt == to.Text())
         {
             return Fail("they are linked already");
@@ -634,22 +882,22 @@ GraphEdits LinkGraphPins(const MapDocument& doc, const GraphPin& a, const GraphP
             replaced.push_back(i);
         }
     }
-    if (links.size() - replaced.size() >= script::Limits{}.links)
+    if (CountAll(graph.doc, "links") - replaced.size() >= script::Limits{}.links)
     {
         return Fail("the script has as many links as it may");
     }
 
     std::vector<DocEdit> edits;
-    RemoveIndices(edits, "links", replaced);
-    AppendTo(edits, doc, "links", DocJson{{"from", from.Text()}, {"to", to.Text()}});
+    RemoveIndices(edits, graph, "links", replaced);
+    AppendTo(edits, graph, "links", DocJson{{"from", from.Text()}, {"to", to.Text()}});
 
     // The checker's verdict: no error the graph didn't already have.
-    MapDocument trial = doc;
+    MapDocument trial = graph.doc;
     if (!trial.Apply("", edits))
     {
         return Fail("the link doesn't fit the script");
     }
-    const auto before = ErrorsOf(CheckGraphDocument(doc, options));
+    const auto before = ErrorsOf(CheckGraphDocument(graph.doc, options));
     const script::CheckResult after = CheckGraphDocument(trial, options);
     for (const script::Diagnostic& d : after.diagnostics)
     {
@@ -664,47 +912,55 @@ GraphEdits LinkGraphPins(const MapDocument& doc, const GraphPin& a, const GraphP
             continue;
         }
         // A new error elsewhere still comes from this link; name it as the checker does.
-        return Fail(d.node.empty() ? d.message : d.node + (d.pin.empty() ? "" : "." + d.pin) + ": " + d.message);
+        const std::string where =
+            d.function == graph.function ? std::string() : d.function.empty() ? "the script: " : d.function + ": ";
+        return Fail(where +
+                    (d.node.empty() ? d.message : d.node + (d.pin.empty() ? "" : "." + d.pin) + ": " + d.message));
     }
     return Done(std::move(edits));
 }
 
-GraphEdits UnlinkGraph(const MapDocument& doc, const std::vector<std::size_t>& linkIndices)
+GraphEdits UnlinkGraph(const GraphRef& graph, const std::vector<std::size_t>& linkIndices)
 {
     std::vector<std::size_t> valid;
     for (const std::size_t i : linkIndices)
     {
-        if (i < GraphLinks(doc).size())
+        if (i < GraphLinks(graph).size())
         {
             valid.push_back(i);
         }
     }
     std::vector<DocEdit> edits;
-    RemoveIndices(edits, "links", valid);
+    RemoveIndices(edits, graph, "links", valid);
     return Done(std::move(edits), "no such links");
 }
 
-GraphEdits UnlinkGraphPin(const MapDocument& doc, const GraphPin& pin)
+GraphEdits UnlinkGraphPin(const GraphRef& graph, const GraphPin& pin)
 {
     std::vector<std::size_t> found;
-    const DocJson& links = GraphLinks(doc);
+    const DocJson& links = GraphLinks(graph);
     for (std::size_t i = 0; i < links.size(); ++i)
     {
-        if (EndOf(links[i], "from") == pin.Text() || EndOf(links[i], "to") == pin.Text())
+        if (TextAt(links[i], "from") == pin.Text() || TextAt(links[i], "to") == pin.Text())
         {
             found.push_back(i);
         }
     }
     std::vector<DocEdit> edits;
-    RemoveIndices(edits, "links", found);
+    RemoveIndices(edits, graph, "links", found);
     return Done(std::move(edits), "the pin has no links");
 }
 
-std::vector<DocEdit> LayoutUnplacedNodes(const MapDocument& doc,
+std::vector<DocEdit> LayoutUnplacedNodes(const GraphRef& graph,
                                          const std::function<glm::vec2(const script::Node&)>& size)
 {
-    const script::CheckResult checked = CheckGraphDocument(doc);
-    const script::Graph& g = checked.graph;
+    const script::CheckResult checked = CheckGraphDocument(graph.doc);
+    const script::Graph* found = CheckedGraph(checked, graph.function);
+    if (!found)
+    {
+        return {};
+    }
+    const script::Graph& g = *found;
     std::vector<std::size_t> unplaced;
     glm::vec2 lo{0.0f}, hi{0.0f};
     bool any = false;
@@ -741,10 +997,10 @@ std::vector<DocEdit> LayoutUnplacedNodes(const MapDocument& doc,
     std::vector<DocEdit> edits;
     for (const std::size_t i : unplaced)
     {
-        if (const auto at = FindGraphNode(doc, g.nodes[i].id))
+        if (const auto at = FindGraphNode(graph, g.nodes[i].id))
         {
             edits.push_back(
-                DocEdit::Set(DocPointer("/nodes/" + std::to_string(*at) + "/position"), PositionJson(pos[i])));
+                DocEdit::Set(DocPointer(graph.Path() + "/nodes/" + std::to_string(*at) + "/position"), PositionJson(pos[i])));
         }
     }
     return edits;

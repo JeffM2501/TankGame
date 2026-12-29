@@ -6,9 +6,12 @@
 #include "core/Paths.h"
 #include "script/Describe.h"
 #include "script/Graph.h"
+#include "script/Program.h"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <functional>
 #include <map>
 #include <set>
 
@@ -88,6 +91,71 @@ void ExpectWarning(const Json& g, const std::string& nodeId, const std::string& 
                           d.Text().find(text) != std::string::npos);
     }
     CHECK_MESSAGE(found, "expected a warning on '", nodeId, "' about \"", text, "\", got:\n", AllText(r));
+}
+
+void ExpectFunctionError(const Json& g, const std::string& function, const std::string& nodeId, const std::string& text)
+{
+    const CheckResult r = CheckGraph(g);
+    bool found = false;
+    for (const auto& d : r.diagnostics)
+    {
+        found = found || (d.severity == Diagnostic::Severity::FAILURE && d.function == function && d.node == nodeId &&
+                          d.Text().find(text) != std::string::npos);
+    }
+    CHECK_MESSAGE(found, "expected an error in '", function, "' on '", nodeId, "' about \"", text, "\", got:\n",
+                  AllText(r));
+}
+
+Json Port(const std::string& name, const std::string& type, Json defaultValue = nullptr)
+{
+    Json p{{"name", name}, {"type", type}};
+    if (!defaultValue.is_null())
+    {
+        p["default"] = std::move(defaultValue);
+    }
+    return p;
+}
+
+Json MakeFunction(const std::string& name, bool pure, Json inputs, Json outputs, Json nodes, Json links)
+{
+    return {{"name", name},       {"pure", pure},   {"inputs", inputs},
+            {"outputs", outputs}, {"nodes", nodes}, {"links", links}};
+}
+
+Json CallOf(const std::string& id, const std::string& function, Inputs inputs = {})
+{
+    return MakeNode(id, "function.call", std::move(inputs), Json::object({{"function", function}}));
+}
+
+// A pure "twice" and an action "award" that calls it, adds the answer to a
+// tank's score and keeps it in a local; the script calls "award" and logs.
+Json WithFunctions()
+{
+    const Json twice = MakeFunction("twice", true, Json::array({Port("n", "int")}), Json::array({Port("result", "int")}),
+                                    Json::array({MakeNode("in", "function.entry"), MakeNode("sum", "math.add"),
+                                                 MakeNode("out", "function.return")}),
+                                    Json::array({Wire("in.n", "sum.a"), Wire("in.n", "sum.b"),
+                                                 Wire("sum.result", "out.result")}));
+    Json award = MakeFunction(
+        "award", false, Json::array({Port("tank", "tank"), Port("points", "int", 3)}),
+        Json::array({Port("total", "int")}),
+        Json::array({MakeNode("in", "function.entry"), CallOf("double", "twice"), MakeNode("add", "score.add_tank"),
+                     MakeNode("keep", "var.set", {}, Setting("kept")), MakeNode("kept", "var.get", {}, Setting("kept")),
+                     MakeNode("count", "var.set", {{"value", 1}}, Setting("calls")),
+                     MakeNode("out", "function.return")}),
+        Json::array({Wire("in.then", "add.exec"), Wire("in.points", "double.n"), Wire("double.result", "add.amount"),
+                     Wire("in.tank", "add.tank"), Wire("add.then", "keep.exec"), Wire("double.result", "keep.value"),
+                     Wire("keep.then", "count.exec"), Wire("count.then", "out.exec"), Wire("kept.value", "out.total")}));
+    award["locals"] = Json::array({Port("kept", "int", 7)});
+    award["comments"] = Json::array();
+    Json g = MakeGraph(Json::array({MakeNode("spawned", "event.tank_spawned"), CallOf("give", "award"),
+                                    MakeNode("text", "text.from"), MakeNode("log", "debug.log")}),
+                       Json::array({Wire("spawned.then", "give.exec"), Wire("spawned.tank", "give.tank"),
+                                    Wire("give.then", "log.exec"), Wire("give.total", "text.value"),
+                                    Wire("text.result", "log.text")}),
+                       Json::array({Var("calls", "int")}));
+    g["functions"] = Json::array({award, twice});
+    return g;
 }
 
 // An event that adds a literal to a tank's score: a known-good base.
@@ -503,6 +571,373 @@ TEST_CASE("Mistakes are reported with their node and pin")
     }
 }
 
+TEST_CASE("Functions: a good script")
+{
+    const Json source = WithFunctions();
+    const CheckResult original = CheckGraph(source);
+    CHECK_MESSAGE(original.Ok(), AllText(original));
+    CHECK_MESSAGE(original.Warnings() == 0, AllText(original));
+
+    // A copy stands on its own.
+    const Graph g = original.graph;
+    REQUIRE(g.functions.size() == 2);
+    CHECK_FALSE(g.extra.contains("functions"));
+    CHECK(g.FindFunction("twice") == 1);
+    CHECK(g.FindFunction("no") == -1);
+    const Function& award = *g.functions[0];
+    CHECK(award.extra.contains("comments"));
+    CHECK(award.body.functions.empty());
+    const Node& give = g.nodes[static_cast<std::size_t>(g.FindNode("give"))];
+    CHECK(give.decl == &award.call);
+    CHECK(give.decl->kind == NodeKind::ACTION);
+    CHECK(give.decl->InputIndex("points") == 2);
+    CHECK(give.decl->OutputIndex("total") == 1);
+    const Node& inner = award.body.nodes[static_cast<std::size_t>(award.body.FindNode("double"))];
+    CHECK(inner.decl == &g.functions[1]->call);
+    CHECK(inner.decl->kind == NodeKind::PURE_VALUE);
+    // The script's variables keep their places; locals follow.
+    REQUIRE(award.body.variables.size() == 2);
+    CHECK(award.body.variables[0].name == "calls");
+    CHECK(award.body.variables[1].scope == VariableScope::LOCAL);
+    CHECK(award.body.variables[1].initial == 7);
+
+    const std::string text = DescribeGraph(g);
+    INFO(text);
+    CHECK(text.find("2 functions") != std::string::npos);
+    CHECK(text.find("Call award [give]") != std::string::npos);
+    CHECK(text.find("function award(tank: tank, points: int = 3) -> total: int") != std::string::npos);
+    CHECK(text.find("pure function twice(n: int) -> result: int") != std::string::npos);
+    CHECK(text.find("local int kept = 7") != std::string::npos);
+    CHECK(text.find("amount: twice(n: in.points)") != std::string::npos);
+    CHECK(text.find("result: math.add(a: in.n, b: in.n)") != std::string::npos);
+    const std::string html = GraphDiagramHtml(g);
+    CHECK(html.find("<h2>pure function twice") != std::string::npos);
+    CHECK(html.find("<title>double (function.call)") != std::string::npos);
+
+    // Functions that are only declared leave the script's graph as it was.
+    Json unused = Scoring();
+    unused["functions"] = Json::array({source["functions"][1]});
+    const CheckResult r = CheckGraph(unused);
+    CHECK(r.Ok());
+    REQUIRE(r.Warnings() == 1);
+    CHECK(r.diagnostics[0].Text() == "warning: function 'twice': nothing calls this function");
+}
+
+TEST_CASE("Functions: calls are copied in")
+{
+    const CompileResult r = Compile(CheckGraph(WithFunctions()));
+    REQUIRE(r.program);
+    const auto& ids = r.program->nodeIds;
+    CHECK(ids.size() == 14); // 4, and 7 and 3 more
+    for (const char* id : {"give", "give/add", "give/double", "give/double/sum"})
+    {
+        CHECK_MESSAGE(std::find(ids.begin(), ids.end(), id) != ids.end(), id);
+    }
+    CHECK(r.program->variables.size() == 1); // locals aren't the script's
+}
+
+TEST_CASE("Functions: mistakes are named")
+{
+    // The good script with one thing changed. Functions: 0 award, 1 twice.
+    auto with = [](const std::function<void(Json&)>& change)
+    {
+        Json g = WithFunctions();
+        change(g);
+        return g;
+    };
+    auto addNode = [&](std::size_t function, Json node)
+    {
+        return with(
+            [&](Json& g)
+            {
+                g["functions"][function]["nodes"].push_back(node);
+            });
+    };
+    auto set = [&](std::size_t function, const char* key, Json value)
+    {
+        return with(
+            [&](Json& g)
+            {
+                g["functions"][function][key] = value;
+            });
+    };
+
+    SUBCASE("signatures")
+    {
+        ExpectError(with(
+                        [](Json& g)
+                        {
+                            g["functions"] = 3;
+                        }),
+                    "", "\"functions\" must be an array");
+        ExpectError(with(
+                        [](Json& g)
+                        {
+                            g["functions"].push_back(g["functions"][0]);
+                        }),
+                    "", "function 'award': declared twice");
+        ExpectError(set(0, "name", "a b"), "", "function name 'a b'");
+        ExpectFunctionError(set(1, "inputs", Json::array({Port("n", "number")})), "twice", "", "unknown type 'number'");
+        ExpectFunctionError(set(1, "inputs", Json::array({Port("n", "exec")})), "twice", "", "unknown type 'exec'");
+        ExpectFunctionError(set(1, "inputs", Json::array({Port("n", "int"), Port("n", "int")})), "twice", "",
+                            "input 'n': declared twice");
+        ExpectFunctionError(set(1, "inputs", Json::array({Port("n", "int", "x")})), "twice", "", "default:");
+        ExpectFunctionError(set(1, "outputs", Json::array({Port("result", "int", 1)})), "twice", "", "no default");
+        ExpectFunctionError(set(0, "outputs", Json::array({Port("then", "int")})), "award", "", "taken by the exec pin");
+        ExpectFunctionError(set(1, "outputs", Json::array()), "twice", "", "needs an output");
+        ExpectFunctionError(set(1, "pure", 1), "twice", "", "\"pure\" must be");
+        ExpectFunctionError(set(1, "nodes", 1), "twice", "", "\"nodes\" must be an array");
+        Json many = Json::array();
+        for (int i = 0; i < 33; ++i)
+        {
+            many.push_back(Port("p" + std::to_string(i), "int", 0));
+        }
+        ExpectFunctionError(set(1, "inputs", many), "twice", "", "more than 32 inputs");
+    }
+    SUBCASE("locals")
+    {
+        ExpectFunctionError(set(0, "locals", Json::array({Port("calls", "int")})), "award", "",
+                            "the script has a variable with this name");
+        ExpectFunctionError(set(0, "locals", Json::array({Var("kept", "int")})), "award", "", "a local has no scope");
+        ExpectFunctionError(set(0, "locals", Json::array()), "award", "keep", "no variable named 'kept'");
+        // Locals are the function's own.
+        ExpectError(with(
+                        [](Json& g)
+                        {
+                            g["nodes"].push_back(MakeNode("peek", "var.get", {}, Setting("kept")));
+                        }),
+                    "peek", "no variable named 'kept'");
+    }
+    SUBCASE("calls")
+    {
+        const auto main = [&](Json node)
+        {
+            return with(
+                [&](Json& g)
+                {
+                    g["nodes"].push_back(node);
+                });
+        };
+        ExpectError(main(CallOf("x", "nothing")), "x", "no function named 'nothing'");
+        ExpectError(main(MakeNode("x", "function.call")), "x", "needs \"settings\"");
+        ExpectError(main(MakeNode("x", "function.entry")), "x", "belongs in a function");
+        ExpectError(main(MakeNode("x", "function.return")), "x", "belongs in a function");
+        ExpectError(main(CallOf("x", "twice")), "x", "needs a value");
+        ExpectError(main(CallOf("x", "twice", {{"n", 1.5}})), "x", "whole number");
+        ExpectError(main(CallOf("x", "twice", {{"m", 1}})), "x", "no such input");
+        ExpectError(with(
+                        [](Json& g)
+                        {
+                            g["links"].push_back(Wire("spawned.tank", "give.points"));
+                        }),
+                    "give", "can't take tank");
+        // A call to itself, and two functions that call each other.
+        ExpectFunctionError(addNode(1, CallOf("again", "twice", {{"n", 1}})), "twice", "",
+                            "calls itself: twice -> twice");
+        Json loop = addNode(0, CallOf("other", "ping"));
+        loop["functions"].push_back(MakeFunction("ping", false, Json::array(), Json::array(),
+                                                 Json::array({MakeNode("in", "function.entry"), CallOf("back", "award")}),
+                                                 Json::array({Wire("in.then", "back.exec")})));
+        ExpectFunctionError(loop, "award", "", "calls itself: award -> ping -> award");
+    }
+    SUBCASE("bodies")
+    {
+        // The same node id in the script and the function: the diagnostic says which.
+        ExpectFunctionError(addNode(0, MakeNode("log", "math.add", {{"a", 1}})), "award", "log", "needs a value");
+        ExpectFunctionError(addNode(0, MakeNode("e", "event.tick")), "award", "e", "can't handle event.tick");
+        ExpectFunctionError(addNode(0, MakeNode("h", "hook.allow_pickup")), "award", "h", "can't handle");
+        ExpectFunctionError(addNode(0, MakeNode("r", "hook.return", {{"value", true}})), "award", "r", "can't use");
+        ExpectFunctionError(addNode(0, MakeNode("r", "flow.gate")), "award", "r", "can't use flow.gate");
+        ExpectFunctionError(addNode(0, MakeNode("r", "flow.do_once")), "award", "r", "can't use flow.do_once");
+        ExpectFunctionError(addNode(1, MakeNode("l", "debug.log", {{"text", "x"}})), "twice", "l", "only work out values");
+        ExpectFunctionError(addNode(0, MakeNode("in2", "function.entry")), "award", "in2", "has one function.entry");
+        ExpectFunctionError(addNode(1, MakeNode("out2", "function.return", {{"result", 1}})), "twice", "out2",
+                            "has one function.return");
+        ExpectFunctionError(with(
+                                [](Json& g)
+                                {
+                                    g["functions"][1]["nodes"].erase(2);
+                                    g["functions"][1]["links"].erase(2);
+                                }),
+                            "twice", "", "needs a function.return");
+        ExpectFunctionError(with(
+                                [](Json& g)
+                                {
+                                    g["functions"][0]["nodes"] = Json::array();
+                                    g["functions"][0]["links"] = Json::array();
+                                }),
+                            "award", "", "needs a function.entry");
+        ExpectFunctionError(with(
+                                [](Json& g)
+                                {
+                                    g["functions"][0]["links"].erase(8);
+                                }),
+                            "award", "out", "needs a value");
+        // A pure function can't call an action.
+        ExpectFunctionError(addNode(1, CallOf("give", "award")), "twice", "give", "'award', which isn't pure");
+        // Ending without a return is allowed, but worth saying.
+        const CheckResult r = CheckGraph(with(
+            [](Json& g)
+            {
+                g["functions"][0]["nodes"].erase(6);
+                g["functions"][0]["links"].erase(8);
+                g["functions"][0]["links"].erase(7);
+            }));
+        CHECK_MESSAGE(r.Ok(), AllText(r));
+        CHECK(AllText(r).find("function 'award': never reaches function.return") != std::string::npos);
+    }
+    SUBCASE("limits cover the whole file")
+    {
+        CheckOptions options;
+        options.limits.nodes = 13; // 4 in the script, 7 + 3 in its functions
+        CHECK_FALSE(CheckGraph(WithFunctions(), options).Ok());
+        options.limits.nodes = 14;
+        CHECK(CheckGraph(WithFunctions(), options).Ok());
+        options.limits.functions = 1;
+        CHECK_FALSE(CheckGraph(WithFunctions(), options).Ok());
+    }
+}
+
+TEST_CASE("Shared functions are imported by name and see only their own file")
+{
+    // WithFunctions, with its functions in a file: "award" sets a local instead of the script's variable.
+    Json script = WithFunctions();
+    Json file{{"format", 1}, {"library", true}, {"name", "Awards"}, {"functions", script["functions"]}};
+    for (Json& n : file["functions"][0]["nodes"])
+    {
+        if (n["id"] == "count")
+        {
+            n["settings"]["variable"] = "kept";
+        }
+    }
+    script.erase("functions");
+    script["imports"] = Json::array({"awards"});
+    std::map<std::string, Json> files{{"awards", file}};
+    CheckOptions options;
+    options.imports = [&](const std::string& name, std::string& error) -> std::shared_ptr<const Json>
+    {
+        const auto it = files.find(name);
+        if (it == files.end())
+        {
+            error = "no such file";
+            return nullptr;
+        }
+        return std::make_shared<const Json>(it->second);
+    };
+    const auto refused = [&](const Json& g, const std::string& why)
+    {
+        const CheckResult r = CheckGraph(g, options);
+        CHECK_FALSE(r.Ok());
+        CHECK_MESSAGE(AllText(r).find(why) != std::string::npos, AllText(r));
+        (void)DescribeGraph(r.graph);
+    };
+
+    SUBCASE("a script calls them like its own")
+    {
+        const CheckResult r = CheckGraph(script, options);
+        REQUIRE_MESSAGE(r.Ok(), AllText(r));
+        CHECK_MESSAGE(r.Warnings() == 0, AllText(r));
+        CHECK(r.graph.imports == std::vector<std::string>{"awards"});
+        REQUIRE(r.graph.functions.size() == 2);
+        CHECK(r.graph.functions[0]->import == "awards");
+        CHECK_FALSE(r.graph.extra.contains("imports"));
+        const CompileResult c = Compile(r);
+        REQUIRE(c.program);
+        const auto at = std::find(c.program->nodeIds.begin(), c.program->nodeIds.end(), "give/keep");
+        REQUIRE(at != c.program->nodeIds.end());
+        CHECK(c.program->origins[static_cast<std::size_t>(at - c.program->nodeIds.begin())].import == "awards");
+        CHECK(DescribeGraph(r.graph).find("(from functions/awards)") != std::string::npos);
+    }
+    SUBCASE("the file checks by itself, but doesn't run")
+    {
+        const CheckResult r = CheckGraph(file, options);
+        CHECK_MESSAGE(r.Ok(), AllText(r));
+        CHECK_MESSAGE(r.Warnings() == 0, AllText(r)); // "nothing calls this function" says nothing here
+        CHECK(r.graph.library);
+        const CompileResult c = Compile(r);
+        CHECK_FALSE(c.program);
+        REQUIRE(c.diagnostics.size() == 1);
+        CHECK(c.diagnostics[0].message.find("import it") != std::string::npos);
+        CHECK(DescribeGraph(r.graph).starts_with("function file \"Awards\""));
+        (void)GraphDiagramHtml(r.graph, r.diagnostics);
+    }
+    SUBCASE("they don't see the script's variables, but may use the same names")
+    {
+        files["awards"]["functions"][0]["nodes"][5]["settings"]["variable"] = "calls";
+        refused(script, "functions/awards: function 'award': node 'count': no variable named 'calls'");
+        files["awards"] = file;
+        script["variables"].push_back(Var("kept", "string"));
+        const CheckResult r = CheckGraph(script, options);
+        CHECK_MESSAGE(r.Ok(), AllText(r));
+        CHECK(Compile(r).program);
+    }
+    SUBCASE("nor the script's functions, nor another file's")
+    {
+        files["awards"]["functions"].erase(1); // twice
+        files["maths"] = file;
+        files["maths"]["functions"].erase(0);
+        script["imports"].push_back("maths");
+        refused(script, "no function named 'twice' in its file");
+        script["imports"].erase(1);
+        script["functions"] = files["maths"]["functions"];
+        refused(script, "no function named 'twice' in its file");
+    }
+    SUBCASE("names may not clash")
+    {
+        script["functions"] = Json::array({file["functions"][1]});
+        refused(script, "the script has a function with this name");
+        script.erase("functions");
+        files["more"] = file;
+        script["imports"].push_back("more");
+        refused(script, "functions/awards has one with this name too");
+    }
+    SUBCASE("bad imports")
+    {
+        for (const char* name : {"../modes/tdm", "/etc/passwd", "a.json", "", "C:/x"})
+        {
+            script["imports"] = Json::array({name});
+            refused(script, "each import is the name of a file");
+        }
+        script["imports"] = Json::array({5});
+        refused(script, "each import is the name of a file");
+        script["imports"] = "awards";
+        refused(script, "\"imports\" must be an array");
+        script["imports"] = Json::array({"gone"});
+        refused(script, "can't import 'gone': no such file");
+        script["imports"] = Json::array({"awards", "awards"});
+        refused(script, "imports 'awards' twice");
+        script["imports"] = Json::array({"awards"});
+        CHECK_FALSE(CheckGraph(script).Ok()); // nowhere to import from
+        files["awards"].erase("library");
+        refused(script, "not a function file");
+        files["awards"] = Json::array();
+        refused(script, "functions/awards: \"format\" must be 1");
+        for (const char* key : {"imports", "variables", "nodes", "links"})
+        {
+            files["awards"] = file;
+            files["awards"][key] = Json::array({1});
+            refused(script, "a function file has functions only");
+        }
+    }
+    SUBCASE("an import nothing calls is worth saying; limits cover imports")
+    {
+        files["maths"] = Json{{"format", 1}, {"library", true}, {"name", "Empty"}, {"functions", Json::array()}};
+        script["imports"].push_back("maths");
+        const CheckResult r = CheckGraph(script, options);
+        CHECK(r.Ok());
+        CHECK(AllText(r).find("imports 'maths' but calls none") != std::string::npos);
+        options.limits.nodes = 13; // 4 in the script, 7 + 3 in the file
+        CHECK_FALSE(CheckGraph(script, options).Ok());
+        options.limits.nodes = 14;
+        CHECK(CheckGraph(script, options).Ok());
+        options.limits.functions = 1;
+        CHECK_FALSE(CheckGraph(script, options).Ok());
+        options.limits.functions = 2;
+        options.limits.imports = 1;
+        CHECK_FALSE(CheckGraph(script, options).Ok());
+    }
+}
+
 TEST_CASE("Entity ids can be checked against a map")
 {
     const Guid door = Guid::Generate();
@@ -536,7 +971,9 @@ TEST_CASE("Shipped scripts check cleanly; listing and diagram")
         {
             continue;
         }
-        const CheckResult r = LoadGraphFile(entry.path());
+        CheckOptions options;
+        options.imports = ImportsFrom(*dir);
+        const CheckResult r = LoadGraphFile(entry.path(), options);
         INFO(entry.path().string());
         CHECK_MESSAGE(r.Ok(), AllText(r));
         CHECK_MESSAGE(r.Warnings() == 0, AllText(r));
@@ -569,8 +1006,10 @@ TEST_CASE("Damaged scripts are refused, never crash the checker")
 {
     const auto dir = FindDataDir();
     REQUIRE(dir);
-    const auto good = LoadJsonFile(ScriptPath(*dir, "examples/kill_streak"));
-    REQUIRE(good);
+    const auto streak = LoadJsonFile(ScriptPath(*dir, "examples/kill_streak"));
+    REQUIRE(streak);
+    const Json functions = WithFunctions();
+    const Json library{{"format", 1}, {"library", true}, {"name", "Shared"}, {"functions", functions["functions"]}};
     std::uint32_t rng = 12345;
     auto next = [&]
     {
@@ -583,13 +1022,15 @@ TEST_CASE("Damaged scripts are refused, never crash the checker")
     int refused = 0;
     for (int round = 0; round < 3000; ++round)
     {
-        Json g = *good;
+        // A script, one with functions, a function file, or a script importing a damaged one.
+        const int kind = round % 4;
+        Json g = kind == 0 ? *streak : kind == 1 ? functions : library;
         const int edits = 1 + static_cast<int>(next() % 3);
         for (int e = 0; e < edits; ++e)
         {
             // Pick a random value somewhere in the document and replace or remove it.
             Json* at = &g;
-            for (int depth = 0; depth < 4; ++depth)
+            for (int depth = 0; depth < 6; ++depth)
             {
                 if (at->is_object() && !at->empty())
                 {
@@ -608,8 +1049,24 @@ TEST_CASE("Damaged scripts are refused, never crash the checker")
             }
             *at = replacements[next() % std::size(replacements)];
         }
-        const CheckResult r = CheckGraph(g);
+        const auto file = std::make_shared<const Json>(g);
+        if (kind == 3)
+        {
+            g = functions;
+            g.erase("functions");
+            g["imports"] = Json::array({"file"});
+        }
+        CheckOptions options;
+        options.imports = [&](const std::string&, std::string&)
+        {
+            return file;
+        };
+        const CheckResult r = CheckGraph(g, options);
         refused += r.Ok() ? 0 : 1;
+        if (r.Ok())
+        {
+            (void)Compile(r);
+        }
         (void)DescribeGraph(r.graph);
         (void)GraphDiagramHtml(r.graph, r.diagnostics);
     }

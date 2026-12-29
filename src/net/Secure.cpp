@@ -355,6 +355,7 @@ SecureChannel& SecureChannel::operator=(SecureChannel&& other) noexcept
         m_sendKey = other.m_sendKey;
         m_sent = other.m_sent;
         m_received = other.m_received;
+        m_replayWindow = other.m_replayWindow;
         other.Wipe();
     }
     return *this;
@@ -389,33 +390,67 @@ std::vector<std::uint8_t> SecureChannel::Seal(std::uint8_t channel, std::span<co
     return out;
 }
 
-std::optional<std::vector<std::uint8_t>> SecureChannel::Open(std::uint8_t channel, std::span<const std::uint8_t> packet)
+SecureChannel::OpenStatus SecureChannel::OpenPacket(std::uint8_t channel, std::span<const std::uint8_t> packet,
+                                                    bool allowOutOfOrder, std::vector<std::uint8_t>* out)
 {
     if (!m_valid || channel >= SECURE_CHANNELS || packet.size() < SEAL_OVERHEAD)
     {
-        return std::nullopt;
+        return OpenStatus::INVALID;
     }
     std::uint64_t counter = 0;
     for (int i = 0; i < 8; ++i)
     {
         counter |= static_cast<std::uint64_t>(packet[static_cast<std::size_t>(i)]) << (8 * i);
     }
-    if (counter < m_received[channel])
+    const bool older = counter < m_received[channel];
+    std::uint64_t diff = 0;
+    if (older)
     {
-        return std::nullopt; // replayed, or older than one already opened
+        if (!allowOutOfOrder)
+        {
+            return OpenStatus::STALE;
+        }
+        diff = m_received[channel] - 1 - counter;
+        if (diff >= 64 || (m_replayWindow[channel] & (1ull << diff)) != 0)
+        {
+            return OpenStatus::STALE; // replayed, or older than the sliding window
+        }
     }
     std::uint8_t nonce[crypto_aead_xchacha20poly1305_ietf_NPUBBYTES];
     NonceFor(channel, counter, nonce);
-    std::vector<std::uint8_t> out(packet.size() - SEAL_OVERHEAD);
+    std::vector<std::uint8_t> plain(packet.size() - SEAL_OVERHEAD);
     unsigned long long written = 0;
-    if (crypto_aead_xchacha20poly1305_ietf_decrypt(out.data(), &written, nullptr, packet.data() + 8, packet.size() - 8,
+    if (crypto_aead_xchacha20poly1305_ietf_decrypt(plain.data(), &written, nullptr, packet.data() + 8, packet.size() - 8,
                                                    &channel, 1, nonce, m_receiveKey.data()) != 0)
+    {
+        return OpenStatus::INVALID;
+    }
+    plain.resize(static_cast<std::size_t>(written));
+    if (older)
+    {
+        m_replayWindow[channel] |= (1ull << diff);
+    }
+    else
+    {
+        const std::uint64_t shift = (counter + 1) - m_received[channel];
+        m_replayWindow[channel] = shift >= 64 ? 1ull : ((m_replayWindow[channel] << shift) | 1ull);
+        m_received[channel] = counter + 1;
+    }
+    if (out)
+    {
+        *out = std::move(plain);
+    }
+    return OpenStatus::OK;
+}
+
+std::optional<std::vector<std::uint8_t>> SecureChannel::Open(std::uint8_t channel, std::span<const std::uint8_t> packet)
+{
+    std::vector<std::uint8_t> plain;
+    if (OpenPacket(channel, packet, false, &plain) != OpenStatus::OK)
     {
         return std::nullopt;
     }
-    out.resize(static_cast<std::size_t>(written));
-    m_received[channel] = counter + 1;
-    return out;
+    return plain;
 }
 
 // --- Key exchange -----------------------------------------------------------------

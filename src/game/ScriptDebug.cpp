@@ -23,6 +23,26 @@ Json Pins(const std::vector<script::DebugSession::Pin>& list)
     return out;
 }
 
+// Adds where a node in a function is.
+void AddPlace(Json& to, const script::DebugSession::Place& place)
+{
+    if (place.function.empty())
+    {
+        return;
+    }
+    Json calls = Json::array();
+    for (const auto& [function, node] : place.calls)
+    {
+        calls.push_back(Json::array({function, node}));
+    }
+    to["place"] = {{"function", place.function}, {"id", place.id}, {"calls", std::move(calls)}};
+    if (!place.import.empty())
+    {
+        to["place"]["import"] = place.import;
+        to["place"]["ownCalls"] = place.ownCalls;
+    }
+}
+
 std::optional<script::DebugSession::Command> ParseCommand(const std::string& text)
 {
     using C = script::DebugSession::Command;
@@ -320,6 +340,7 @@ void ScriptDebugService::Follow(std::uint32_t id, Client& client, double now)
                                  {"count", n.count},
                                  {"in", Pins(n.inputs)},
                                  {"out", Pins(n.outputs)}});
+                AddPlace(nodes.back(), n.place);
             }
             Send(id, {{"type", "trace"}, {"nodes", std::move(nodes)}, {"dropped", t.dropped}});
         }
@@ -330,12 +351,14 @@ void ScriptDebugService::Follow(std::uint32_t id, Client& client, double now)
         client.stopsSent = s.StopCount();
         client.pausedSent = true;
         const auto& keys = s.Layers();
-        Send(id, {{"type", "paused"},
-                  {"script", stop->layer < keys.size() ? keys[stop->layer] : std::string()},
-                  {"node", stop->node},
-                  {"event", stop->what},
-                  {"breakpoint", stop->breakpoint},
-                  {"in", Pins(stop->inputs)}});
+        Json paused{{"type", "paused"},
+                    {"script", stop->layer < keys.size() ? keys[stop->layer] : std::string()},
+                    {"node", stop->node},
+                    {"event", stop->what},
+                    {"breakpoint", stop->breakpoint},
+                    {"in", Pins(stop->inputs)}};
+        AddPlace(paused, stop->place);
+        Send(id, std::move(paused));
     }
     else if (!stop && client.pausedSent)
     {

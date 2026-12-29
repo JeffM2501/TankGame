@@ -290,6 +290,8 @@ def third_party_notices(platform: str) -> str:
 def players_readme(platform: str, version: str) -> str:
     exe = ".exe" if platform == "windows" else ""
     run = (lambda p: f"{p}{exe}") if platform == "windows" else (lambda p: f"./{p}")
+    logs = (r"%APPDATA%\TankGame\TankGame\logs" if platform == "windows"
+            else "~/.local/share/TankGame/TankGame/logs")
     if platform == "windows":
         needs = ("Windows 10 or 11, 64-bit, with a graphics card that runs Direct3D 12 or Vulkan.\n"
                  "Everything else it needs is in this folder.")
@@ -309,9 +311,10 @@ What you need
 
 Playing
 -------
-Start {run('client')}. To play right away against bots, without a server:
+Start {run('client')} and choose "Play vs bots" on the main menu: no server and no
+sign-in needed. Or, from the command line:
 
-    {run('client')} --offline --map gatehouse --mode tdm
+    {run('client')} --bots 7 --map gatehouse --mode tdm
 
 To join a server, open the menu (Esc), choose the server and connect, or:
 
@@ -331,6 +334,20 @@ Controls
     F1-F4          presets                      F5-F7       starter builds
     Enter          chat (online)                F8 / F10    rooms / lobby
     P              performance overlay          Esc         menu
+    F11            full screen                  H           show these in the game
+
+Settings, on the main menu and in the Esc menu, changes the keys, the mouse
+sensitivity, the display, the graphics and the sound.
+
+If something goes wrong
+-----------------------
+The game keeps log files, and a report if it crashes. Settings, Help opens
+their folder: send us the newest files whose names start with "client". They
+can include your player name, the servers you joined and your computer's user
+name. The game itself sends them to no one.
+
+If it won't start, the folder is
+{logs}
 
 Hosting a server
 ----------------
@@ -554,6 +571,7 @@ def check(archive: Path, run_client: bool, port: int | None) -> int:
         env = {k: v for k, v in os.environ.items() if k != "TANKGAME_DATA"}
         elsewhere = scratch / "cwd"
         elsewhere.mkdir()
+        env["TANKGAME_LOGS"] = str(scratch / "logs")
         exe = lambda name: str(folder / program_name(name, platform))
 
         for args, what in (([exe("mapc"), "--check", "gatehouse"], "mapc checks a shipped map"),

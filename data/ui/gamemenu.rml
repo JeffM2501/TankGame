@@ -5,17 +5,8 @@
     <style>
         body { background-color: #05090ca0; }
         #window {
-            position: absolute; left: 50%; top: 50%; width: 320dp; margin-left: -160dp; margin-top: -290dp;
+            position: absolute; left: 50%; top: 50%; width: 320dp; margin-left: -160dp; margin-top: -220dp;
         }
-        #effects { margin: -2dp 0 8dp 0; }
-        #effects .btn { margin: 0 4dp 0 0; padding: 5dp 0; width: 52dp; font-size: 12dp; color: #6b757e; }
-        #effects .btn.on { color: #e8eef2; background-color: #2f5f8f; }
-        #effects .btn.on:hover { background-color: #3a70a5; }
-        #sound { margin: 0 0 8dp 0; }
-        #sound .row { display: block; height: 24dp; line-height: 24dp; font-size: 13dp; color: #9fb4c4; }
-        #sound .name { display: inline-block; width: 130dp; }
-        #sound .value { display: inline-block; width: 56dp; text-align: center; color: #e8eef2; }
-        #sound .btn { margin: 0; padding: 0; width: 34dp; height: 22dp; line-height: 22dp; font-size: 15dp; }
         h1 { margin-bottom: 4dp; }
         #where { margin-bottom: 16dp; }
     </style>
@@ -29,24 +20,7 @@
     <div class="btn wide" data-event-click="act('loadout')">Loadout</div>
     <div class="btn wide" data-if="friends_available" data-event-click="act('friends')">Friends</div>
     <div class="btn wide" data-if="stats_available" data-event-click="act('stats')">Stats</div>
-    <div class="btn wide" data-event-click="act('graphics')">Graphics: {{ graphics }}</div>
-    <div id="effects">
-        <div class="btn" data-class-on="fx_bloom" data-event-click="act('effect', 'bloom')">Bloom</div><div
-             class="btn" data-class-on="fx_fxaa" data-event-click="act('effect', 'fxaa')">FXAA</div><div
-             class="btn" data-class-on="fx_ssao" data-event-click="act('effect', 'ssao')">SSAO</div><div
-             class="btn" data-class-on="fx_lights" data-event-click="act('effect', 'lights')">Lights</div><div
-             class="btn" data-class-on="fx_decals" data-event-click="act('effect', 'decals')" style="margin-right: 0;">Decals</div>
-    </div>
-    <div id="sound">
-        <div class="row"><span class="name">Volume</span><div class="btn" data-event-click="act('quieter', 'master')">-</div><span
-             class="value">{{ vol_master }}%</span><div class="btn" data-event-click="act('louder', 'master')">+</div></div>
-        <div class="row"><span class="name">Effects</span><div class="btn" data-event-click="act('quieter', 'effects')">-</div><span
-             class="value">{{ vol_effects }}%</span><div class="btn" data-event-click="act('louder', 'effects')">+</div></div>
-        <div class="row"><span class="name">Engines</span><div class="btn" data-event-click="act('quieter', 'engines')">-</div><span
-             class="value">{{ vol_engines }}%</span><div class="btn" data-event-click="act('louder', 'engines')">+</div></div>
-        <div class="row"><span class="name">Interface</span><div class="btn" data-event-click="act('quieter', 'interface')">-</div><span
-             class="value">{{ vol_interface }}%</span><div class="btn" data-event-click="act('louder', 'interface')">+</div></div>
-    </div>
+    <div class="btn wide" data-event-click="act('settings')">Settings</div>
     <div class="btn wide" data-if="online && !in_lobby" data-event-click="act('leave')">Back to the lobby</div>
     <div class="btn wide" data-event-click="act('main_menu')">{{ online ? 'Disconnect' : 'Main menu' }}</div>
     <div class="btn wide" data-event-click="act('quit')">Quit</div>

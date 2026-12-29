@@ -46,6 +46,7 @@ libstdc++ versions the binaries need.
       ```
       .\build.bat release
       python tools\test_package.py
+      python tools\test_crash.py
       python tools\package.py
       python tools\package.py check dist\TankGame-<version>-windows-x64.zip
       ```
@@ -53,6 +54,7 @@ libstdc++ versions the binaries need.
       ```
       make -C build config=release -j"$(nproc)"
       python3 tools/test_package.py
+      python3 tools/test_crash.py
       python3 tools/package.py
       python3 tools/package.py check dist/TankGame-<version>-linux-x64.tar.gz
       ```
@@ -62,7 +64,7 @@ libstdc++ versions the binaries need.
       and the client joins it and plays.
 - [ ] Keep `bin/<platform>-Release` (the `.pdb` files on Windows, the
       unstripped binaries on Linux) with the release: crash reports from
-      players need them.
+      players need them (README, "Logs and crash reports").
 
 ## 5. Clean-machine check
 

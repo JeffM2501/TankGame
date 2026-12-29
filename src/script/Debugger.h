@@ -7,7 +7,14 @@
 // gives each layer (the server uses the script's name under data/scripts/,
 // as the editor does). Commands: continue (to the next breakpoint), step (to
 // the next node), step over (to the next exec node of the same run, past what
-// a sequence or loop it starts runs) and pause (at the next node that runs).
+// a sequence, loop or function it starts runs) and pause (at the next node
+// that runs).
+//
+// Functions: a call's copy of a function's node is "call/node" when it runs. A
+// breakpoint on that id is on that call's copy; "function:node" (BreakpointId)
+// is on the node in every call. Traces and stops say both. An imported
+// function's nodes also answer to breakpoints on its file ("functions/name"),
+// whichever script calls it.
 //
 // The trace is sampled and capped: for each node that ran since the last
 // TakeTrace(), how many times and the pin values of its latest run (values
@@ -31,7 +38,13 @@ namespace tg::script
 {
 
 // The debug protocol's version (game/ScriptDebug.h); editor and server must agree.
-inline constexpr int SCRIPT_DEBUG_VERSION = 1;
+inline constexpr int SCRIPT_DEBUG_VERSION = 3;
+
+// The breakpoint id of a node: in the script's own graph its id, in a function "function:node".
+[[nodiscard]] inline std::string BreakpointId(const std::string& function, const std::string& node)
+{
+    return function.empty() ? node : function + ":" + node;
+}
 
 class DebugSession final : public Debugger
 {
@@ -52,10 +65,20 @@ public:
         std::string pin;
         std::string value;
     };
+    // Where a node was written, and the calls it is running in.
+    struct Place
+    {
+        std::string function;                                    // empty: the script's own graph
+        std::string id;                                          // its id there
+        std::vector<std::pair<std::string, std::string>> calls; // (function, call node), outermost first
+        std::string import{};                                    // the function file it is in, if imported
+        std::size_t ownCalls = 0; // how many of the calls are in the script's file: the rest are in the import
+    };
     struct NodeTrace
     {
         std::size_t layer = 0;
-        std::string node;
+        std::string node; // "call/node" in a function
+        Place place;
         std::uint32_t count = 0;
         std::vector<Pin> inputs;
         std::vector<Pin> outputs;
@@ -68,7 +91,8 @@ public:
     struct Stop
     {
         std::size_t layer = 0;
-        std::string node;
+        std::string node; // "call/node" in a function
+        Place place;
         std::string what; // the event it runs for
         bool breakpoint = false;
         std::vector<Pin> inputs; // the node's inputs as they stand (it hasn't run yet)
@@ -154,6 +178,9 @@ private:
 
     [[nodiscard]] bool IsBreakpoint(const NodeVisit& visit);
     [[nodiscard]] std::string Text(const PinSlot& slot, const Value& value) const;
+    // Notes a node's values as they stand, and that it ran if `count`.
+    void See(const NodeVisit& visit, std::int32_t node, bool count);
+    [[nodiscard]] static Place PlaceOf(const Program& program, std::int32_t node);
 };
 
 } // namespace tg::script

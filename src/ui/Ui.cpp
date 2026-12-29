@@ -45,6 +45,12 @@ struct WeaponRow
     bool held = false;
     bool operator==(const WeaponRow&) const = default;
 };
+struct HelpRowModel
+{
+    Rml::String keys, what;
+    bool done = false;
+    bool operator==(const HelpRowModel&) const = default;
+};
 struct PerfRowModel
 {
     Rml::String name;
@@ -123,6 +129,11 @@ struct ScriptRowModel
 {
     Rml::String id, name;
     bool selected = false;
+};
+struct KeyRowModel
+{
+    Rml::String name, key1, key2;
+    int first = 0, second = 0; // the slots' numbers: action * KEYS_PER_ACTION + slot
 };
 struct ChatRow
 {
@@ -223,6 +234,7 @@ struct Ui::Impl
     // Main menu model.
     Rml::DataModelHandle menuModel;
     Rml::String menuName, menuAddress, offlineMap, offlineMode, menuStatus;
+    Rml::String botMap, botMode, botSkill, botCount;
     std::vector<Rml::String> recent, menuMaps;
     bool menuStatusBad = false, menuBusy = false, menuNoAuth = false;
     std::vector<ServerRowModel> menuServers;
@@ -480,11 +492,14 @@ struct Ui::Impl
     std::vector<WeaponRow> weapons;
     Rml::String activeName, activeState;
     bool activeOn = false;
-    Rml::String notice, hint;
+    Rml::String notice, noticeDetail, hint;
     bool perfVisible = false;
     Rml::String perfSummary;
     std::vector<Rml::String> perfNotes;
     std::vector<PerfRowModel> perfRows;
+    std::vector<HelpRowModel> helpRows;
+    bool helpVisible = false;
+    Rml::String helpNote;
     std::vector<MessageRow> messages;
     Rml::String modeName, goal, clock, standing, banner, bannerSub;
     std::vector<TeamRow> teams;
@@ -615,6 +630,7 @@ struct Ui::Impl
         BindHudVar(c, "active_state", &activeState);
         BindHudVar(c, "active_on", &activeOn);
         BindHudVar(c, "notice", &notice);
+        BindHudVar(c, "notice_detail", &noticeDetail);
         BindHudVar(c, "hint", &hint);
         if (auto s = c.RegisterStruct<PerfRowModel>())
         {
@@ -631,6 +647,16 @@ struct Ui::Impl
         BindHudVar(c, "perf_summary", &perfSummary);
         BindHudVar(c, "perf_notes", &perfNotes);
         BindHudVar(c, "perf_rows", &perfRows);
+        if (auto s = c.RegisterStruct<HelpRowModel>())
+        {
+            s.RegisterMember("keys", &HelpRowModel::keys);
+            s.RegisterMember("what", &HelpRowModel::what);
+            s.RegisterMember("done", &HelpRowModel::done);
+        }
+        c.RegisterArray<std::vector<HelpRowModel>>();
+        BindHudVar(c, "help_rows", &helpRows);
+        BindHudVar(c, "help_visible", &helpVisible);
+        BindHudVar(c, "help_note", &helpNote);
         BindHudVar(c, "messages", &messages);
         if (auto s = c.RegisterStruct<ChatRow>())
         {
@@ -789,6 +815,10 @@ struct Ui::Impl
         c.Bind("maps", &menuMaps);
         c.Bind("offline_map", &offlineMap);
         c.Bind("offline_mode", &offlineMode);
+        c.Bind("bot_map", &botMap);
+        c.Bind("bot_mode", &botMode);
+        c.Bind("bot_skill", &botSkill);
+        c.Bind("bot_count", &botCount);
         c.Bind("status", &menuStatus);
         c.Bind("status_bad", &menuStatusBad);
         c.Bind("busy", &menuBusy);
@@ -820,6 +850,11 @@ struct Ui::Impl
                             [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&)
                             {
                                 Act(UiAction::Kind::OPEN_FRIENDS);
+                            });
+        c.BindEventCallback("open_settings",
+                            [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&)
+                            {
+                                Act(UiAction::Kind::OPEN_SETTINGS);
                             });
         c.BindEventCallback("open_stats",
                             [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&)
@@ -861,12 +896,184 @@ struct Ui::Impl
                                 a.mode = offlineMode;
                                 actions.push_back(std::move(a));
                             });
+        c.BindEventCallback("play_bots",
+                            [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&)
+                            {
+                                if (menuBusy)
+                                {
+                                    return;
+                                }
+                                UiAction a;
+                                a.kind = UiAction::Kind::PLAY_BOTS;
+                                a.name = menuName;
+                                a.map = botMap;
+                                a.mode = botMode;
+                                a.text = botSkill;
+                                a.count = std::atoi(botCount.c_str());
+                                actions.push_back(std::move(a));
+                            });
         c.BindEventCallback("quit",
                             [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&)
                             {
                                 Act(UiAction::Kind::QUIT);
                             });
         menuModel = c.GetModelHandle();
+        return true;
+    }
+
+    // The settings model (graphics, effects and volumes are above).
+    Rml::ElementDocument* settingsDoc = nullptr;
+    Rml::DataModelHandle settingsModel;
+    Rml::String settingsPage = "controls";
+    Rml::String sensitivity, fieldOfView, settingsNote, logFile;
+    bool invertMouse = false, fullscreen = false, vsync = true, vsyncChoice = true;
+    std::vector<KeyRowModel> keyRows;
+    int capturing = -1; // the slot waiting for a key (see KeyRowModel), or -1
+
+    void StopCapture()
+    {
+        capturing = -1;
+        settingsModel.DirtyVariable("capturing");
+    }
+
+    // While a slot waits for a key, the next key or button pressed is it.
+    // True: the event is used up.
+    bool CaptureInput(const SDL_Event& event)
+    {
+        int input = game::NO_INPUT;
+        switch (event.type)
+        {
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            StopCapture();
+            return false;
+        case SDL_EVENT_KEY_DOWN:
+            if (event.key.repeat)
+            {
+                return true;
+            }
+            if (event.key.scancode == SDL_SCANCODE_ESCAPE)
+            {
+                StopCapture();
+                return true;
+            }
+            if (event.key.scancode != SDL_SCANCODE_BACKSPACE)
+            {
+                input = static_cast<int>(event.key.scancode);
+                if (!game::IsBindable(input))
+                {
+                    return true; // a key without a number: keep waiting
+                }
+            }
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            input = game::MOUSE_INPUT + event.button.button;
+            if (!game::IsBindable(input))
+            {
+                return true;
+            }
+            break;
+        case SDL_EVENT_KEY_UP:
+        case SDL_EVENT_TEXT_INPUT:
+        case SDL_EVENT_MOUSE_WHEEL:
+            return true;
+        default:
+            return false;
+        }
+        UiAction a;
+        a.kind = UiAction::Kind::BIND_KEY;
+        a.control = static_cast<game::ControlAction>(static_cast<std::size_t>(capturing) / game::KEYS_PER_ACTION);
+        a.slot = static_cast<std::size_t>(capturing) % game::KEYS_PER_ACTION;
+        a.input = input;
+        actions.push_back(std::move(a));
+        StopCapture();
+        return true;
+    }
+
+    bool BindSettings()
+    {
+        Rml::DataModelConstructor c = context->CreateDataModel("settings");
+        if (!c)
+        {
+            return false;
+        }
+        if (auto s = c.RegisterStruct<KeyRowModel>())
+        {
+            s.RegisterMember("name", &KeyRowModel::name);
+            s.RegisterMember("key1", &KeyRowModel::key1);
+            s.RegisterMember("key2", &KeyRowModel::key2);
+            s.RegisterMember("first", &KeyRowModel::first);
+            s.RegisterMember("second", &KeyRowModel::second);
+        }
+        c.RegisterArray<std::vector<KeyRowModel>>();
+        c.Bind("page", &settingsPage);
+        c.Bind("sensitivity", &sensitivity);
+        c.Bind("invert_y", &invertMouse);
+        c.Bind("keys", &keyRows);
+        c.Bind("capturing", &capturing);
+        c.Bind("note", &settingsNote);
+        c.Bind("log_file", &logFile);
+        c.Bind("fullscreen", &fullscreen);
+        c.Bind("vsync", &vsync);
+        c.Bind("vsync_choice", &vsyncChoice);
+        c.Bind("fov", &fieldOfView);
+        c.Bind("graphics", &graphics);
+        c.Bind("fx_bloom", &fxBloom);
+        c.Bind("fx_fxaa", &fxFxaa);
+        c.Bind("fx_ssao", &fxSsao);
+        c.Bind("fx_lights", &fxLights);
+        c.Bind("fx_decals", &fxDecals);
+        c.Bind("vol_master", &volMaster);
+        c.Bind("vol_effects", &volEffects);
+        c.Bind("vol_engines", &volEngines);
+        c.Bind("vol_interface", &volInterface);
+        c.BindEventCallback("show",
+                            [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args)
+                            {
+                                if (!args.empty())
+                                {
+                                    settingsPage = args[0].Get<Rml::String>();
+                                    settingsNote.clear();
+                                    capturing = -1;
+                                    settingsModel.DirtyAllVariables();
+                                }
+                            });
+        c.BindEventCallback("capture",
+                            [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args)
+                            {
+                                if (!args.empty())
+                                {
+                                    capturing = args[0].Get<int>();
+                                    settingsModel.DirtyVariable("capturing");
+                                }
+                            });
+        // Buttons that name what they change.
+        const auto change = [&](const char* event, UiAction::Kind kind, bool up)
+        {
+            c.BindEventCallback(event,
+                                [this, kind, up](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args)
+                                {
+                                    UiAction a;
+                                    a.kind = kind;
+                                    a.text = args.empty() ? Rml::String() : args[0].Get<Rml::String>();
+                                    a.flag = up;
+                                    actions.push_back(std::move(a));
+                                });
+        };
+        change("more", UiAction::Kind::ADJUST_SETTING, true);
+        change("less", UiAction::Kind::ADJUST_SETTING, false);
+        change("louder", UiAction::Kind::ADJUST_VOLUME, true);
+        change("quieter", UiAction::Kind::ADJUST_VOLUME, false);
+        change("effect", UiAction::Kind::TOGGLE_EFFECT, true);
+        change("graphics", UiAction::Kind::CYCLE_GRAPHICS, true);
+        change("logs", UiAction::Kind::OPEN_LOGS, true);
+        change("reset", UiAction::Kind::RESET_CONTROLS, true);
+        c.BindEventCallback("close",
+                            [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&)
+                            {
+                                settingsDoc->Hide();
+                                Act(UiAction::Kind::SETTINGS_CLOSED);
+                            });
+        settingsModel = c.GetModelHandle();
         return true;
     }
 
@@ -882,16 +1089,6 @@ struct Ui::Impl
         c.Bind("in_lobby", &inLobby);
         c.Bind("friends_available", &friendsAvailable);
         c.Bind("stats_available", &statsAvailable);
-        c.Bind("graphics", &graphics);
-        c.Bind("fx_bloom", &fxBloom);
-        c.Bind("fx_fxaa", &fxFxaa);
-        c.Bind("fx_ssao", &fxSsao);
-        c.Bind("fx_lights", &fxLights);
-        c.Bind("fx_decals", &fxDecals);
-        c.Bind("vol_master", &volMaster);
-        c.Bind("vol_effects", &volEffects);
-        c.Bind("vol_engines", &volEngines);
-        c.Bind("vol_interface", &volInterface);
         c.BindEventCallback("act",
                             [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& args)
                             {
@@ -900,28 +1097,6 @@ struct Ui::Impl
                                     return;
                                 }
                                 const Rml::String what = args[0].Get<Rml::String>();
-                                if (what == "graphics")
-                                {
-                                    Act(UiAction::Kind::CYCLE_GRAPHICS); // the menu stays open
-                                    return;
-                                }
-                                if ((what == "louder" || what == "quieter") && args.size() > 1)
-                                {
-                                    UiAction a;
-                                    a.kind = UiAction::Kind::ADJUST_VOLUME;
-                                    a.text = args[1].Get<Rml::String>();
-                                    a.flag = what == "louder";
-                                    actions.push_back(std::move(a)); // the menu stays open
-                                    return;
-                                }
-                                if (what == "effect" && args.size() > 1)
-                                {
-                                    UiAction a;
-                                    a.kind = UiAction::Kind::TOGGLE_EFFECT;
-                                    a.text = args[1].Get<Rml::String>();
-                                    actions.push_back(std::move(a)); // the menu stays open
-                                    return;
-                                }
                                 gameMenuDoc->Hide();
                                 if (what == "resume")
                                 {
@@ -938,6 +1113,10 @@ struct Ui::Impl
                                 else if (what == "stats")
                                 {
                                     Act(UiAction::Kind::OPEN_STATS);
+                                }
+                                else if (what == "settings")
+                                {
+                                    Act(UiAction::Kind::OPEN_SETTINGS);
                                 }
                                 else if (what == "loadout")
                                 {
@@ -1150,7 +1329,8 @@ bool Ui::Init(render::Renderer& renderer, const std::filesystem::path& dataDir, 
 
     m_impl->context = Rml::CreateContext("main", {1280, 720});
     if (!m_impl->context || !m_impl->BindHud() || !m_impl->BindLoadout() || !m_impl->BindMenu() ||
-        !m_impl->BindGameMenu() || !m_impl->BindRooms() || !m_impl->BindFriends() || !m_impl->BindStats())
+        !m_impl->BindGameMenu() || !m_impl->BindRooms() || !m_impl->BindFriends() || !m_impl->BindStats() ||
+        !m_impl->BindSettings())
     {
         *error = "cannot create the UI context";
         return false;
@@ -1164,8 +1344,9 @@ bool Ui::Init(render::Renderer& renderer, const std::filesystem::path& dataDir, 
     m_impl->chatDoc = m_impl->context->LoadDocument((uiDir / "chat.rml").generic_string());
     m_impl->friendsDoc = m_impl->context->LoadDocument((uiDir / "friends.rml").generic_string());
     m_impl->statsDoc = m_impl->context->LoadDocument((uiDir / "stats.rml").generic_string());
+    m_impl->settingsDoc = m_impl->context->LoadDocument((uiDir / "settings.rml").generic_string());
     if (!m_impl->hudDoc || !m_impl->loadoutDoc || !m_impl->menuDoc || !m_impl->gameMenuDoc || !m_impl->roomsDoc ||
-        !m_impl->chatDoc || !m_impl->friendsDoc || !m_impl->statsDoc)
+        !m_impl->chatDoc || !m_impl->friendsDoc || !m_impl->statsDoc || !m_impl->settingsDoc)
     {
         *error = "cannot load the documents in data/ui/";
         return false;
@@ -1215,6 +1396,10 @@ bool Ui::HandleEvent(SDL_Event& event)
     {
         return false;
     }
+    if (m_impl->capturing >= 0 && m_impl->CaptureInput(event))
+    {
+        return true;
+    }
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat)
     {
         // Esc closes the top screen: the loadout, the create form, the room
@@ -1237,6 +1422,11 @@ bool Ui::HandleEvent(SDL_Event& event)
             else if (LoadoutOpen())
             {
                 CloseLoadout();
+            }
+            else if (SettingsOpen())
+            {
+                HideSettings();
+                m_impl->Act(UiAction::Kind::SETTINGS_CLOSED);
             }
             else if (StatsOpen())
             {
@@ -1267,7 +1457,7 @@ bool Ui::HandleEvent(SDL_Event& event)
             return true;
         }
         if ((event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) && MainMenuOpen() && !LoadoutOpen() &&
-            !FriendsOpen() && !StatsOpen())
+            !FriendsOpen() && !StatsOpen() && !SettingsOpen())
         {
             RmlSDL::InputEventHandler(m_impl->context, m_impl->window, event); // the field's last edit first
             m_impl->ConnectFromMenu();
@@ -1322,6 +1512,7 @@ void Ui::Update(float dt, const HudState& hud)
     m_impl->activeState = hud.activeState;
     m_impl->activeOn = hud.activeOn;
     m_impl->notice = hud.notice;
+    m_impl->noticeDetail = hud.noticeDetail;
     m_impl->hint = hud.hint;
     m_impl->perfVisible = hud.perf.visible;
     m_impl->perfSummary = hud.perf.summary;
@@ -1332,6 +1523,14 @@ void Ui::Update(float dt, const HudState& hud)
         m_impl->perfRows.push_back({r.name, std::format("{:.2f}", r.averageMs), std::format("{:.2f}", r.worstMs),
                                     Percent(static_cast<float>(r.averageMs / hud.perf.budgetMs)), r.gpu,
                                     r.worstMs > hud.perf.budgetMs});
+    }
+
+    m_impl->helpVisible = !hud.help.rows.empty();
+    m_impl->helpNote = hud.help.note;
+    m_impl->helpRows.clear();
+    for (const HudHelpRow& r : hud.help.rows)
+    {
+        m_impl->helpRows.push_back({r.keys, r.what, r.done});
     }
 
     const HudMatch& match = hud.match;
@@ -1482,6 +1681,13 @@ std::optional<std::string> Ui::TakeChatLine()
     return std::exchange(m_impl->chatLine, std::nullopt);
 }
 
+void Ui::SetDefs(const sim::Defs& defs)
+{
+    CloseLoadout();
+    m_impl->editor.reset(); // it refers to the old ones
+    m_impl->defs = &defs;
+}
+
 void Ui::OpenLoadout(const sim::Loadout& current, std::string applyNote)
 {
     if (!m_impl->loadoutDoc)
@@ -1520,6 +1726,10 @@ void Ui::ShowMainMenu(const MainMenuState& s)
     m_impl->menuMaps.assign(s.maps.begin(), s.maps.end());
     m_impl->offlineMap = s.offlineMap;
     m_impl->offlineMode = s.offlineMode;
+    m_impl->botMap = s.botMap;
+    m_impl->botMode = s.botMode;
+    m_impl->botSkill = s.botSkill;
+    m_impl->botCount = std::to_string(s.botCount);
     m_impl->menuStatus = s.status;
     m_impl->menuStatusBad = s.statusBad;
     m_impl->menuBusy = s.busy;
@@ -1774,10 +1984,51 @@ void Ui::SetStatsAvailable(bool available)
     m_impl->menuModel.DirtyVariable("stats_available");
 }
 
+void Ui::ShowSettings()
+{
+    m_impl->capturing = -1;
+    m_impl->settingsModel.DirtyAllVariables();
+    m_impl->settingsDoc->Show(Rml::ModalFlag::Modal);
+}
+
+void Ui::HideSettings()
+{
+    m_impl->StopCapture();
+    m_impl->settingsDoc->Hide();
+}
+
+bool Ui::SettingsOpen() const
+{
+    return m_impl->settingsDoc && m_impl->settingsDoc->IsVisible();
+}
+
+void Ui::SetSettings(const SettingsState& s)
+{
+    m_impl->sensitivity = s.sensitivity;
+    m_impl->fieldOfView = s.fieldOfView;
+    m_impl->invertMouse = s.invertMouse;
+    m_impl->fullscreen = s.fullscreen;
+    m_impl->vsync = s.vsync;
+    m_impl->vsyncChoice = s.vsyncChoice;
+    m_impl->settingsNote = s.note;
+    m_impl->logFile = s.logFile;
+    m_impl->keyRows.clear();
+    for (const SettingsKeyRow& k : s.keys)
+    {
+        const auto shown = [](const std::string& key)
+        {
+            return key.empty() ? Rml::String("-") : Rml::String(key);
+        };
+        const int first = static_cast<int>(static_cast<std::size_t>(k.action) * game::KEYS_PER_ACTION);
+        m_impl->keyRows.push_back({k.name, shown(k.keys[0]), shown(k.keys[1]), first, first + 1});
+    }
+    m_impl->settingsModel.DirtyAllVariables();
+}
+
 void Ui::SetGraphicsQuality(std::string label)
 {
     m_impl->graphics = std::move(label);
-    m_impl->gameMenuModel.DirtyVariable("graphics");
+    m_impl->settingsModel.DirtyVariable("graphics");
 }
 
 void Ui::SetEffectSwitches(bool bloom, bool fxaa, bool ssao, bool lights, bool decals)
@@ -1789,7 +2040,7 @@ void Ui::SetEffectSwitches(bool bloom, bool fxaa, bool ssao, bool lights, bool d
     m_impl->fxDecals = decals;
     for (const char* name : {"fx_bloom", "fx_fxaa", "fx_ssao", "fx_lights", "fx_decals"})
     {
-        m_impl->gameMenuModel.DirtyVariable(name);
+        m_impl->settingsModel.DirtyVariable(name);
     }
 }
 
@@ -1801,7 +2052,7 @@ void Ui::SetVolumes(int master, int effects, int engines, int ui)
     m_impl->volInterface = ui;
     for (const char* name : {"vol_master", "vol_effects", "vol_engines", "vol_interface"})
     {
-        m_impl->gameMenuModel.DirtyVariable(name);
+        m_impl->settingsModel.DirtyVariable(name);
     }
 }
 
@@ -1814,7 +2065,7 @@ void Ui::SetFriendsAvailable(bool available)
 bool Ui::OverlayOpen() const
 {
     return LoadoutOpen() || MainMenuOpen() || GameMenuOpen() || RoomsOpen() || ChatOpen() || FriendsOpen() ||
-           StatsOpen();
+           StatsOpen() || SettingsOpen();
 }
 
 std::vector<UiAction> Ui::TakeActions()

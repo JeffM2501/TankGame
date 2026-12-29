@@ -358,6 +358,12 @@ bool Renderer::Init(SDL_Window* window, const std::filesystem::path& shaderDir, 
         return false;
     }
 
+    // For bug reports: many a rendering fault is one card's or one driver's.
+    const SDL_PropertiesID gpu = SDL_GetGPUDeviceProperties(m_device);
+    TG_INFO("graphics card: {} (driver {} {})", SDL_GetStringProperty(gpu, SDL_PROP_GPU_DEVICE_NAME_STRING, "unknown"),
+            SDL_GetStringProperty(gpu, SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING, ""),
+            SDL_GetStringProperty(gpu, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, ""));
+
     // Shaders: DXIL on Direct3D 12, SPIR-V on Vulkan.
     const SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(m_device);
     const bool dxil = (formats & SDL_GPU_SHADERFORMAT_DXIL) != 0;
@@ -1045,6 +1051,29 @@ bool Renderer::UploadInstances(SDL_GPUCommandBuffer* cmd)
     SDL_UploadToGPUBuffer(copy, &src, &dst, true);
     SDL_EndGPUCopyPass(copy);
     return true;
+}
+
+bool Renderer::SetVsync(bool on)
+{
+    // Immediate is the least delay; mailbox never tears. Either one doesn't wait.
+    SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
+    if (!on)
+    {
+        for (const SDL_GPUPresentMode choice : {SDL_GPU_PRESENTMODE_IMMEDIATE, SDL_GPU_PRESENTMODE_MAILBOX})
+        {
+            if (SDL_WindowSupportsGPUPresentMode(m_device, m_window, choice))
+            {
+                mode = choice;
+                break;
+            }
+        }
+    }
+    if (!SDL_SetGPUSwapchainParameters(m_device, m_window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode))
+    {
+        TG_WARN("vertical sync: {}", SDL_GetError());
+        return true;
+    }
+    return mode == SDL_GPU_PRESENTMODE_VSYNC;
 }
 
 bool Renderer::EnsureTargets(std::uint32_t width, std::uint32_t height)

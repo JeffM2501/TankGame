@@ -231,6 +231,10 @@ public:
         return m_lastShadowDrawCalls;
     }
 
+    // Waits for the screen's refresh (on at first). Off falls back to on
+    // where the window can't do without it; returns what it is now.
+    bool SetVsync(bool on);
+
     // Shadow map size, cascades and distance (render/Shadows); takes effect
     // on the next frame.
     void SetQuality(Quality quality)

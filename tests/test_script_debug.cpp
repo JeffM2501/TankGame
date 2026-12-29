@@ -17,6 +17,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -67,6 +68,62 @@ const char* COUNTER = R"({
   ]
 })";
 
+// Every tick: total = twice(1) by one call, then other = twice(10) by another.
+const char* FUNCTIONS = R"({
+  "format": 1,
+  "name": "Functions",
+  "variables": [
+    { "name": "total", "type": "int", "scope": "room" },
+    { "name": "other", "type": "int", "scope": "room" }
+  ],
+  "nodes": [
+    { "id": "tick", "type": "event.tick" },
+    { "id": "one", "type": "function.call", "settings": { "function": "keep" }, "inputs": { "n": 1 } },
+    { "id": "store", "type": "var.set", "settings": { "variable": "total" } },
+    { "id": "ten", "type": "function.call", "settings": { "function": "keep" }, "inputs": { "n": 10 } },
+    { "id": "store2", "type": "var.set", "settings": { "variable": "other" } }
+  ],
+  "links": [
+    { "from": "tick.then", "to": "one.exec" },
+    { "from": "one.then", "to": "store.exec" },
+    { "from": "one.out", "to": "store.value" },
+    { "from": "store.then", "to": "ten.exec" },
+    { "from": "ten.then", "to": "store2.exec" },
+    { "from": "ten.out", "to": "store2.value" }
+  ],
+  "functions": [
+    { "name": "keep",
+      "inputs": [ { "name": "n", "type": "int" } ],
+      "outputs": [ { "name": "out", "type": "int" } ],
+      "locals": [ { "name": "kept", "type": "int" } ],
+      "nodes": [
+        { "id": "in", "type": "function.entry" },
+        { "id": "double", "type": "function.call", "settings": { "function": "twice" } },
+        { "id": "keep", "type": "var.set", "settings": { "variable": "kept" } },
+        { "id": "end", "type": "function.return" }
+      ],
+      "links": [
+        { "from": "in.then", "to": "keep.exec" },
+        { "from": "in.n", "to": "double.n" },
+        { "from": "double.result", "to": "keep.value" },
+        { "from": "keep.then", "to": "end.exec" },
+        { "from": "keep.value", "to": "end.out" }
+      ] },
+    { "name": "twice", "pure": true,
+      "inputs": [ { "name": "n", "type": "int" } ],
+      "outputs": [ { "name": "result", "type": "int" } ],
+      "nodes": [
+        { "id": "in", "type": "function.entry" },
+        { "id": "times", "type": "math.multiply", "inputs": { "b": 2 } },
+        { "id": "end", "type": "function.return" }
+      ],
+      "links": [
+        { "from": "in.n", "to": "times.a" },
+        { "from": "times.result", "to": "end.result" }
+      ] }
+  ]
+})";
+
 struct Fixture
 {
     std::filesystem::path script;
@@ -74,10 +131,11 @@ struct Fixture
     ScriptDebugService debug;
     double now = 0.0;
 
-    Fixture() : rooms(GetDefs(), *FindDataDir()), debug(rooms, *FindDataDir())
+    explicit Fixture(const char* text = COUNTER, const char* file = "tg_debug_counter.json")
+        : rooms(GetDefs(), *FindDataDir()), debug(rooms, *FindDataDir())
     {
-        script = std::filesystem::temp_directory_path() / "tg_debug_counter.json";
-        std::ofstream(script) << COUNTER;
+        script = std::filesystem::temp_directory_path() / file;
+        std::ofstream(script) << text;
         RoomSpec spec;
         spec.name = "Debug";
         spec.mode = sim::GameMode::FREE_FOR_ALL;
@@ -385,4 +443,141 @@ TEST_CASE("A play-test room reloads when one of its scripts is saved, and the de
     const Json* attached = Fixture::Find(out, "attached"); // the new room's scripts
     REQUIRE(attached);
     CHECK((*attached)["scripts"][1]["key"] == key);
+}
+
+TEST_CASE("Script debugging: a function's nodes say which call they run in")
+{
+    Fixture f(FUNCTIONS, "tg_debug_functions.json");
+    const std::string key = f.Attach();
+    f.Tick(5);
+    REQUIRE(f.GetRuntime().GetVariable(1, "other").i == 20);
+
+    // The trace: each call's copy with its own values, once a tick.
+    const auto out = f.Tick(3);
+    const Json* trace = Fixture::Find(out, "trace");
+    REQUIRE(trace);
+    std::map<std::string, Json> ran;
+    for (const Json& n : (*trace)["nodes"])
+    {
+        if (n["script"] == key)
+        {
+            ran[n["node"].get<std::string>()] = n;
+        }
+    }
+    REQUIRE(ran.count("one"));
+    CHECK_FALSE(ran["one"].contains("place"));
+    CHECK(ran["one"]["count"] == ran["store"]["count"]); // not again when it comes back
+    CHECK(PinValue(ran["one"]["in"], "n") == "1");
+    CHECK(PinValue(ran["one"]["out"], "out") == "2"); // what the function returned
+    CHECK(PinValue(ran["ten"]["out"], "out") == "20");
+    REQUIRE(ran.count("ten/keep"));
+    CHECK(ran["ten/keep"]["place"]["function"] == "keep");
+    CHECK(ran["ten/keep"]["place"]["id"] == "keep");
+    CHECK(ran["ten/keep"]["place"]["calls"] == Json::array({Json::array({"", "ten"})}));
+    REQUIRE(ran.count("ten/double/in")); // a pure function's entry, two calls deep
+    CHECK(PinValue(ran["ten/double/in"]["out"], "n") == "10");
+    CHECK(ran["ten/double/in"]["count"] == ran["store"]["count"]);
+    CHECK(PinValue(ran["ten/double"]["out"], "result") == "20");
+    CHECK(ran["ten/double/times"]["place"]["calls"] ==
+          Json::array({Json::array({"", "ten"}), Json::array({"keep", "double"})}));
+
+    const auto stopAfter = [&](const char* command)
+    {
+        f.Exchange({{"type", "command"}, {"command", command}});
+        const auto messages = f.Tick();
+        const Json* paused = Fixture::Find(messages, "paused");
+        return paused ? (*paused)["node"].get<std::string>() : std::string("(running)");
+    };
+    const auto breakAt = [&](Json nodes)
+    {
+        f.Exchange({{"type", "breakpoints"}, {"script", key}, {"nodes", std::move(nodes)}});
+    };
+
+    // A breakpoint on a function's node stops in every call.
+    breakAt({"keep:keep"});
+    const auto first = f.Tick();
+    const Json* paused = Fixture::Find(first, "paused");
+    REQUIRE(paused);
+    CHECK((*paused)["node"] == "one/keep");
+    CHECK((*paused)["place"]["id"] == "keep");
+    CHECK(PinValue((*paused)["in"], "value") == "2");
+    CHECK(stopAfter("continue") == "ten/keep");
+    CHECK(stopAfter("continue") == "one/keep");
+    // One call's copy, a pure function's node, and its entry (its call stands for it).
+    breakAt({"ten/keep"});
+    CHECK(stopAfter("continue") == "ten/keep");
+    CHECK(stopAfter("continue") == "ten/keep");
+    breakAt({"twice:times"});
+    CHECK(stopAfter("continue") == "one/double/times");
+    breakAt({"twice:in"});
+    CHECK(stopAfter("continue") == "ten/double");
+    CHECK(stopAfter("continue") == "one/double");
+
+    // A breakpoint on a call stops once a run. Step goes in; step over goes past the function.
+    breakAt({"one"});
+    CHECK(stopAfter("continue") == "one");
+    CHECK(stopAfter("continue") == "one");
+    CHECK(stopAfter("step_over") == "store");
+    CHECK(stopAfter("continue") == "one");
+    CHECK(stopAfter("step") == "one/in");
+    CHECK(stopAfter("step") == "one/double");
+    CHECK(stopAfter("step_over") == "one/keep");
+    CHECK(stopAfter("step") == "one/end");
+    CHECK(stopAfter("step") == "store"); // out of the function
+    breakAt(Json::array());
+    CHECK(stopAfter("continue") == "(running)");
+}
+
+TEST_CASE("Script debugging: an imported function answers to its own file")
+{
+    Fixture f(R"({
+      "format": 1,
+      "name": "Imports",
+      "imports": ["team_leader"],
+      "nodes": [
+        { "id": "tick", "type": "event.tick" },
+        { "id": "who", "type": "function.call", "settings": { "function": "lead" } }
+      ],
+      "links": [ { "from": "tick.then", "to": "who.exec" } ],
+      "functions": [
+        { "name": "lead",
+          "nodes": [
+            { "id": "in", "type": "function.entry" },
+            { "id": "shared", "type": "function.call", "settings": { "function": "team_leader" } },
+            { "id": "end", "type": "function.return" }
+          ],
+          "links": [ { "from": "in.then", "to": "shared.exec" }, { "from": "shared.then", "to": "end.exec" } ] }
+      ]
+    })",
+              "tg_debug_imports.json");
+    const std::string key = f.Attach();
+    const auto out = f.Tick(3);
+    const Json* trace = Fixture::Find(out, "trace");
+    REQUIRE(trace);
+    const Json* ran = nullptr;
+    const Json* own = nullptr;
+    for (const Json& n : (*trace)["nodes"])
+    {
+        ran = n["node"] == "who/shared/out" ? &n : ran;
+        own = n["node"] == "who/shared" ? &n : own;
+    }
+    REQUIRE(ran);
+    REQUIRE(own);
+    CHECK((*ran)["script"] == key); // the script that runs
+    CHECK((*ran)["place"]["import"] == "team_leader");
+    CHECK((*ran)["place"]["function"] == "team_leader");
+    CHECK((*ran)["place"]["ownCalls"] == 2); // both calls are in the script's file
+    CHECK_FALSE((*own)["place"].contains("import"));
+
+    // A breakpoint in the function file stops whichever script calls it.
+    f.Exchange({{"type", "breakpoints"}, {"script", "functions/team_leader"}, {"nodes", {"team_leader:out"}}});
+    const auto stopped = f.Tick();
+    const Json* paused = Fixture::Find(stopped, "paused");
+    REQUIRE(paused);
+    CHECK((*paused)["script"] == key);
+    CHECK((*paused)["node"] == "who/shared/out");
+    CHECK((*paused)["place"]["import"] == "team_leader");
+    f.Exchange({{"type", "breakpoints"}, {"script", "functions/team_leader"}, {"nodes", Json::array()}});
+    f.Exchange({{"type", "command"}, {"command", "continue"}});
+    CHECK_FALSE(Fixture::Find(f.Tick(), "paused"));
 }

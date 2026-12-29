@@ -29,6 +29,7 @@ std::optional<std::vector<RoomScript>> LoadRoomScripts(const std::filesystem::pa
         entityIndex.emplace(map.entities[i].id.ToString(), static_cast<int>(i));
     }
     script::CheckOptions check;
+    check.imports = script::ImportsFrom(dataDir);
     check.entityExists = [&](const Guid& id)
     {
         return entityIndex.contains(id.ToString());
@@ -80,6 +81,10 @@ std::optional<std::vector<RoomScript>> LoadRoomScripts(const std::filesystem::pa
             {
                 s.warnings.push_back(d.Text());
             }
+        }
+        for (const std::string& name : checked.graph.imports)
+        {
+            s.imports.push_back(script::ScriptPath(dataDir, script::FunctionFileName(name)));
         }
         s.program = std::make_shared<const script::Program>(std::move(*compiled.program));
         scripts.push_back(std::move(s));

@@ -93,6 +93,10 @@ RoomSpec ParseRoomSpec(const Json& j)
     {
         spec.scripts = s->get<std::vector<std::string>>();
     }
+    if (const auto w = j.find("weapons"); w != j.end())
+    {
+        spec.weapons = sim::ParseWeaponOverrides(*w);
+    }
     return spec;
 }
 
@@ -202,6 +206,22 @@ std::unique_ptr<HostedRoom> HostedRoom::Build(const sim::Defs& defs, const std::
     {
         return fail(why);
     }
+    // Changed weapons need Defs of the room's own; otherwise it shares the server's.
+    if (!spec.weapons.empty())
+    {
+        hosted->m_defs = std::make_unique<sim::Defs>(defs);
+        if (why = sim::ApplyWeaponOverrides(*hosted->m_defs, spec.weapons); !why.empty())
+        {
+            return fail(why);
+        }
+        std::string line = "weapons:";
+        for (const sim::WeaponOverride& w : spec.weapons)
+        {
+            line += std::format("{} {} {} {}", &w == &spec.weapons.front() ? "" : ",", w.weapon, w.field, w.value);
+        }
+        lines.push_back(std::move(line));
+    }
+    const sim::Defs& roomDefs = hosted->m_defs ? *hosted->m_defs : defs;
     const auto contentHash = HashGameContent(dataDir, defs, *compiled);
     if (!contentHash)
     {
@@ -243,6 +263,7 @@ std::unique_ptr<HostedRoom> HostedRoom::Build(const sim::Defs& defs, const std::
 
     RoomConfig config;
     config.name = spec.name;
+    config.weapons = spec.weapons;
     config.mapName = mapPath.stem().string();
     config.contentHash = *contentHash;
     config.content = std::make_shared<const ContentPackage>(std::move(*content));
@@ -270,13 +291,18 @@ std::unique_ptr<HostedRoom> HostedRoom::Build(const sim::Defs& defs, const std::
     config.scripts = sim::ProgramsOf(*scripts);
     for (const sim::RoomScript& s : *scripts)
     {
-        if (std::find(hosted->m_watched.begin(), hosted->m_watched.end(), s.file) == hosted->m_watched.end())
+        std::vector<std::filesystem::path> files = s.imports;
+        files.insert(files.begin(), s.file);
+        for (const auto& file : files)
         {
-            hosted->m_watched.push_back(s.file);
+            if (std::find(hosted->m_watched.begin(), hosted->m_watched.end(), file) == hosted->m_watched.end())
+            {
+                hosted->m_watched.push_back(file);
+            }
         }
     }
     hosted->m_stamp = hosted->m_seenStamp = FileTimes(hosted->m_watched);
-    hosted->m_room = std::make_unique<ServerRoom>(defs, map, std::move(config));
+    hosted->m_room = std::make_unique<ServerRoom>(roomDefs, map, std::move(config));
     ServerRoom& room = *hosted->m_room;
     if (room.GetConfig().mode == sim::GameMode::CAPTURE_THE_FLAG && room.GetWorld().Flags().size() < 2)
     {
@@ -852,6 +878,10 @@ std::string RoomManager::CheckPlayerRoom(std::uint32_t clientId, const Client& c
 
 void RoomManager::CreateRoom(std::uint32_t clientId, Client& client, const net::CreateRoom& request)
 {
+    if (m_tickets && client.accountId == 0)
+    {
+        return Refuse(clientId, 0, "sign in to open a room");
+    }
     RoomSpec spec;
     spec.name = request.name;
     spec.map = request.map;
@@ -1159,11 +1189,23 @@ void RoomManager::OnPacket(std::uint32_t clientId, std::span<const std::uint8_t>
     }
     std::size_t index = m_landing;
     auto hello = net::DecodeHello(bytes);
+    if (!hello)
+    {
+        DropClient(clientId, client, "malformed hello");
+        return;
+    }
+    if (hello->protocolVersion != net::PROTOCOL_VERSION)
+    {
+        DropClient(clientId, client,
+                   "protocol " + std::to_string(hello->protocolVersion) + " != server protocol " +
+                       std::to_string(net::PROTOCOL_VERSION));
+        return;
+    }
 
     // On a server that checks tickets, who the player is comes from the
     // ticket alone; one that fails ends the connection.
     std::optional<net::Ticket> ticket;
-    if (m_tickets && hello && hello->protocolVersion == net::PROTOCOL_VERSION)
+    if (m_tickets)
     {
         net::Ticket checked;
         const auto result = m_tickets->Check(hello->ticket, client.connectionKey, m_now(), &checked);
@@ -1201,7 +1243,7 @@ void RoomManager::OnPacket(std::uint32_t clientId, std::span<const std::uint8_t>
         client.ticketId = ticket->id;
         hello->playerName = ticket->name;
     }
-    if (hello && !hello->room.empty())
+    if (!hello->room.empty())
     {
         const auto found = std::find_if(m_rooms.begin(), m_rooms.end(),
                                         [&](const auto& r)
@@ -1217,16 +1259,10 @@ void RoomManager::OnPacket(std::uint32_t clientId, std::span<const std::uint8_t>
         }
         index = static_cast<std::size_t>(found - m_rooms.begin());
     }
-    // A malformed Hello goes to the landing room too, which refuses it.
     client.room = index;
     ServerRoom& room = m_rooms[index]->GetRoom();
     room.OnConnect(clientId);
     SendIdentity(clientId, client);
-    if (!hello)
-    {
-        room.OnPacket(clientId, bytes);
-        return;
-    }
     client.hello = *hello;
     client.hello.ticket.clear();
     // Account names were checked by the account service; they are unique
@@ -1528,7 +1564,7 @@ void RoomManager::HandleChat(std::uint32_t clientId, Client& client, std::span<c
                 SendChat(m.clientId, line, text);
             }
         }
-        TG_INFO("[{}] {}: {}", hosted.Name(), line.from, line.text);
+        TG_CONSOLE("[{}] {}: {}", hosted.Name(), line.from, line.text);
         break;
     case net::ChatChannel::TEAM:
         if (hosted.GetRoom().GetConfig().teams <= 1)
@@ -1546,7 +1582,7 @@ void RoomManager::HandleChat(std::uint32_t clientId, Client& client, std::span<c
                 SendChat(m.clientId, line, text);
             }
         }
-        TG_INFO("[{}] ({}) {}: {}", hosted.Name(), sim::TeamName(self->team), line.from, line.text);
+        TG_CONSOLE("[{}] ({}) {}: {}", hosted.Name(), sim::TeamName(self->team), line.from, line.text);
         break;
     case net::ChatChannel::DIRECT:
     {
@@ -1605,7 +1641,7 @@ void RoomManager::HandleChat(std::uint32_t clientId, Client& client, std::span<c
         {
             m_contactsChanged = true;
         }
-        TG_INFO("[{}] {} -> {}: {}", hosted.Name(), line.from, line.to, line.text);
+        TG_CONSOLE("[{}] {} -> {}: {}", hosted.Name(), line.from, line.to, line.text);
         break;
     }
     case net::ChatChannel::SYSTEM:

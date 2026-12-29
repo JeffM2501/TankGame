@@ -9,7 +9,8 @@ worked examples:
 
 | Script | What it shows |
 |---|---|
-| `data/scripts/modes/ffa.json`, `tdm.json`, `ctf.json` | The stock rules: scoring, flags, ending the match |
+| `data/scripts/modes/ffa.json`, `tdm.json`, `ctf.json` | The stock rules: scoring, flags, ending the match; a function that finds the leader |
+| `data/scripts/functions/team_leader.json` | A shared function: `tdm` and `ctf` both import it |
 | `data/scripts/maps/gatehouse.json` | A map script: a timer, a trigger zone and a loop over tanks |
 | `data/scripts/maps/crossroads.json` | A map script made in the editor: a room variable holding a tank, comparing tanks, branches |
 | `data/scripts/examples/kill_streak.json` | Per-tank variables and messages |
@@ -108,6 +109,114 @@ script 'Sudden death' (override): .../data/scripts/examples/sudden_death.json
 Fields the loader doesn't know (an editor's positions, comments, colours) are
 kept.
 
+## Functions
+
+A function is a graph of its own, with typed inputs and outputs, used as a
+single node. Put logic there that a script needs more than once. The
+[editor](EDITOR.md#functions) makes and edits them, also out of nodes you
+select. In the file:
+
+```json
+"functions": [
+  {
+    "name": "award",
+    "description": "Adds points to a tank's score",
+    "inputs": [
+      { "name": "tank", "type": "tank" },
+      { "name": "points", "type": "int", "default": 1 }
+    ],
+    "outputs": [ { "name": "given", "type": "int" } ],
+    "locals": [],
+    "nodes": [
+      { "id": "in", "type": "function.entry" },
+      { "id": "add", "type": "score.add_tank" },
+      { "id": "out", "type": "function.return" }
+    ],
+    "links": [
+      { "from": "in.then", "to": "add.exec" },
+      { "from": "in.tank", "to": "add.tank" },
+      { "from": "in.points", "to": "add.amount" },
+      { "from": "add.then", "to": "out.exec" },
+      { "from": "in.points", "to": "out.given" }
+    ]
+  }
+]
+```
+
+- **Call it** with a `function.call` node whose settings name it:
+  `{ "id": "bonus", "type": "function.call", "settings": { "function": "award" } }`.
+  The node's pins are the function's inputs and outputs. An input without a
+  `default` needs a link or a value.
+- **Inside**, `function.entry` gives the inputs and `function.return` takes
+  the outputs.
+- **`"pure": true`** makes a function that only works out values: it has no
+  exec pins and can't use nodes that do. It needs one `function.return`.
+- **`locals`** are variables of the function's own, read and written with
+  `var.get` and `var.set`. The script's variables can be used too, so a local
+  can't have the name of one.
+- **Not allowed inside**: event and hook nodes, `hook.return` and
+  `hook.call_previous`, `flow.gate` and `flow.do_once`, and calling the
+  function itself, directly or through another.
+
+How a call runs:
+
+- Inputs are read once, when the function is called. What the function does
+  later doesn't change them.
+- Locals start from their `default` on every call; nothing is kept between
+  calls.
+- `function.return` ends the function at once, out of any `flow.for_each` or
+  `flow.sequence` it is in. The caller carries on from the call's `then`.
+- If the function's chain ends without a return, the caller carries on too,
+  with the outputs at zero or none.
+- After a `flow.delay` in a function, the function and then its caller carry
+  on later, with the values of that call.
+- A pure function is worked out each time a node uses its value.
+
+Each call gets its own copy of the function when the script loads. With the
+copies, a script may have at most 4,096 nodes, 16,384 links and 32,768
+values; `scriptc --check` doesn't count these, the server does when it loads
+the script. Errors at run time name the call and the node inside it:
+`node 'bonus/add'`.
+
+Problems inside a function name it:
+`error: function 'award': node 'add' pin 'tank': needs a link (tank)`.
+
+### Shared functions
+
+Functions that several scripts use go in a file under
+`data/scripts/functions/`:
+
+```json
+{
+  "format": 1,
+  "library": true,
+  "name": "Team leader",
+  "functions": [ { "name": "team_leader", ... } ]
+}
+```
+
+A script lists the files it wants, by their path in that folder without
+`.json`, and then calls their functions like its own:
+
+```json
+"imports": ["team_leader"]
+```
+
+- A shared function sees only its own inputs and locals, and the other
+  functions in its file: not the script's variables or functions.
+- A function file holds functions and nothing else: no variables, no nodes of
+  its own, and no imports.
+- Names must differ across the script and everything it imports.
+- A script can import at most 64 files. What they hold counts towards the
+  script's limits.
+- A function file can't run by itself, but `scriptc --check
+  functions/team_leader` checks it. Check the scripts that import it too after
+  changing a function's name, inputs or outputs.
+
+Problems in an imported file name it: `error: functions/team_leader:
+function 'team_leader': ...`. With `--watch-maps`, saving a function file
+reloads the rooms whose scripts import it.
+
 ## The kinds of node
 
 `scriptc --nodes` lists every node with its pins; `scriptc --nodes --json`
@@ -149,8 +258,9 @@ Reading the mode scripts is the quickest way to learn what a rule needs:
   Flag and base touches run one by one as they happen, each seeing what the
   touches before it did: a flag captured or sent home this tick is no longer
   where a later touch found it, so that touch doesn't fire.
-- **Ending the match**: every tick, the leading tank (or team) is compared
-  with the score limit from `match.clock`; when the clock runs out
+- **Ending the match**: a function, `tank_leader` or `team_leader`, finds the
+  highest score and who holds it (nobody, if it is shared). Every tick, that
+  score is compared with the score limit from `match.clock`; when the clock runs out
   (`event.time_limit`), the leader wins and a shared lead is a draw. Either
   way it's `match.end`.
 
@@ -215,9 +325,15 @@ breakpoint stops a room for everyone in it.
   in the middle of the simulation and can't wait, so a breakpoint inside
   one is noted in the log and passed over.
 
+**In functions**, the panel, the traces and a pause say which call is
+running. A breakpoint on a function's node stops in every call of it. Step
+goes into a function; step over runs it and stops after the call.
+A breakpoint in a shared function stops whichever script calls it, and the
+pause says which one that is.
+
 Breakpoints are kept per script while the editor runs, and are sent again
-when the play-test restarts. Saving a script during a play-test reloads
-the room with it.
+when the play-test restarts. Saving a script, or a function
+file it imports, during a play-test reloads the room with it.
 
 ## Checking and testing
 

@@ -383,6 +383,14 @@ void Editor::DrawMenuBar()
         {
             NewScript();
         }
+        if (ImGui::MenuItem("New shared functions"))
+        {
+            NewFunctionFile();
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        {
+            ImGui::SetTooltip("A file in data/scripts/functions/, whose functions any script can import");
+        }
         if (ImGui::MenuItem("Open script..."))
         {
             ShowOpenScriptDialog();
@@ -887,6 +895,7 @@ void Editor::ShowSaveDialog()
         }
     }
     const std::string where = !m_doc.Path().empty() ? m_doc.Path().string()
+                              : InFunctionFile()    ? (m_dataDir / "scripts" / "functions").string() + "/"
                               : InGraph()           ? (m_dataDir / "scripts").string() + "/"
                                                     : (m_dataDir / "maps").string() + "/" + file;
     SDL_ShowSaveFileDialog(
@@ -1140,9 +1149,14 @@ void Editor::Undo()
         return;
     }
     const std::string label = m_doc.UndoLabel();
+    const edit::DocJson before = InGraph() ? m_doc.GetJson() : edit::DocJson();
     if (m_doc.Undo())
     {
         SetStatus("Undid " + label);
+        if (InGraph())
+        {
+            ShowGraphChange(before);
+        }
     }
 }
 
@@ -1153,9 +1167,14 @@ void Editor::Redo()
         return;
     }
     const std::string label = m_doc.RedoLabel();
+    const edit::DocJson before = InGraph() ? m_doc.GetJson() : edit::DocJson();
     if (m_doc.Redo())
     {
         SetStatus("Redid " + label);
+        if (InGraph())
+        {
+            ShowGraphChange(before);
+        }
     }
 }
 

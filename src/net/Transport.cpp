@@ -220,6 +220,22 @@ EnetServerTransport::~EnetServerTransport()
 
 bool EnetServerTransport::Listen(std::uint16_t port, std::size_t maxPeers, std::size_t maxPerAddress)
 {
+    return ListenOn(ENET_HOST_ANY, port, maxPeers, maxPerAddress);
+}
+
+bool EnetServerTransport::ListenLocal(std::size_t maxPeers)
+{
+    return ListenOn(ENET_HOST_TO_NET_32(0x7F000001u), 0, maxPeers, maxPeers);
+}
+
+std::uint16_t EnetServerTransport::Port() const
+{
+    return m_host ? m_host->address.port : std::uint16_t{0};
+}
+
+bool EnetServerTransport::ListenOn(std::uint32_t host, std::uint16_t port, std::size_t maxPeers,
+                                   std::size_t maxPerAddress)
+{
     if (!CryptoInit())
     {
         return false;
@@ -229,7 +245,7 @@ bool EnetServerTransport::Listen(std::uint16_t port, std::size_t maxPeers, std::
         SetIdentity(MakeIdentity());
     }
     ENetAddress address{};
-    address.host = ENET_HOST_ANY;
+    address.host = host;
     address.port = port;
     m_host = enet_host_create(&address, maxPeers, CHANNEL_COUNT, 0, 0);
     if (!m_host)
@@ -271,15 +287,18 @@ void EnetServerTransport::Verify(std::uint32_t host, std::uint16_t port, double 
         return;
     }
     ForgetExpired(now);
-    Host& h = m_hosts[host];
-    if (h.ports.size() >= std::max(MIN_PORTS_PER_HOST, 4 * m_maxPerAddress))
+    const std::size_t maxPorts = std::max(MIN_PORTS_PER_HOST, 4 * m_maxPerAddress);
+    const auto existingHost = m_hosts.find(host);
+    if (m_verified.size() >= MAX_VERIFIED_ADDRESSES &&
+        (existingHost == m_hosts.end() || existingHost->second.ports.size() < maxPorts))
+    {
+        return; // hundreds of addresses at once: newcomers wait for room
+    }
+    Host& h = existingHost != m_hosts.end() ? existingHost->second : m_hosts[host];
+    if (h.ports.size() >= maxPorts)
     {
         m_verified.erase((static_cast<std::uint64_t>(host) << 16) | h.ports.front());
         h.ports.pop_front();
-    }
-    if (m_verified.size() >= MAX_VERIFIED_ADDRESSES)
-    {
-        return; // hundreds of addresses at once: newcomers wait for room
     }
     m_verified[key] = now + VERIFIED_SECONDS;
     h.ports.push_back(port);
@@ -486,14 +505,19 @@ void EnetServerTransport::Poll(std::vector<TransportEvent>& out, std::uint32_t w
                 DeliverIncoming(m_incoming, out, {TransportEvent::Type::CONNECTED, id, std::move(clientKey), {}}, true);
                 break;
             }
-            auto opened = peer.channel.Open(ev.channelID, bytes);
+            std::vector<std::uint8_t> opened;
+            const auto status = peer.channel.OpenPacket(ev.channelID, bytes, !reliable, &opened);
             enet_packet_destroy(ev.packet);
-            if (!opened)
+            if (status == SecureChannel::OpenStatus::STALE && !reliable)
+            {
+                break; // out-of-order or duplicate unreliable packet: ignore without dropping
+            }
+            if (status != SecureChannel::OpenStatus::OK)
             {
                 Drop(id, "a packet failed its check");
                 break;
             }
-            DeliverIncoming(m_incoming, out, {TransportEvent::Type::PACKET, id, std::move(*opened), {}}, reliable);
+            DeliverIncoming(m_incoming, out, {TransportEvent::Type::PACKET, id, std::move(opened), {}}, reliable);
             break;
         }
         case ENET_EVENT_TYPE_DISCONNECT:
@@ -793,9 +817,15 @@ void EnetClientTransport::Poll(std::vector<TransportEvent>& out, std::uint32_t w
                 DeliverIncoming(m_incoming, out, {TransportEvent::Type::CONNECTED, 0, {}, {}}, true);
                 break;
             }
-            auto opened = m_state == State::READY ? m_channel.Open(channel, bytes) : std::nullopt;
+            std::vector<std::uint8_t> opened;
+            const auto status = m_state == State::READY ? m_channel.OpenPacket(channel, bytes, !reliable, &opened)
+                                                        : SecureChannel::OpenStatus::INVALID;
             enet_packet_destroy(ev.packet);
-            if (!opened)
+            if (status == SecureChannel::OpenStatus::STALE && !reliable && m_state == State::READY)
+            {
+                break; // out-of-order or duplicate unreliable packet: ignore without disconnecting
+            }
+            if (status != SecureChannel::OpenStatus::OK)
             {
                 if (m_state == State::READY)
                 {
@@ -803,7 +833,7 @@ void EnetClientTransport::Poll(std::vector<TransportEvent>& out, std::uint32_t w
                 }
                 break;
             }
-            DeliverIncoming(m_incoming, out, {TransportEvent::Type::PACKET, 0, std::move(*opened), {}}, reliable);
+            DeliverIncoming(m_incoming, out, {TransportEvent::Type::PACKET, 0, std::move(opened), {}}, reliable);
             break;
         }
         case ENET_EVENT_TYPE_DISCONNECT:

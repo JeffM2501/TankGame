@@ -6,6 +6,7 @@
 #include "game/ClientSession.h"
 #include "game/ClientSettings.h"
 #include "game/Content.h"
+#include "game/ControlsHelp.h"
 #include "game/Protocol.h"
 #include "game/ServerRoom.h"
 #include "net/Net.h"
@@ -564,7 +565,9 @@ TEST_CASE("Content messages round-trip")
     CHECK(c->entry == 7);
     CHECK(c->offset == 123456789);
     CHECK(c->data == chunk.data);
-    CHECK(net::DecodeReady(net::Encode(net::Ready{})));
+    REQUIRE(net::DecodeReady(net::Encode(net::Ready{})));
+    CHECK_FALSE(net::DecodeReady(net::Encode(net::Ready{}))->waitToSpawn);
+    CHECK(net::DecodeReady(net::Encode(net::Ready{true}))->waitToSpawn);
     const auto j = net::DecodeJoined(net::Encode(net::Joined{12, 3456}));
     REQUIRE(j);
     CHECK(j->tankId == 12);
@@ -572,6 +575,87 @@ TEST_CASE("Content messages round-trip")
     auto padded = net::Encode(net::Ready{});
     padded.push_back(0);
     CHECK_FALSE(net::DecodeReady(padded));
+}
+
+TEST_CASE("The list of controls: up in the first match until it is learned, then on its key")
+{
+    tg::game::ControlsHelp help;
+    CHECK_FALSE(help.Open());
+
+    // The first match: gone a moment after driving, aiming and firing, and only then.
+    help.StartMatch(false);
+    CHECK(help.Open());
+    CHECK_FALSE(help.Update(100.0f));
+    help.Drove();
+    help.Fired();
+    help.Aimed(-0.4f);
+    CHECK_FALSE(help.HasAimed()); // a nudge isn't aiming
+    CHECK_FALSE(help.Update(100.0f));
+    help.Aimed(0.4f); // either way counts
+    CHECK(help.HasAimed());
+    CHECK_FALSE(help.Update(1.0f));
+    CHECK(help.Open());
+    CHECK(help.Update(2.0f)); // learned
+    CHECK_FALSE(help.Open());
+    CHECK_FALSE(help.Update(100.0f)); // said once
+
+    // Later: the key alone, and it stays through play.
+    help.StartMatch(true);
+    CHECK_FALSE(help.Open());
+    CHECK_FALSE(help.Toggle());
+    CHECK(help.Open());
+    help.Drove();
+    help.Aimed(9.0f);
+    help.Fired();
+    CHECK_FALSE(help.HasDriven()); // nothing is ticked off
+    CHECK_FALSE(help.Update(100.0f));
+    CHECK(help.Open());
+    CHECK_FALSE(help.Toggle());
+    CHECK_FALSE(help.Open());
+
+    // Putting it away in the first match counts as learned; leaving the match doesn't.
+    help.StartMatch(false);
+    help.Close();
+    CHECK_FALSE(help.Open());
+    help.StartMatch(false);
+    CHECK(help.Toggle());
+    CHECK_FALSE(help.Open());
+}
+
+TEST_CASE("Controls: every action has its own keys, and a key does one thing")
+{
+    using namespace tg::game;
+    using enum ControlAction;
+    const auto& list = ControlList();
+    for (std::size_t i = 0; i < list.size(); ++i)
+    {
+        CAPTURE(list[i].id);
+        CHECK(static_cast<std::size_t>(list[i].action) == i);
+        for (const int key : list[i].defaults)
+        {
+            CHECK((key == NO_INPUT || (IsBindable(key) && Controls().ActionFor(key) == list[i].action)));
+        }
+    }
+
+    Controls c;
+    CHECK(c.ActionFor(MOUSE_INPUT + 1) == FIRE);
+    CHECK_FALSE(c.ActionFor(NO_INPUT));
+    // W moves from driving to firing; the Up arrow still drives.
+    CHECK(c.Bind(FIRE, 1, 26) == FORWARD);
+    CHECK(c.ActionFor(26) == FIRE);
+    CHECK(c.Keys(FORWARD) == std::array<int, 2>{NO_INPUT, 82});
+    // Between an action's own slots it only moves.
+    CHECK_FALSE(c.Bind(FIRE, 0, 26));
+    CHECK(c.Keys(FIRE) == std::array<int, 2>{26, NO_INPUT});
+    // Clearing, and inputs that can't be used.
+    CHECK_FALSE(c.Bind(FIRE, 0, NO_INPUT));
+    CHECK_FALSE(c.ActionFor(26));
+    const Controls before = c;
+    for (const int bad : {ESCAPE_INPUT, -1, SCANCODE_INPUTS, MOUSE_INPUT, MOUSE_INPUT + MAX_MOUSE_BUTTON + 1})
+    {
+        CHECK_FALSE(c.Bind(FIRE, 0, bad));
+        CHECK(c == before);
+    }
 }
 
 TEST_CASE("Client settings remember the name, servers and crosshair")
@@ -589,14 +673,27 @@ TEST_CASE("Client settings remember the name, servers and crosshair")
     s.reticleDistance = 80.0f;
     s.offlineMap = "twin_bases";
     s.offlineMode = "ctf";
+    s.botMap = "twin_bases";
+    s.botMode = "ffa";
+    s.botSkill = "hard";
+    s.botCount = 11;
     s.blockedNames = {"Spammer", "Bot 3"};
     s.hideFiltered = true;
     s.knownServers = {{"example.org:5154", std::string(64, 'a')}, {"127.0.0.1:27650", std::string(64, 'b')}};
     s.centralUrl = "https://central.example.org";
     s.graphicsQuality = "low";
+    s.controlsLearned = true;
+    s.crashSeen = "client-20261227-141252-1.crash.txt";
     s.effectOverrides = {{"ssao", true}, {"bloom", false}};
     s.masterVolume = 0.5f;
     s.enginesVolume = 0.3f;
+    s.mouseSensitivity = 0.65f;
+    s.invertMouse = true;
+    s.fullscreen = true;
+    s.vsync = false;
+    s.fieldOfView = 85.0f;
+    s.controls.Bind(tg::game::ControlAction::FIRE, 1, 9);                  // F as well as the left button
+    s.controls.Bind(tg::game::ControlAction::CHAT, 1, tg::game::NO_INPUT); // only one key
     tg::game::RememberServer(s, "example.org");
     tg::game::RememberServer(s, "127.0.0.1:27650");
     tg::game::RememberServer(s, "example.org"); // back to the top, once
@@ -617,6 +714,42 @@ TEST_CASE("Client settings remember the name, servers and crosshair")
         out << R"({ "graphicsQuality": "ultra" })";
     }
     CHECK(tg::game::LoadClientSettings(file, &error).graphicsQuality == "high");
+
+    // Out-of-range numbers are brought into range.
+    {
+        std::ofstream out(file, std::ios::trunc);
+        out << R"({ "mouseSensitivity": 900, "fieldOfView": 1, "fullscreen": "yes" })";
+    }
+    CHECK(tg::game::LoadClientSettings(file, &error).mouseSensitivity == tg::game::MAX_MOUSE_SENSITIVITY);
+    CHECK(tg::game::LoadClientSettings(file, &error).fieldOfView == tg::game::MIN_FIELD_OF_VIEW);
+    CHECK_FALSE(tg::game::LoadClientSettings(file, &error).fullscreen);
+
+    // The match against bots: anything unknown gives the usual one.
+    {
+        std::ofstream out(file, std::ios::trunc);
+        out << R"({ "botMode": "lobby", "botSkill": "training", "botCount": 4000 })";
+    }
+    CHECK(tg::game::LoadClientSettings(file, &error).botMode == "tdm");
+    CHECK(tg::game::LoadClientSettings(file, &error).botSkill == "easy");
+    CHECK(tg::game::LoadClientSettings(file, &error).botCount == tg::game::MAX_BOTS);
+
+    // Keys: the file's come first, one input does one thing, and actions the
+    // file doesn't name get their usual keys unless those are taken.
+    {
+        using enum tg::game::ControlAction;
+        std::ofstream(file, std::ios::trunc) << R"({ "controls": {
+            "forward": [43], "reverse": [43, 41], "turnLeft": "A", "fire": [99999999999, -4],
+            "active": [1002, 600], "nonsense": [7] } })";
+        const tg::game::Controls c = tg::game::LoadClientSettings(file, &error).controls;
+        using Keys = std::array<int, 2>;
+        CHECK(c.Keys(FORWARD) == Keys{43, 0});
+        CHECK(c.Keys(REVERSE) == Keys{0, 0}); // taken by forward, and Esc can't be used
+        CHECK(c.Keys(TURN_LEFT) == Keys{4, 80});
+        CHECK(c.Keys(FIRE) == Keys{0, 0});
+        CHECK(c.Keys(ACTIVE) == Keys{tg::game::MOUSE_INPUT + 2, 0});
+        CHECK(c.Keys(LOADOUT) == Keys{0, 0}); // Tab drives forward now
+        CHECK(c.Keys(SCOREBOARD) == Keys{20, 0});
+    }
 
     // A broken file gives the defaults and says why.
     {

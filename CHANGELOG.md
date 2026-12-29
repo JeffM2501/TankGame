@@ -26,6 +26,17 @@ Windows and Linux.
   from a kit by loadout with moving treads and wheels, post-processing (bloom,
   ambient occlusion, anti-aliasing), lights and decals for hits; sound effects
   on separate volume buses.
+- **Play vs bots:** a match against bots straight from the main menu, with no
+  server to find and no sign-in.
+- **Fire to spawn:** joining a match leaves time to choose a loadout; the tank
+  comes in on the first press of fire.
+- **Controls list:** shown over a player's first match until they have driven,
+  aimed and fired; H brings it back.
+- **Settings:** a screen for the keys and mouse buttons, mouse sensitivity and
+  inversion, full screen, vertical sync, field of view, graphics and sound.
+- **Logs and crash reports:** the client, server and editor each keep a log
+  file, and save a report if they crash. They stay on the computer; Settings,
+  Help opens the folder.
 - **Performance:** an on-screen profile (P); 32 tanks at 60 fps and beyond on
   a mid-range GPU, the server's tick checked against its budget.
 - **Hostile clients:** a server limits what any one player or address can

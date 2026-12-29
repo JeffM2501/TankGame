@@ -156,6 +156,11 @@ when the database does.
 | Certificates | Caddy renews them; the uptime monitor checks expiry | Less than 14 days left |
 | Game servers | Their heartbeats (the server list) and the host's UDP traffic graphs | An official server missing for 5 minutes; inbound UDP far above normal |
 
+The game server writes a log file per run, and a report if it crashes, in
+`~/.local/share/TankGame/TankGame/logs` of the user it runs as, or the folder
+`TANKGAME_LOGS` names (in a container, a volume, or they go with it). The
+newest 10 runs are kept. Players' names are in them, but not their chat.
+
 Alerts go to email and a phone push (most monitors do both). Someone must
 own the pager: with one operator, that is them; say so in the launch notes.
 

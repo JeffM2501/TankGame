@@ -436,6 +436,10 @@ void ServerRoom::HandleHello(Client& client, std::span<const std::uint8_t> bytes
     welcome.mode = static_cast<std::uint8_t>(m_config.mode);
     welcome.scoreLimit = static_cast<std::uint16_t>(std::clamp(m_config.scoreLimit, 0, 65535));
     welcome.timeLimit = m_config.timeLimit;
+    for (const sim::WeaponOverride& w : m_config.weapons)
+    {
+        welcome.weapons.push_back({w.weapon, w.field, w.value});
+    }
     Send(client.id, net::Encode(welcome), true);
     TG_INFO("{}'{}' connected (client {}), loading", m_tag, client.name, client.id);
 }
@@ -475,7 +479,8 @@ void ServerRoom::HandleContentRequest(Client& client, std::span<const std::uint8
 
 void ServerRoom::HandleReady(Client& client, std::span<const std::uint8_t> bytes)
 {
-    if (!net::DecodeReady(bytes))
+    const auto ready = net::DecodeReady(bytes);
+    if (!ready)
     {
         return Reject(client, "malformed ready");
     }
@@ -491,7 +496,7 @@ void ServerRoom::HandleReady(Client& client, std::span<const std::uint8_t> bytes
         }
         m_respawnAt.erase(left);
     }
-    client.tankId = m_world.AddTank(client.loadout, PickTeam(), spawnDelay);
+    client.tankId = m_world.AddTank(client.loadout, PickTeam(), spawnDelay, ready->waitToSpawn);
     m_world.SetTankName(client.tankId, client.name);
     m_world.SetTankRankTier(client.tankId, client.rankTier);
     client.viewTick = static_cast<std::uint32_t>(m_world.TickCount());

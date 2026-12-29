@@ -30,6 +30,41 @@ std::string LiteralText(const Json& v)
     return v.dump();
 }
 
+const char* ScopeName(VariableScope scope)
+{
+    switch (scope)
+    {
+    case VariableScope::ROOM:
+        return "room";
+    case VariableScope::TANK:
+        return "tank";
+    case VariableScope::LOCAL:
+        return "local";
+    }
+    return "";
+}
+
+// "award(tank: tank, points: int = 1) -> total: int"
+std::string Signature(const Function& f)
+{
+    auto pins = [](const std::vector<PinDecl>& list)
+    {
+        std::string s;
+        for (const PinDecl& p : list)
+        {
+            s += (s.empty() ? "" : ", ") + p.name + ": " + PinTypeText(p) +
+                 (p.defaultValue.is_null() ? "" : " = " + LiteralText(p.defaultValue));
+        }
+        return s;
+    };
+    return f.name + "(" + pins(f.inputs) + ")" + (f.outputs.empty() ? "" : " -> " + pins(f.outputs));
+}
+
+std::string ImportedFrom(const Function& f)
+{
+    return f.import.empty() ? "" : "   (from " + FunctionFileName(f.import) + ")";
+}
+
 class Lister
 {
 public:
@@ -39,8 +74,20 @@ public:
 
     std::string Run()
     {
-        Out("script \"" + m_g.name + "\": " + std::to_string(m_g.nodes.size()) + " nodes, " +
-            std::to_string(m_g.links.size()) + " links\n");
+        Out((m_g.library ? "function file \"" : "script \"") + m_g.name + "\"");
+        if (!m_g.library)
+        {
+            Out(": " + std::to_string(m_g.nodes.size()) + " nodes, " + std::to_string(m_g.links.size()) + " links");
+        }
+        if (!m_g.functions.empty())
+        {
+            Out(", " + std::to_string(m_g.functions.size()) + " functions");
+        }
+        for (const std::string& name : m_g.imports)
+        {
+            Out(", imports " + name);
+        }
+        Out("\n");
         if (!m_g.description.empty())
         {
             Out("  " + m_g.description + "\n");
@@ -50,18 +97,65 @@ public:
             Out("variables:\n");
             for (const Variable& v : m_g.variables)
             {
-                Out("  " + std::string(v.scope == VariableScope::ROOM ? "room " : "tank ") + TypeName(v.type) + " " +
-                    v.name + " = " + LiteralText(v.initial));
-                if (!v.description.empty())
-                {
-                    Out("   # " + v.description);
-                }
-                Out("\n");
+                Out("  " + std::string(ScopeName(v.scope)) + " " + VariableText(v));
             }
         }
+        Chains();
+        for (const auto& f : m_g.functions)
+        {
+            m_text += Lister(f->body).RunFunction(*f);
+        }
+        return m_text;
+    }
+
+    std::string RunFunction(const Function& f)
+    {
+        m_function = true;
+        Out("\n" + std::string(f.pure ? "pure " : "") + "function " + Signature(f) + ImportedFrom(f) + "\n");
+        if (!f.description.empty())
+        {
+            Out("  # " + f.description + "\n");
+        }
+        for (const Variable& v : m_g.variables)
+        {
+            if (v.scope == VariableScope::LOCAL)
+            {
+                Out("  local " + VariableText(v));
+            }
+        }
+        Chains();
+        return m_text;
+    }
+
+private:
+    const Graph& m_g;
+    std::string m_text;
+    bool m_function = false; // the graph is a function's
+
+    static std::string VariableText(const Variable& v)
+    {
+        return TypeName(v.type) + " " + v.name + " = " + LiteralText(v.initial) +
+               (v.description.empty() ? "" : "   # " + v.description) + "\n";
+    }
+
+    // Each event's chain (or the function's), and what nothing runs.
+    void Chains()
+    {
         for (std::size_t i = 0; i < m_g.nodes.size(); ++i)
         {
             const Node& n = m_g.nodes[i];
+            if (n.decl->special == NodeSpecial::FUNCTION_ENTRY && n.decl->kind == NodeKind::EVENT)
+            {
+                std::set<std::size_t> seen{i};
+                Chain(i, 0, 1, seen);
+                continue;
+            }
+            if (n.decl->special == NodeSpecial::FUNCTION_RETURN && n.decl->kind == NodeKind::PURE_VALUE)
+            {
+                std::set<std::size_t> seen; // a pure function's answer
+                Step(i, 1, seen);
+                continue;
+            }
             if (n.decl->kind != NodeKind::EVENT && n.decl->kind != NodeKind::HOOK)
             {
                 continue;
@@ -94,19 +188,14 @@ public:
         }
         if (!unreached.empty())
         {
-            Out("\nnot run by any event:");
+            Out(m_function ? "  never run:" : "\nnot run by any event:");
             for (const auto& id : unreached)
             {
                 Out(" " + id);
             }
             Out("\n");
         }
-        return m_text;
     }
-
-private:
-    const Graph& m_g;
-    std::string m_text;
 
     void Out(const std::string& s)
     {
@@ -158,7 +247,11 @@ private:
             }
             return s;
         }
-        s = n.type + "(";
+        if (n.decl->special == NodeSpecial::FUNCTION_ENTRY)
+        {
+            return n.id + "." + out.name;
+        }
+        s = (n.function.empty() ? n.type : n.function) + "(";
         bool first = true;
         for (std::size_t i = 0; i < n.decl->inputs.size(); ++i)
         {
@@ -212,7 +305,8 @@ private:
             return;
         }
         seen.insert(node);
-        std::string line = Indent(lineDepth) + n.decl->title + " [" + n.id + "]";
+        std::string line =
+            Indent(lineDepth) + (n.function.empty() ? "" : "Call ") + n.decl->title + " [" + n.id + "]";
         if (!n.variable.empty())
         {
             line += " " + n.variable;
@@ -415,7 +509,11 @@ std::vector<glm::vec2> LayoutGraph(const Graph& g, const std::function<glm::vec2
     return pos;
 }
 
-std::string GraphDiagramHtml(const Graph& g, const std::vector<Diagnostic>& diagnostics)
+namespace
+{
+
+// One graph's boxes and wires, as an SVG element.
+std::string GraphSvg(const Graph& g)
 {
     constexpr float WIDTH = 230.0f, HEADER = 24.0f, ROW = 18.0f, GAP_X = 70.0f, GAP_Y = 24.0f;
     const std::size_t count = g.nodes.size();
@@ -467,28 +565,6 @@ std::string GraphDiagramHtml(const Graph& g, const std::vector<Diagnostic>& diag
     };
 
     std::string h;
-    h += "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>" + Escape(g.name) + "</title>\n";
-    h += "<style>body{background:#1d1f22;color:#ddd;font:13px sans-serif;margin:16px}"
-         "h1{font-size:18px;margin:0 0 4px}p{margin:2px 0 8px;color:#aaa}"
-         ".err{color:#ff7b72}.warn{color:#e3b341}svg text{font:12px sans-serif;fill:#ddd}"
-         "svg .title{font-weight:bold;fill:#fff}svg .lit{fill:#9ab}</style></head><body>\n";
-    h += "<h1>" + Escape(g.name) + "</h1>\n";
-    if (!g.description.empty())
-    {
-        h += "<p>" + Escape(g.description) + "</p>\n";
-    }
-    h += "<p>" + std::to_string(count) + " nodes, " + std::to_string(g.links.size()) + " links";
-    for (const Variable& v : g.variables)
-    {
-        h += " &middot; " + std::string(v.scope == VariableScope::ROOM ? "room " : "tank ") + Escape(TypeName(v.type)) +
-             " <b>" + Escape(v.name) + "</b> = " + Escape(LiteralText(v.initial));
-    }
-    h += "</p>\n";
-    for (const Diagnostic& d : diagnostics)
-    {
-        h += std::string("<div class=\"") + (d.severity == Diagnostic::Severity::FAILURE ? "err" : "warn") + "\">" +
-             Escape(d.Text()) + "</div>\n";
-    }
     h += "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" + Num(size.x) + "\" height=\"" + Num(size.y) + "\">\n";
 
     for (const Link& l : g.links)
@@ -525,14 +601,14 @@ std::string GraphDiagramHtml(const Graph& g, const std::vector<Diagnostic>& diag
             h += "<text x=\"" + Num(p.x + WIDTH - 6) + "\" y=\"" + Num(p.y + 16) +
                  "\" text-anchor=\"end\" fill=\"#ccc\">" + Escape(n.id) + "</text>\n";
         }
-        const bool roomVariable =
-            n.variableIndex >= 0 && g.variables[static_cast<std::size_t>(n.variableIndex)].scope == VariableScope::ROOM;
+        const bool tankless =
+            n.variableIndex >= 0 && g.variables[static_cast<std::size_t>(n.variableIndex)].scope != VariableScope::TANK;
         for (std::size_t k = 0; k < n.decl->inputs.size(); ++k)
         {
             const PinDecl& pin = n.decl->inputs[k];
-            if (roomVariable && pin.name == "tank")
+            if (tankless && pin.name == "tank")
             {
-                continue; // room variables have no tank
+                continue; // only per-tank variables have one
             }
             const glm::vec2 at = inputAt(i, k);
             const ValueType t = (pin.wildcard && !n.wildcard) ? pin.type : n.InputType(k);
@@ -555,7 +631,62 @@ std::string GraphDiagramHtml(const Graph& g, const std::vector<Diagnostic>& diag
         }
         h += "</g>\n";
     }
-    h += "</svg>\n</body></html>\n";
+    h += "</svg>\n";
+    return h;
+}
+
+// "12 nodes, 14 links" and the variables (of a function: its locals).
+std::string GraphSummary(const Graph& g, bool function)
+{
+    std::string h =
+        "<p>" + std::to_string(g.nodes.size()) + " nodes, " + std::to_string(g.links.size()) + " links";
+    for (const Variable& v : g.variables)
+    {
+        if (function && v.scope != VariableScope::LOCAL)
+        {
+            continue;
+        }
+        h += " &middot; " + std::string(ScopeName(v.scope)) + " " + Escape(TypeName(v.type)) + " <b>" +
+             Escape(v.name) + "</b> = " + Escape(LiteralText(v.initial));
+    }
+    return h + "</p>\n";
+}
+
+} // namespace
+
+std::string GraphDiagramHtml(const Graph& g, const std::vector<Diagnostic>& diagnostics)
+{
+    std::string h;
+    h += "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>" + Escape(g.name) + "</title>\n";
+    h += "<style>body{background:#1d1f22;color:#ddd;font:13px sans-serif;margin:16px}"
+         "h1{font-size:18px;margin:0 0 4px}h2{font-size:15px;margin:24px 0 4px}p{margin:2px 0 8px;color:#aaa}"
+         ".err{color:#ff7b72}.warn{color:#e3b341}svg text{font:12px sans-serif;fill:#ddd}"
+         "svg .title{font-weight:bold;fill:#fff}svg .lit{fill:#9ab}</style></head><body>\n";
+    h += "<h1>" + Escape(g.name) + "</h1>\n";
+    if (!g.description.empty())
+    {
+        h += "<p>" + Escape(g.description) + "</p>\n";
+    }
+    h += GraphSummary(g, false);
+    for (const Diagnostic& d : diagnostics)
+    {
+        h += std::string("<div class=\"") + (d.severity == Diagnostic::Severity::FAILURE ? "err" : "warn") + "\">" +
+             Escape(d.Text()) + "</div>\n";
+    }
+    if (!g.library)
+    {
+        h += GraphSvg(g);
+    }
+    for (const auto& f : g.functions)
+    {
+        h += "<h2>" + std::string(f->pure ? "pure " : "") + "function " + Escape(Signature(*f) + ImportedFrom(*f)) + "</h2>\n";
+        if (!f->description.empty())
+        {
+            h += "<p>" + Escape(f->description) + "</p>\n";
+        }
+        h += GraphSummary(f->body, true) + GraphSvg(f->body);
+    }
+    h += "</body></html>\n";
     return h;
 }
 
@@ -620,6 +751,10 @@ std::string DescribeRegistry()
             s += "\n";
         }
     }
+    s += "\nFunctions (a script's own or imported ones; their pins are the function's inputs and outputs)\n"
+         "  function.call: Runs a function (setting \"function\"), or works out its values if it is pure.\n"
+         "  function.entry: In a function: where it starts, with its inputs.\n"
+         "  function.return: In a function: ends it with its outputs.\n";
     return s;
 }
 

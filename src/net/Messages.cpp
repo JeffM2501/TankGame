@@ -111,6 +111,13 @@ std::vector<std::uint8_t> Encode(const Welcome& msg)
     out.WriteU8(msg.mode);
     out.WriteU16(msg.scoreLimit);
     out.WriteF32(msg.timeLimit);
+    out.WriteVarU64(msg.weapons.size());
+    for (const WeaponOverride& w : msg.weapons)
+    {
+        out.WriteString(w.weapon);
+        out.WriteString(w.field);
+        out.WriteF32(w.value);
+    }
     return out.GetData();
 }
 
@@ -135,9 +142,11 @@ std::vector<std::uint8_t> Encode(const ContentChunk& msg)
     return out.GetData();
 }
 
-std::vector<std::uint8_t> Encode(const Ready&)
+std::vector<std::uint8_t> Encode(const Ready& msg)
 {
-    return begin(MessageType::READY).GetData();
+    BinaryWriter out = begin(MessageType::READY);
+    out.WriteBool(msg.waitToSpawn);
+    return out.GetData();
 }
 
 std::vector<std::uint8_t> Encode(const Joined& msg)
@@ -196,7 +205,9 @@ std::optional<Ready> DecodeReady(std::span<const std::uint8_t> packet)
     {
         return std::nullopt;
     }
-    return Finish(in, Ready{});
+    Ready msg;
+    msg.waitToSpawn = in.ReadBool();
+    return Finish(in, std::move(msg));
 }
 
 std::optional<Joined> DecodeJoined(std::span<const std::uint8_t> packet)
@@ -686,6 +697,22 @@ std::optional<Welcome> DecodeWelcome(std::span<const std::uint8_t> packet)
     msg.mode = in.ReadU8();
     msg.scoreLimit = in.ReadU16();
     msg.timeLimit = in.ReadF32();
+    const std::uint64_t weapons = in.ReadVarU64();
+    if (!in.Ok() || weapons > MAX_WEAPON_OVERRIDES)
+    {
+        return std::nullopt;
+    }
+    msg.weapons.resize(static_cast<std::size_t>(weapons));
+    for (WeaponOverride& w : msg.weapons)
+    {
+        w.weapon = in.ReadString(MAX_ID_LENGTH);
+        w.field = in.ReadString(MAX_ID_LENGTH);
+        w.value = in.ReadF32();
+        if (!in.Ok())
+        {
+            return std::nullopt;
+        }
+    }
     return Finish(in, std::move(msg));
 }
 

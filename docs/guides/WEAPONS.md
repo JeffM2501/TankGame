@@ -177,6 +177,30 @@ The shipped weapons are worked examples of each kind:
 - `dirshield`: a shield;
 - `repairfield`: an area.
 
+## Changing values in one room
+
+A room in the server's config file can have its own weapon values, over
+those of `data/defs/weapons.json`:
+
+```json
+{ "name": "Low gravity", "map": "proving_ground", "mode": "ffa",
+  "weapons": {
+    "mortar": { "gravity": 0.4, "splashRadius": 9 },
+    "cannon": { "damage": 60, "speed": 140 }
+  } }
+```
+
+- **What can change:** any number in the table above, and
+  `explodeOnExpire`. Not `type`, `slots`, `lock`, `name`, `color` or
+  `casing`.
+- **Where:** in that room only, for players, bots and drones. The lobby
+  takes `weapons` too. Rooms that players open use the usual values.
+- **Players need nothing.** The server sends the values as they join, so
+  their aiming, prediction and loadout screen match.
+- **Mistakes stop the server starting**, with the reason: an unknown
+  weapon or field, one that weapon type doesn't use, or a value out of
+  range (the ranges are in `src/sim/WeaponOverrides.cpp`).
+
 ## Releasing it
 
 - **A weapon is a game release.** `data/defs` is not downloaded: client

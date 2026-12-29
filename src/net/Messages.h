@@ -104,6 +104,17 @@ inline constexpr std::uint64_t MAX_CONTENT_FILE_BYTES = 64ull << 20;   // any on
 inline constexpr std::uint64_t MAX_CONTENT_TOTAL_BYTES = 256ull << 20; // a whole manifest
 inline constexpr std::size_t CONTENT_CHUNK_BYTES = 8 * 1024;
 
+// A weapon value this room changes from data/defs (sim/WeaponOverrides.h).
+struct WeaponOverride
+{
+    std::string weapon;
+    std::string field;
+    float value = 0.0f;
+
+    bool operator==(const WeaponOverride&) const = default;
+};
+inline constexpr std::size_t MAX_WEAPON_OVERRIDES = 4096;
+
 // Accepted: the client fetches what the manifest lists (from its own data,
 // its cache or the server), then sends Ready and gets its tank in Joined.
 struct Welcome
@@ -116,9 +127,10 @@ struct Welcome
     std::vector<ManifestEntry> manifest; // entry 0 is the map
     std::uint8_t teams = 2;              // 1 = free-for-all
     bool friendlyFire = false;
-    std::uint8_t mode = 1;        // sim::GameMode
-    std::uint16_t scoreLimit = 0; // 0 = none
-    float timeLimit = 0.0f;       // seconds, 0 = none
+    std::uint8_t mode = 1;                    // sim::GameMode
+    std::uint16_t scoreLimit = 0;             // 0 = none
+    float timeLimit = 0.0f;                   // seconds, 0 = none
+    std::vector<WeaponOverride> weapons = {}; // applied over the client's defs while in this room
 };
 
 struct Reject
@@ -143,6 +155,7 @@ struct ContentChunk
 
 struct Ready
 {
+    bool waitToSpawn = false; // spawn when the player first fires, not at once
 };
 
 struct Joined

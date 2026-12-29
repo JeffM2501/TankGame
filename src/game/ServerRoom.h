@@ -13,6 +13,7 @@
 #include "sim/Map.h"
 #include "sim/RoomScripts.h"
 #include "sim/Visibility.h"
+#include "sim/WeaponOverrides.h"
 #include "sim/World.h"
 
 #include <array>
@@ -108,6 +109,9 @@ struct RoomConfig
     // The room's rules as scripts, in layers (see sim/RoomScripts.h). Empty: the built-in rules only.
     std::vector<std::shared_ptr<const script::Program>> scripts = {};
     std::string name = {}; // the room's name on its server (log lines start with it)
+    // Weapon values this room changes, told to its clients. The Defs the room
+    // is given must have them applied already.
+    std::vector<sim::WeaponOverride> weapons = {};
 };
 
 // Why a map can't host this mode (capture the flag needs a flag base for

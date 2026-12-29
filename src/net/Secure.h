@@ -135,14 +135,27 @@ public:
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> Open(std::uint8_t channel,
                                                                 std::span<const std::uint8_t> packet);
 
+    enum class OpenStatus
+    {
+        OK,
+        STALE,   // replayed or outside the replay window (not tampered)
+        INVALID, // truncated, wrong channel, or failed authentication tag
+    };
+    // Like Open(), but when `allowOutOfOrder` is true (unreliable channels)
+    // authentic packets within the last 64 counters are accepted out of order,
+    // and replays/too-old counters report STALE instead of INVALID.
+    [[nodiscard]] OpenStatus OpenPacket(std::uint8_t channel, std::span<const std::uint8_t> packet,
+                                        bool allowOutOfOrder, std::vector<std::uint8_t>* out);
+
 private:
     void Wipe();
 
     bool m_valid = false;
     std::array<std::uint8_t, 32> m_receiveKey{};
     std::array<std::uint8_t, 32> m_sendKey{};
-    std::array<std::uint64_t, SECURE_CHANNELS> m_sent{};     // next counter to send
-    std::array<std::uint64_t, SECURE_CHANNELS> m_received{}; // next counter acceptable
+    std::array<std::uint64_t, SECURE_CHANNELS> m_sent{};         // next counter to send
+    std::array<std::uint64_t, SECURE_CHANNELS> m_received{};     // next counter above the highest opened
+    std::array<std::uint64_t, SECURE_CHANNELS> m_replayWindow{}; // seen bits below m_received (bit 0 = m_received - 1)
 };
 
 // --- 2. Key exchange ------------------------------------------------------------

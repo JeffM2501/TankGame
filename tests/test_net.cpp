@@ -31,6 +31,7 @@ TEST_CASE("Hello and Welcome round-trip")
     w.snapshotInterval = 2;
     w.mapName = "proving_ground";
     w.contentHash = tg::HashBytes(std::vector<std::uint8_t>{1, 2, 3});
+    w.weapons = {{"cannon", "damage", 60.0f}, {"mortar", "gravity", 0.5f}};
     w.manifest = {{ManifestEntry::Kind::MAP, "proving_ground", 3477, tg::HashBytes(std::vector<std::uint8_t>{4})},
                   {ManifestEntry::Kind::MODEL, "props/crate", 11404, tg::HashBytes(std::vector<std::uint8_t>{5})}};
     const auto welcome = DecodeWelcome(Encode(w));
@@ -42,6 +43,7 @@ TEST_CASE("Hello and Welcome round-trip")
     CHECK(welcome->contentHash == w.contentHash);
     CHECK(welcome->manifest == w.manifest);
     CHECK(welcome->teams == 2);
+    CHECK(welcome->weapons == w.weapons);
 
     const auto reject = DecodeReject(Encode(Reject{"room is full"}));
     REQUIRE(reject);

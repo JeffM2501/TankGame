@@ -8,6 +8,8 @@
 
 #include <glm/gtc/constants.hpp>
 
+#include <algorithm>
+
 using namespace tg;
 using namespace tg::sim;
 
@@ -176,10 +178,13 @@ TEST_CASE("Tank climbs a low step and lands on a box with Jump Jets")
     // ...until we rise above it on the jets, then drift forward and land on it.
     TankInput jets;
     jets.active = true;
-    Run(world, id, jets, 22);
+    constexpr int JET_TICKS = 22;
+    Run(world, id, jets, JET_TICKS);
     CHECK(world.FindTank(id)->position.y > 1.2f);
-    // Jets drain 15 J/s, exactly the medium chassis' recharge: the charge holds steady.
-    CHECK(world.FindTank(id)->charge == doctest::Approx(world.FindTank(id)->stats.capacitor));
+    // The jets drain charge while the chassis recharges it, never above full.
+    const TankStats& stats = world.FindTank(id)->stats;
+    const float net = (RepoDefs().FindAccessory("jumpjets")->drain - stats.recharge) * JET_TICKS / 60.0f;
+    CHECK(world.FindTank(id)->charge == doctest::Approx(std::min(stats.capacitor, stats.capacitor - net)));
     Run(world, id, TankInput{1.0f}, 10);
     Run(world, id, TankInput{}, 60);
     const Tank* t = world.FindTank(id);

@@ -7,6 +7,7 @@
 //   1. the map's script:    data/scripts/maps/<map file name>.json, if there is one
 //   2. room overrides:      each one named (a name under data/scripts/, or a .json file)
 //
+// Scripts take shared functions from data/scripts/functions/ (see script/Graph.h).
 // Entity ids in a script must name entities of the room's map.
 
 #include "sim/Defs.h"
@@ -38,6 +39,7 @@ struct RoomScript
     std::filesystem::path file;
     std::shared_ptr<const script::Program> program;
     std::vector<std::string> warnings;
+    std::vector<std::filesystem::path> imports; // the function files it takes in
 };
 
 [[nodiscard]] const char* LayerName(RoomScript::Layer layer); // "map", "override"

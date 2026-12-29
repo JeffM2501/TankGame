@@ -636,12 +636,354 @@ TEST_CASE("Compiling: entity ids and gate settings")
     CHECK(bad.diagnostics[0].pin == "start_open");
 }
 
+namespace
+{
+
+Json Port(const std::string& name, const std::string& type, Json initial = nullptr)
+{
+    Json p{{"name", name}, {"type", type}};
+    if (!initial.is_null())
+    {
+        p["default"] = std::move(initial);
+    }
+    return p;
+}
+
+// A function; an action unless `pure`. Its entry is "in" and its return, if it has one, "out".
+Json MakeFunction(const std::string& name, Json inputs, Json outputs, Json nodes, Json links,
+                  Json locals = Json::array(), bool pure = false)
+{
+    nodes.push_back(MakeNode("in", "function.entry"));
+    return {{"name", name},   {"pure", pure},   {"inputs", inputs}, {"outputs", outputs},
+            {"nodes", nodes}, {"links", links}, {"locals", locals}};
+}
+
+Json CallOf(const std::string& id, const std::string& function, Inputs inputs = {})
+{
+    Json n = MakeNode(id, "function.call", std::move(inputs));
+    n["settings"] = Json::object({{"function", function}});
+    return n;
+}
+
+Json WithFunctions(Json g, Json functions)
+{
+    g["functions"] = std::move(functions);
+    return g;
+}
+
+// A script on a fake game, with its errors.
+struct Rig
+{
+    FakeHost host;
+    Runtime rt{host};
+    std::vector<ScriptError> errors;
+
+    explicit Rig(const Json& g)
+    {
+        rt.onError = [this](const ScriptError& e)
+        {
+            errors.push_back(e);
+        };
+        rt.Add(Build(g));
+    }
+    void Start()
+    {
+        rt.BeginTick();
+        rt.Raise("event.match_started");
+    }
+    int Get(const std::string& variable)
+    {
+        return rt.GetVariable(0, variable).i;
+    }
+};
+
+// Counts tanks up to `limit` in a loop inside a sequence, and returns from
+// inside both: first(limit) = the first tank whose place reaches `limit`.
+// Logs "loop" for each tank looked at, and "after" if the sequence went on.
+Json FirstFunction()
+{
+    return MakeFunction(
+        "first", Json::array({Port("limit", "int")}), Json::array({Port("place", "int"), Port("found", "bool")}),
+        Json::array({MakeNode("seq", "flow.sequence"), MakeNode("all", "tanks.all"), MakeNode("each", "flow.for_each"),
+                     MakeNode("look", "debug.log", {{"text", "loop"}}), MakeNode("far", "compare.greater_equal"),
+                     MakeNode("is", "flow.branch"), MakeNode("out", "function.return", {{"found", true}}),
+                     MakeNode("after", "debug.log", {{"text", "after"}})}),
+        Json::array({Wire("in.then", "seq.exec"), Wire("seq.then1", "each.exec"), Wire("seq.then2", "after.exec"),
+                     Wire("all.result", "each.list"), Wire("each.body", "look.exec"), Wire("look.then", "is.exec"),
+                     Wire("each.index", "far.a"), Wire("in.limit", "far.b"), Wire("far.result", "is.condition"),
+                     Wire("is.true", "out.exec"), Wire("each.index", "out.place")}));
+}
+
+} // namespace
+
+TEST_CASE("Script functions: inputs, outputs, defaults and fresh locals")
+{
+    // bump(by = 5): runs = runs + 1; n = n + by; returns n. n starts at 100 each call.
+    const Json bump = MakeFunction(
+        "bump", Json::array({Port("by", "int", 5)}), Json::array({Port("n", "int")}),
+        Json::array({MakeNode("runs", "var.get", {}, "runs"), MakeNode("more", "math.add", {{"b", 1}}),
+                     MakeNode("setRuns", "var.set", {}, "runs"), MakeNode("n", "var.get", {}, "n"),
+                     MakeNode("sum", "math.add"), MakeNode("setN", "var.set", {}, "n"),
+                     MakeNode("out", "function.return")}),
+        Json::array({Wire("in.then", "setRuns.exec"), Wire("runs.value", "more.a"), Wire("more.result", "setRuns.value"),
+                     Wire("setRuns.then", "setN.exec"), Wire("n.value", "sum.a"), Wire("in.by", "sum.b"),
+                     Wire("sum.result", "setN.value"), Wire("setN.then", "out.exec"), Wire("n.value", "out.n")}),
+        Json::array({Port("n", "int", 100)}));
+    // Called once with the default, once with 1, and once for each tank.
+    Rig rig(WithFunctions(
+        MakeGraph(Json::array({MakeNode("s", "event.match_started"), CallOf("a", "bump"), CallOf("b", "bump", {{"by", 1}}),
+                               MakeNode("setA", "var.set", {}, "a"), MakeNode("setB", "var.set", {}, "b"),
+                               MakeNode("all", "tanks.all"), MakeNode("each", "flow.for_each"), CallOf("c", "bump"),
+                               MakeNode("setC", "var.set", {}, "c")}),
+                  Json::array({Wire("s.then", "a.exec"), Wire("a.then", "b.exec"), Wire("b.then", "setA.exec"),
+                               Wire("a.n", "setA.value"), Wire("setA.then", "setB.exec"), Wire("b.n", "setB.value"),
+                               Wire("setB.then", "each.exec"), Wire("all.result", "each.list"),
+                               Wire("each.body", "c.exec"), Wire("c.then", "setC.exec"), Wire("c.n", "setC.value")}),
+                  Json::array({Var("runs", "int"), Var("a", "int"), Var("b", "int"), Var("c", "int")})),
+        Json::array({bump})));
+    rig.Start();
+    CHECK(rig.errors.empty());
+    CHECK(rig.Get("a") == 105); // a's outputs outlive the call to b
+    CHECK(rig.Get("b") == 101);
+    CHECK(rig.Get("c") == 105); // the third time round the loop too
+    CHECK(rig.Get("runs") == 5);
+    rig.Start();
+    CHECK(rig.Get("a") == 105);
+    CHECK(rig.Get("runs") == 10);
+}
+
+TEST_CASE("Script functions: a return leaves the loops it is in, and only those")
+{
+    // For each of three tanks: first(1), then add the answer to a total. The caller's own loop goes on.
+    const Json g = WithFunctions(
+        MakeGraph(Json::array({MakeNode("s", "event.match_started"), MakeNode("all", "tanks.all"),
+                               MakeNode("each", "flow.for_each"), CallOf("find", "first"), MakeNode("t", "var.get", {}, "total"),
+                               MakeNode("sum", "math.add"), MakeNode("store", "var.set", {}, "total"),
+                               MakeNode("done", "debug.log", {{"text", "done"}}), MakeNode("no", "debug.log", {{"text", "none"}}),
+                               MakeNode("ok", "flow.branch")}),
+                  Json::array({Wire("s.then", "each.exec"), Wire("all.result", "each.list"), Wire("each.body", "find.exec"),
+                               Wire("each.index", "find.limit"), Wire("find.then", "ok.exec"),
+                               Wire("find.found", "ok.condition"), Wire("ok.true", "store.exec"), Wire("ok.false", "no.exec"),
+                               Wire("t.value", "sum.a"), Wire("find.place", "sum.b"), Wire("sum.result", "store.value"),
+                               Wire("each.completed", "done.exec")}),
+                  Json::array({Var("total", "int")})),
+        Json::array({FirstFunction()}));
+    Rig rig(g);
+    rig.Start();
+    CHECK(rig.errors.empty());
+    CHECK(rig.Get("total") == 0 + 1 + 2);
+    // One, two and three looks; never the rest of the function's sequence; the caller finishes once.
+    CHECK(rig.host.logs == std::vector<std::string>{"loop", "loop", "loop", "loop", "loop", "loop", "done"});
+
+    // A chain that ends without a return carries on in the caller, with nothing left of the last call's outputs.
+    Json never = g;
+    never["links"][3] = Wire("shift.result", "find.limit"); // limits 1, 3, 5: found, not, not
+    never["nodes"].push_back(MakeNode("twice", "math.multiply", {{"b", 2}}));
+    never["nodes"].push_back(MakeNode("shift", "math.add", {{"b", 1}}));
+    never["links"].push_back(Wire("each.index", "twice.a"));
+    never["links"].push_back(Wire("twice.result", "shift.a"));
+    Rig late(never);
+    late.Start();
+    CHECK(late.errors.empty());
+    CHECK(late.Get("total") == 1);
+    CHECK(late.host.logs == std::vector<std::string>{"loop", "loop", "loop", "loop", "loop", "after", "none", "loop", "loop",
+                                                     "loop", "after", "none", "done"});
+}
+
+TEST_CASE("Script functions: a function's return leaves its caller's loop alone")
+{
+    // outer(): for each tank: first(1), log; returns at the second tank.
+    const Json outer = MakeFunction(
+        "outer", Json::array(), Json::array({Port("n", "int")}),
+        Json::array({MakeNode("all", "tanks.all"), MakeNode("each", "flow.for_each"), CallOf("find", "first", {{"limit", 1}}),
+                     MakeNode("step", "debug.log", {{"text", "step"}}), MakeNode("second", "compare.equal"),
+                     MakeNode("is", "flow.branch"), MakeNode("out", "function.return", {{"n", 42}})}),
+        Json::array({Wire("in.then", "each.exec"), Wire("all.result", "each.list"), Wire("each.body", "find.exec"),
+                     Wire("find.then", "step.exec"), Wire("step.then", "is.exec"), Wire("each.index", "second.a"),
+                     Wire("find.place", "second.b"), Wire("second.result", "is.condition"), Wire("is.true", "out.exec")}));
+    Rig rig(WithFunctions(MakeGraph(Json::array({MakeNode("s", "event.match_started"), CallOf("go", "outer"),
+                                                 MakeNode("store", "var.set", {}, "n")}),
+                                    Json::array({Wire("s.then", "go.exec"), Wire("go.then", "store.exec"),
+                                                 Wire("go.n", "store.value")}),
+                                    Json::array({Var("n", "int")})),
+                          Json::array({outer, FirstFunction()})));
+    rig.Start();
+    CHECK(rig.errors.empty());
+    CHECK(rig.Get("n") == 42);
+    CHECK(rig.host.logs == std::vector<std::string>{"loop", "loop", "step", "loop", "loop", "step"});
+}
+
+TEST_CASE("Script functions: inputs are read once; pure functions are worked out where used")
+{
+    // keep(n): x = 50; returns n (what x was when it was called).
+    const Json keep = MakeFunction("keep", Json::array({Port("n", "int")}), Json::array({Port("was", "int")}),
+                                   Json::array({MakeNode("set", "var.set", {{"value", 50}}, "x"),
+                                                MakeNode("out", "function.return")}),
+                                   Json::array({Wire("in.then", "set.exec"), Wire("set.then", "out.exec"),
+                                                Wire("in.n", "out.was")}));
+    // half(v: float) = v * by, where by is a local nothing sets; quarter(v) = half(half(v)).
+    const Json half = MakeFunction("half", Json::array({Port("v", "float")}), Json::array({Port("r", "float")}),
+                                   Json::array({MakeNode("by", "var.get", {}, "by"), MakeNode("m", "math.multiply"),
+                                                MakeNode("out", "function.return")}),
+                                   Json::array({Wire("in.v", "m.a"), Wire("by.value", "m.b"), Wire("m.result", "out.r")}),
+                                   Json::array({Port("by", "float", 0.5)}), true);
+    const Json quarter = MakeFunction("quarter", Json::array({Port("v", "float")}), Json::array({Port("r", "float")}),
+                                      Json::array({CallOf("h1", "half"), CallOf("h2", "half"),
+                                                   MakeNode("out", "function.return")}),
+                                      Json::array({Wire("in.v", "h1.v"), Wire("h1.r", "h2.v"), Wire("h2.r", "out.r")}),
+                                      Json::array(), true);
+    Rig rig(WithFunctions(
+        MakeGraph(Json::array({MakeNode("s", "event.match_started"), MakeNode("x", "var.get", {}, "x"),
+                               CallOf("k", "keep"), MakeNode("setWas", "var.set", {}, "was"), CallOf("q", "quarter"),
+                               MakeNode("setQ", "var.set", {}, "q")}),
+                  Json::array({Wire("s.then", "k.exec"), Wire("x.value", "k.n"), Wire("k.then", "setWas.exec"),
+                               Wire("k.was", "setWas.value"), Wire("setWas.then", "setQ.exec"), Wire("x.value", "q.v"),
+                               Wire("q.r", "setQ.value")}),
+                  Json::array({Var("x", "int", "room", 7), Var("was", "int"), Var("q", "float")})),
+        Json::array({keep, half, quarter})));
+    rig.Start();
+    CHECK(rig.errors.empty());
+    CHECK(rig.Get("was") == 7);
+    CHECK(rig.Get("x") == 50);
+    CHECK(rig.rt.GetVariable(0, "q").f == doctest::Approx(12.5f)); // x as it is by then, an int read as a float
+}
+
+TEST_CASE("Script functions: a delay inside keeps each call's values")
+{
+    // later(who): waits a second, then returns who. The event runs twice before either is due.
+    const Json later = MakeFunction("later", Json::array({Port("who", "tank")}), Json::array({Port("name", "string")}),
+                                    Json::array({MakeNode("wait", "flow.delay", {{"seconds", 1}}),
+                                                 MakeNode("name", "tank.name"), MakeNode("keep", "var.set", {}, "kept"),
+                                                 MakeNode("kept", "var.get", {}, "kept"),
+                                                 MakeNode("out", "function.return")}),
+                                    Json::array({Wire("in.then", "keep.exec"), Wire("in.who", "name.tank"),
+                                                 Wire("name.result", "keep.value"), Wire("keep.then", "wait.exec"),
+                                                 Wire("wait.then", "out.exec"), Wire("kept.value", "out.name")}),
+                                    Json::array({Port("kept", "string")}));
+    Rig rig(WithFunctions(MakeGraph(Json::array({MakeNode("s", "event.tank_spawned"), CallOf("l", "later"),
+                                                 MakeNode("log", "debug.log")}),
+                                    Json::array({Wire("s.then", "l.exec"), Wire("s.tank", "l.who"),
+                                                 Wire("l.then", "log.exec"), Wire("l.name", "log.text")})),
+                          Json::array({later})));
+    rig.rt.BeginTick();
+    rig.rt.Raise("event.tank_spawned", {Value::Tank(1)});
+    rig.rt.Raise("event.tank_spawned", {Value::Tank(2)});
+    CHECK(rig.host.logs.empty());
+    CHECK(rig.rt.PendingDelays(0) == 2);
+    rig.rt.Update(1.1f);
+    CHECK(rig.errors.empty());
+    CHECK(rig.host.logs == std::vector<std::string>{"T1", "T2"});
+}
+
+TEST_CASE("Script functions: hooks can use them; errors name the call")
+{
+    // A pure function answers a damage hook, on top of the default.
+    const Json more = MakeFunction("more", Json::array({Port("d", "float")}), Json::array({Port("r", "float")}),
+                                   Json::array({MakeNode("a", "math.add", {{"b", 1.5}}), MakeNode("out", "function.return")}),
+                                   Json::array({Wire("in.d", "a.a"), Wire("a.result", "out.r")}), Json::array(), true);
+    Rig hook(WithFunctions(MakeGraph(Json::array({MakeNode("h", "hook.damage"), MakeNode("p", "hook.call_previous"),
+                                                  CallOf("m", "more"), MakeNode("r", "hook.return")}),
+                                     Json::array({Wire("h.then", "p.exec"), Wire("p.then", "r.exec"), Wire("p.result", "m.d"),
+                                                  Wire("m.r", "r.value")})),
+                           Json::array({more})));
+    hook.host.defaultDamage = 10.0f;
+    hook.rt.BeginTick();
+    CHECK(hook.rt.Hook("hook.damage", {Value::Tank(1), Value::Tank(2), Value::Number(3.0f)}).f == doctest::Approx(11.5f));
+
+    // A function that runs out of its caller's budget.
+    const Json slow = MakeFunction("slow", Json::array(), Json::array(),
+                                   Json::array({MakeNode("all", "tanks.all"), MakeNode("each", "flow.for_each"),
+                                                MakeNode("log", "debug.log", {{"text", "x"}})}),
+                                   Json::array({Wire("in.then", "each.exec"), Wire("all.result", "each.list"),
+                                                Wire("each.body", "log.exec")}));
+    Rig rig(WithFunctions(MakeGraph(Json::array({MakeNode("s", "event.match_started"), CallOf("go", "slow")}),
+                                    Json::array({Wire("s.then", "go.exec")})),
+                          Json::array({slow})));
+    rig.host.tankCount = 10000;
+    rig.Start();
+    REQUIRE(rig.errors.size() == 1);
+    CHECK(rig.errors[0].node.starts_with("go/"));
+    CHECK(rig.errors[0].message.find("instructions in one run") != std::string::npos);
+}
+
+TEST_CASE("Script functions: compile errors and size limits")
+{
+    // Nothing runs this call: it compiles, and does nothing.
+    Rig idle(WithFunctions(MakeGraph(Json::array({CallOf("f", "first", {{"limit", 0}})}), Json::array()),
+                           Json::array({FirstFunction()})));
+    idle.Start();
+    CHECK(idle.host.logs.empty());
+
+    // A mistake in a function called twice is said once, with the function's own node id.
+    const Json open = MakeFunction("open", Json::array(), Json::array(),
+                                   Json::array({MakeNode("door", "mover.start", {{"mover", Guid::Generate().ToString()}})}),
+                                   Json::array({Wire("in.then", "door.exec")}));
+    const CompileResult bad = Compile(CheckGraph(
+        WithFunctions(MakeGraph(Json::array({MakeNode("s", "event.match_started"), CallOf("a", "open"), CallOf("b", "open")}),
+                                Json::array({Wire("s.then", "a.exec"), Wire("a.then", "b.exec")})),
+                      Json::array({open}))));
+    CHECK_FALSE(bad.program);
+    REQUIRE(bad.diagnostics.size() == 1);
+    CHECK(bad.diagnostics[0].function == "open");
+    CHECK(bad.diagnostics[0].node == "door");
+
+    // f0(v) = v + 1; each fN calls the one before twice, so fN adds 2^N.
+    auto doubling = [](int levels)
+    {
+        Json functions = Json::array();
+        for (int i = 0; i <= levels; ++i)
+        {
+            const std::string below = "f" + std::to_string(i - 1);
+            const Json ports = Json::array({Port("v", "int")});
+            functions.push_back(
+                i == 0 ? MakeFunction("f0", ports, ports,
+                                      Json::array({MakeNode("a", "math.add", {{"b", 1}}), MakeNode("out", "function.return")}),
+                                      Json::array({Wire("in.v", "a.a"), Wire("a.result", "out.v")}), Json::array(), true)
+                       : MakeFunction("f" + std::to_string(i), ports, ports,
+                                      Json::array({CallOf("a", below), CallOf("b", below), MakeNode("out", "function.return")}),
+                                      Json::array({Wire("in.v", "a.v"), Wire("a.v", "b.v"), Wire("b.v", "out.v")}),
+                                      Json::array(), true));
+        }
+        return WithFunctions(
+            MakeGraph(Json::array({MakeNode("s", "event.match_started"),
+                                   CallOf("top", "f" + std::to_string(levels), {{"v", 0}}), MakeNode("store", "var.set", {}, "n")}),
+                      Json::array({Wire("s.then", "store.exec"), Wire("top.v", "store.value")}),
+                      Json::array({Var("n", "int")})),
+            functions);
+    };
+    Rig deep(doubling(9)); // 3 + 7 * 2^9 - 4 = 3583 nodes
+    deep.Start();
+    CHECK(deep.errors.empty());
+    CHECK(deep.Get("n") == 512);
+    for (const int levels : {10, 200}) // twice as many, and more than could ever be counted
+    {
+        const CompileResult r = Compile(CheckGraph(doubling(levels)));
+        CHECK_FALSE(r.program);
+        REQUIRE(r.diagnostics.size() == 1);
+        CHECK(r.diagnostics[0].message.find("more than 4096 nodes") != std::string::npos);
+    }
+    CompileOptions options;
+    options.maxLinks = 100;
+    CHECK(Compile(CheckGraph(doubling(9)), options).diagnostics.at(0).message.find("links") != std::string::npos);
+    options = {};
+    options.maxRegisters = 100;
+    CHECK(Compile(CheckGraph(doubling(9)), options).diagnostics.at(0).message.find("values") != std::string::npos);
+}
+
 TEST_CASE("Damaged scripts that still check run without harm")
 {
     const auto dir = FindDataDir();
     REQUIRE(dir);
     const auto good = LoadJsonFile(ScriptPath(*dir, "examples/kill_streak"));
     REQUIRE(good);
+    const Json functions = WithFunctions(
+        MakeGraph(Json::array({MakeNode("s", "event.tick"), MakeNode("all", "tanks.all"), MakeNode("each", "flow.for_each"),
+                               CallOf("find", "first"), MakeNode("store", "var.set", {}, "n")}),
+                  Json::array({Wire("s.then", "each.exec"), Wire("all.result", "each.list"), Wire("each.body", "find.exec"),
+                               Wire("each.index", "find.limit"), Wire("find.then", "store.exec"),
+                               Wire("find.place", "store.value")}),
+                  Json::array({Var("n", "int")})),
+        Json::array({FirstFunction()}));
     std::uint32_t rng = 777;
     auto next = [&]
     {
@@ -671,12 +1013,29 @@ TEST_CASE("Damaged scripts that still check run without harm")
                                  "flow.gate",
                                  "timer.start",
                                  Json::array({1, 2, 3})};
-    int ran = 0;
-    for (int round = 0; round < 2000; ++round)
+    int ran = 0, ranFunctions = 0;
+    for (int round = 0; round < 4000; ++round)
     {
-        Json g = *good;
+        const bool withFunctions = round >= 2000;
+        Json g = withFunctions ? functions : *good;
         for (int e = 0; e < 2; ++e)
         {
+            if (withFunctions)
+            {
+                // Rewire: a link takes an end of another, or goes.
+                Json& links = next() % 4 ? g["functions"][0]["links"] : g["links"];
+                const std::size_t link = next() % links.size();
+                const char* end = next() % 2 ? "from" : "to";
+                if (next() % 4)
+                {
+                    links[link][end] = Json(links[next() % links.size()][end]);
+                }
+                else
+                {
+                    links.erase(link);
+                }
+                continue;
+            }
             Json* at = &g;
             for (int depth = 0; depth < 4; ++depth)
             {
@@ -702,9 +1061,13 @@ TEST_CASE("Damaged scripts that still check run without harm")
         {
             continue;
         }
-        ++ran;
+        ++(withFunctions ? ranFunctions : ran);
         FakeHost host;
         Runtime rt(host);
+        rt.onError = [](const ScriptError& e)
+        {
+            CHECK_MESSAGE(e.message.find("compiler bug") == std::string::npos, e.Text());
+        };
         rt.Add(std::make_shared<const Program>(*r.program));
         for (int tick = 0; tick < 5; ++tick)
         {
@@ -734,4 +1097,6 @@ TEST_CASE("Damaged scripts that still check run without harm")
     }
     MESSAGE(ran, " of 2000 damaged scripts still compiled and ran");
     CHECK(ran > 100);
+    MESSAGE(ranFunctions, " of 2000 damaged scripts with functions still compiled and ran");
+    CHECK(ranFunctions > 100);
 }

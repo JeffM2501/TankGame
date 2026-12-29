@@ -962,16 +962,24 @@ void Editor::DrawProblems()
         ImGui::PushStyleColor(ImGuiCol_Text,
                               p.error ? ImVec4(1.0f, 0.48f, 0.42f, 1.0f) : ImVec4(0.91f, 0.76f, 0.35f, 1.0f));
         const bool clicked = ImGui::Selectable(std::format("{}  {}", p.error ? "error" : "warning", p.text).c_str());
-        if (clicked && p.source && InGraph())
+        if (clicked && InGraph())
         {
-            const edit::DocJson& nodes = edit::GraphNodes(m_doc);
-            if (*p.source < nodes.size() && nodes[*p.source].contains("id"))
+            const edit::DocJson& nodes = edit::GraphNodes(edit::GraphRef(m_doc, p.function));
+            const bool node = p.source && *p.source < nodes.size() && nodes[*p.source].contains("id");
+            // The status bar and the list follow what is shown: nothing of this one is used after.
+            if (const edit::Problem problem = p; !problem.import.empty())
             {
-                m_selection = {"node:" + nodes[*p.source]["id"].get<std::string>()};
-                FrameSelection();
+                OpenImport(problem.import, problem.function);
+                ImGui::PopStyleColor();
+                ImGui::PopID();
+                break;
             }
+            ShowGraphNode(p.function, node ? nodes[*p.source]["id"].get<std::string>() : std::string());
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+            break;
         }
-        else if (clicked && p.source && InModel())
+        if (clicked && p.source && InModel())
         {
             m_selection = {"collider:" + std::to_string(*p.source)};
             FrameSelection();
