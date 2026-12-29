@@ -16,8 +16,12 @@
 #include <ixwebsocket/IXNetSystem.h>
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <chrono>
+#include <map>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <thread>
 
 using namespace tg::online;
@@ -412,4 +416,45 @@ TEST_CASE("The game server's link to the account service survives whatever playe
     {
         CHECK(nlohmann::json::accept(body));
     }
+}
+
+TEST_CASE("A game server that starts before the account service gets its ticket keys soon after")
+{
+    ix::initNetSystem();
+    ix::HttpServer service{0, "127.0.0.1"};
+    std::atomic<int> asked{0};
+    service.setOnConnectionCallback(
+        [&](ix::HttpRequestPtr r, std::shared_ptr<ix::ConnectionState>)
+        {
+            if (r->uri == "/tickets/keys")
+            {
+                return ++asked <= 2 ? FakeCentral::Reply(502, "")
+                                    : FakeCentral::Reply(200, R"({"keys":[{"id":7,"public_key":")" +
+                                                                  std::string(64, 'a') + R"("}]})");
+            }
+            return FakeCentral::Reply(200, R"({"status":"listed"})");
+        });
+    const auto [listening, why] = service.listen();
+    REQUIRE_MESSAGE(listening, why);
+    service.start();
+    {
+        ServerCentral::Config config;
+        config.serviceUrl = "http://127.0.0.1:" + std::to_string(service.getPort());
+        config.identity = tg::net::MakeIdentity();
+        config.name = "Early";
+        config.keysRetrySeconds = 0.05; // keysSeconds stays at five minutes
+        ServerCentral link(config);
+        link.Start();
+        std::optional<std::map<std::uint32_t, tg::net::PublicKey>> keys;
+        for (int i = 0; i < 1000 && !keys; ++i)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            keys = link.TakeKeys();
+        }
+        REQUIRE(keys);
+        CHECK(keys->count(7) == 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(asked == 3); // and then it leaves the service alone
+    }
+    service.stop();
 }

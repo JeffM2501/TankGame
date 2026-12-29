@@ -79,6 +79,8 @@ RoomSpec ParseRoomSpec(const Json& j)
         spec.timeLimit = std::max(0.0f, j.at("timeLimit").get<float>()) * 60.0f;
     }
     spec.bots = std::clamp(JsonGetOr(j, "bots", 0), 0, sim::MAX_PLAYERS_PER_ROOM);
+    // One place stays free, so a room that is only filled up never looks full.
+    spec.minPlayers = std::clamp(JsonGetOr(j, "minPlayers", 0), 0, sim::MAX_PLAYERS_PER_ROOM - 1);
     spec.botLoadout = JsonGetOr<std::string>(j, "botLoadout", "");
     if (const auto s = j.find("botSkill"); s != j.end())
     {
@@ -301,14 +303,6 @@ std::unique_ptr<HostedRoom> HostedRoom::Build(const sim::Defs& defs, const std::
             }
         }
     }
-    hosted->m_stamp = hosted->m_seenStamp = FileTimes(hosted->m_watched);
-    hosted->m_room = std::make_unique<ServerRoom>(roomDefs, map, std::move(config));
-    ServerRoom& room = *hosted->m_room;
-    if (room.GetConfig().mode == sim::GameMode::CAPTURE_THE_FLAG && room.GetWorld().Flags().size() < 2)
-    {
-        return fail("map '" + map.name + "' has no team flags for capture the flag");
-    }
-
     // Bots cycle through the role presets and starter builds unless told otherwise.
     std::vector<std::string> builds;
     if (!spec.botLoadout.empty())
@@ -326,6 +320,21 @@ std::unique_ptr<HostedRoom> HostedRoom::Build(const sim::Defs& defs, const std::
             builds.push_back(id);
         }
     }
+    config.minPlayers = spec.minPlayers;
+    config.fillBuilds = builds;
+    hosted->m_stamp = hosted->m_seenStamp = FileTimes(hosted->m_watched);
+    hosted->m_room = std::make_unique<ServerRoom>(roomDefs, map, std::move(config));
+    ServerRoom& room = *hosted->m_room;
+    if (room.GetConfig().mode == sim::GameMode::CAPTURE_THE_FLAG && room.GetWorld().Flags().size() < 2)
+    {
+        return fail("map '" + map.name + "' has no team flags for capture the flag");
+    }
+
+    if (spec.minPlayers > 0 && spec.bots == 0 && !defs.presets.contains(builds.front()) &&
+        !defs.FindChassis(builds.front()))
+    {
+        return fail("could not add a bot with loadout '" + builds.front() + "'");
+    }
     for (int i = 0; i < spec.bots && !builds.empty(); ++i)
     {
         const std::string& build = builds[static_cast<std::size_t>(i) % builds.size()];
@@ -342,6 +351,10 @@ std::unique_ptr<HostedRoom> HostedRoom::Build(const sim::Defs& defs, const std::
     lines.push_back(std::format("{}, {} team{}{}; {}", sim::ModeName(mode), teams, teams == 1 ? "" : "s",
                                 spec.friendlyFire ? ", friendly fire" : "",
                                 LimitText(room.GetConfig().scoreLimit, room.GetConfig().timeLimit)));
+    if (spec.minPlayers > 0)
+    {
+        lines.push_back(std::format("bots fill it up to {} while anyone is playing", spec.minPlayers));
+    }
     return hosted;
 }
 

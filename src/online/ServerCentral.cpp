@@ -204,8 +204,9 @@ void ServerCentral::Run()
             const auto now = Clock::now();
             if (keysWanted || now >= nextKeys)
             {
-                FetchKeys();
-                nextKeys = now + std::chrono::milliseconds(static_cast<long long>(m_config.keysSeconds * 1000.0));
+                // The service may still be starting (both start with the machine): ask again soon.
+                const double wait = FetchKeys() ? m_config.keysSeconds : m_config.keysRetrySeconds;
+                nextKeys = Clock::now() + std::chrono::milliseconds(static_cast<long long>(wait * 1000.0));
             }
             if (!applied && now >= nextApply)
             {
@@ -440,13 +441,13 @@ void ServerCentral::SendResults()
     }
 }
 
-void ServerCentral::FetchKeys()
+bool ServerCentral::FetchKeys()
 {
     const auto response = m_http->Get(m_config.serviceUrl + "/tickets/keys");
     if (response->statusCode != 200)
     {
         TG_WARN("account service: can't fetch the ticket keys: {}", ErrorOf(response));
-        return;
+        return false;
     }
     std::map<std::uint32_t, net::PublicKey> keys;
     try
@@ -468,16 +469,17 @@ void ServerCentral::FetchKeys()
     catch (const nlohmann::json::exception&)
     {
         TG_WARN("account service: unexpected ticket key list");
-        return;
+        return false;
     }
     if (keys == m_keys)
     {
-        return;
+        return true;
     }
     TG_INFO("account service: {} ticket key{}", keys.size(), keys.size() == 1 ? "" : "s");
     m_keys = keys;
     const std::lock_guard lock(m_mutex);
     m_newKeys = std::move(keys);
+    return true;
 }
 
 } // namespace tg::online

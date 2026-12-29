@@ -2,7 +2,8 @@
 // The format is described in src/game/RoomManager.h.
 {
   "contentRate": 256,                 // map downloads, KB/s per client
-  "lobby": { "map": "proving_ground" },
+  // minPlayers: while anyone is in the room, bots fill it up to this many.
+  "lobby": { "map": "proving_ground", "minPlayers": 2 },
   "rooms": [
     { "name": "Twin Bases CTF", "map": "twin_bases", "mode": "ctf", "bots": 5, "botSkill": "normal" },
     { "name": "Gatehouse TDM", "map": "gatehouse", "mode": "tdm", "bots": 5, "timeLimit": 10,

@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <charconv>
 #include <format>
@@ -38,6 +39,11 @@
 #include <string_view>
 #include <vector>
 
+#ifndef _WIN32
+#include <poll.h>
+#include <unistd.h>
+#endif
+
 namespace
 {
 
@@ -47,18 +53,57 @@ std::atomic<bool> g_quit{false};
 std::mutex g_consoleMutex;
 std::deque<std::string> g_consoleLines;
 
+void AddConsoleLine(std::string line)
+{
+    if (!line.empty() && line.back() == '\r')
+    {
+        line.pop_back();
+    }
+    const std::lock_guard lock(g_consoleMutex);
+    g_consoleLines.push_back(std::move(line));
+}
+
 void PollConsole()
 {
+#ifdef _WIN32
     std::string line;
     while (std::getline(std::cin, line))
     {
-        if (!line.empty() && line.back() == '\r')
-        {
-            line.pop_back();
-        }
-        const std::lock_guard lock(g_consoleMutex);
-        g_consoleLines.push_back(std::move(line));
+        AddConsoleLine(std::move(line));
     }
+#else
+    // Never blocked in a read: glibc's exit() waits for a thread that is
+    // reading stdin, so a server whose console stays open (a pipe) would hang.
+    std::string text;
+    while (!g_quit)
+    {
+        pollfd in{STDIN_FILENO, POLLIN, 0};
+        if (::poll(&in, 1, 200) <= 0)
+        {
+            continue; // nothing typed, or a signal
+        }
+        char buffer[1024];
+        const ssize_t n = ::read(STDIN_FILENO, buffer, sizeof(buffer));
+        if (n < 0 && (errno == EINTR || errno == EAGAIN))
+        {
+            continue;
+        }
+        if (n <= 0)
+        {
+            break; // closed
+        }
+        text.append(buffer, static_cast<std::size_t>(n));
+        for (std::size_t end = text.find('\n'); end != std::string::npos; end = text.find('\n'))
+        {
+            AddConsoleLine(text.substr(0, end));
+            text.erase(0, end + 1);
+        }
+    }
+    if (!text.empty())
+    {
+        AddConsoleLine(std::move(text)); // a last line without its end
+    }
+#endif
 }
 
 void OnSignal(int)
@@ -72,6 +117,7 @@ struct Options
     std::uint64_t maxTicks = 0; // 0 = run until Ctrl+C
     std::string map = "proving_ground";
     int bots = 0;
+    int minPlayers = 0;     // bots fill the room up to this many while anyone is playing
     std::string botLoadout; // preset or chassis id; empty = cycle through all
     tg::game::BotSkill botSkill = tg::game::BotSkill::NORMAL;
     int teams = 0; // 0 = the mode's default (2 for team modes)
@@ -151,6 +197,14 @@ bool ParseOptions(int argc, char** argv, Options& opt)
         else if (arg == "--bots" && hasValue)
         {
             if (!ParseNumber(std::string_view(argv[++i]), opt.bots))
+            {
+                return false;
+            }
+        }
+        else if (arg == "--min-players" && hasValue)
+        {
+            if (!ParseNumber(std::string_view(argv[++i]), opt.minPlayers) || opt.minPlayers < 0 ||
+                opt.minPlayers >= tg::sim::MAX_PLAYERS_PER_ROOM)
             {
                 return false;
             }
@@ -319,6 +373,7 @@ int main(int argc, char** argv)
                    "              [--score-limit N] [--time-limit MINUTES]   (0 = no limit)\n"
                    "              [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill training|easy|normal|hard] "
                    "[--ticks N]\n"
+                   "              [--min-players N]   (bots fill the room up to N while anyone is playing)\n"
                    "              [--script NAME|FILE]...   (room rules layered over the mode's and map's scripts)\n"
                    "              [--content-rate KB/S]   (map downloads, per client; default 256)\n"
                    "              [--max-per-address N]   (connections from one IP address; default 8)\n"
@@ -394,6 +449,7 @@ int main(int argc, char** argv)
             room.timeLimit = static_cast<float>(opt.timeLimitMinutes * 60.0);
         }
         room.bots = opt.bots;
+        room.minPlayers = opt.minPlayers;
         room.botLoadout = opt.botLoadout;
         room.botSkill = opt.botSkill;
         room.scripts = opt.scripts;
@@ -533,9 +589,12 @@ int main(int argc, char** argv)
     std::signal(SIGINT, OnSignal);
     std::signal(SIGTERM, OnSignal);
 
-    // Operator commands typed at the console (help lists them). The thread
-    // blocks reading, so it is left to end with the process.
-    std::thread(PollConsole).detach();
+    // Operator commands typed at the console (help lists them). On Windows the
+    // thread blocks reading, so it is left to end with the process.
+    std::thread console(PollConsole);
+#ifdef _WIN32
+    console.detach();
+#endif
     TG_INFO("type help for the console commands");
 
     tg::FixedTimestep clock(tg::sim::TICK_RATE);
@@ -706,5 +765,10 @@ int main(int argc, char** argv)
     }
     central.reset();
     transport.Shutdown();
+    g_quit = true; // --ticks ends the loop without it
+    if (console.joinable())
+    {
+        console.join();
+    }
     return 0;
 }

@@ -60,6 +60,7 @@ public:
         std::uint16_t port = 0;
         double heartbeatSeconds = 30.0;
         double keysSeconds = 300.0;
+        double keysRetrySeconds = 5.0; // after a failure: players can't join without the keys
     };
 
     explicit ServerCentral(Config config);
@@ -118,7 +119,7 @@ private:
     void Run();
     bool Apply();
     void Heartbeat();
-    void FetchKeys();
+    bool FetchKeys();
     void SendResults();
     long long NextTime();
 

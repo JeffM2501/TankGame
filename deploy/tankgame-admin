@@ -1,0 +1,8 @@
+#!/bin/sh
+# The master server's admin tool, as its own user: sudo tankgame-admin servers
+# (installed in /usr/local/bin; the commands are in services/central/README.md)
+[ "$(id -u)" = 0 ] || { echo "Run it with sudo." >&2; exit 1; }
+cd /opt/tankgame/current/admin || exit 1
+exec runuser -u tankmaster -- env \
+    TANKGAME_ADMIN_DB="Host=/var/run/postgresql;Database=tankgame;Username=tankmaster" \
+    TANKGAME_ADMIN_ORIGIN=http://localhost:5081 dotnet tankgame-admin.dll "$@"

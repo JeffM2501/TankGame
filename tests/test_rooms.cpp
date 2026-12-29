@@ -101,7 +101,7 @@ TEST_CASE("Server config files")
           "landing": "Duel",
           "rooms": [
             { "name": "Duel", "map": "proving_ground", "mode": "ffa", "scoreLimit": 5, "timeLimit": 3,
-              "bots": 1, "botSkill": "hard", "botLoadout": "sniper", "scripts": ["examples/kill_points"] },
+              "bots": 1, "minPlayers": 4, "botSkill": "hard", "botLoadout": "sniper", "scripts": ["examples/kill_points"] },
             { "name": "Bases", "map": "twin_bases", "mode": "ctf", "teams": 2, "friendlyFire": true }
           ]
         })");
@@ -118,6 +118,8 @@ TEST_CASE("Server config files")
         CHECK(duel.timeLimit == doctest::Approx(180.0f));
         CHECK(duel.botSkill == BotSkill::HARD);
         CHECK(duel.botLoadout == "sniper");
+        CHECK(duel.minPlayers == 4);
+        CHECK(config->lobby.minPlayers == 0); // off unless asked for
         CHECK(duel.scripts == std::vector<std::string>{"examples/kill_points"});
         CHECK_FALSE(config->rooms[1].scoreLimit); // the mode's default
         CHECK(config->rooms[1].friendlyFire);
@@ -443,6 +445,143 @@ TEST_CASE("Players move between rooms over one connection")
     CHECK(lobby.GetRoom().GetWorld().Tanks().size() == 2);
 }
 
+TEST_CASE("Bots fill a room up to minPlayers while someone is playing")
+{
+    std::string error;
+    RoomManager rooms(GetDefs(), DataDir());
+    ServerConfig config = TwoRooms();
+    config.lobby.minPlayers = 2;
+
+    SUBCASE("alone in the lobby, a player has a bot to fight, until another player comes")
+    {
+        REQUIRE_MESSAGE(rooms.Configure(config, &error), error);
+        ServerRoom& lobby = rooms.GetRoom(0).GetRoom();
+        Pump(rooms, {}, 10);
+        CHECK(lobby.BotCount() == 0); // nobody there
+
+        Player ann(rooms, 1, MakeHello("Ann"));
+        ann.autoReady = false;
+        Pump(rooms, {&ann}, 5);
+        CHECK(lobby.BotCount() == 0); // still loading
+        ann.autoReady = true;
+        Pump(rooms, {&ann}, 2);
+        REQUIRE(ann.session.GetState() == ClientSession::State::PLAYING);
+        CHECK(lobby.BotCount() == 1);
+        CHECK(lobby.GetWorld().Tanks().size() == 2);
+
+        // It does fight: Ann, who just stands there, gets hit.
+        const std::uint32_t annTank = lobby.TankOf(1);
+        bool hit = false;
+        for (int i = 0; i < 120 * static_cast<int>(sim::TICK_RATE) && !hit; ++i)
+        {
+            Pump(rooms, {&ann});
+            const sim::Tank* tank = lobby.GetWorld().FindTank(annTank);
+            REQUIRE(tank);
+            hit = tank->lastHitTimer > 0.0f || !tank->alive;
+        }
+        CHECK(hit);
+
+        Player bo(rooms, 2, MakeHello("Bo"));
+        Pump(rooms, {&ann, &bo}, 2);
+        CHECK(lobby.PlayerCount() == 2);
+        CHECK(lobby.BotCount() == 0);
+        CHECK(lobby.GetWorld().Tanks().size() == 2);
+
+        rooms.OnDisconnect(1);
+        Pump(rooms, {&bo}, 2);
+        REQUIRE(lobby.BotCount() == 1);
+        const bool named = std::any_of(lobby.GetWorld().Tanks().begin(), lobby.GetWorld().Tanks().end(),
+                                       [](const sim::Tank& t)
+                                       {
+                                           return t.name.starts_with("Bot 1 ");
+                                       });
+        CHECK(named); // numbers are used again
+
+        // Moving to another room leaves this one empty too.
+        bo.Send(bo.session.JoinRoom(rooms.FindRoom("Free for all")->Id()));
+        Pump(rooms, {&bo}, 3);
+        CHECK(lobby.BotCount() == 0);
+        CHECK(lobby.GetWorld().Tanks().empty());
+    }
+    SUBCASE("the room's own bots count and stay, and teams stay even")
+    {
+        config.rooms[0].minPlayers = 6; // it has 2 bots
+        REQUIRE_MESSAGE(rooms.Configure(config, &error), error);
+        ServerRoom& ctf = rooms.FindRoom("Twin Bases CTF")->GetRoom();
+        CHECK(ctf.BotCount() == 2);
+        auto teamSizes = [&]
+        {
+            std::map<int, int> sizes;
+            for (const sim::Tank& t : ctf.GetWorld().Tanks())
+            {
+                ++sizes[t.team];
+            }
+            return sizes;
+        };
+        std::vector<std::unique_ptr<Player>> players;
+        std::vector<Player*> all;
+        for (std::uint32_t id = 1; id <= 6; ++id)
+        {
+            players.push_back(std::make_unique<Player>(rooms, id, MakeHello(std::format("P{}", id), "Twin Bases CTF")));
+            all.push_back(players.back().get());
+            Pump(rooms, all, 3);
+            CHECK(ctf.PlayerCount() == id);
+            CHECK(ctf.BotCount() == std::max<std::size_t>(2, 6 - std::min<std::size_t>(id, 6)));
+            const auto sizes = teamSizes();
+            CHECK(std::abs(sizes.at(0) - sizes.at(1)) <= 1);
+        }
+        for (std::uint32_t id = 1; id <= 6; ++id)
+        {
+            rooms.OnDisconnect(id);
+        }
+        Pump(rooms, {}, 2);
+        CHECK(ctf.BotCount() == 2);
+    }
+    SUBCASE("a bot filling up never keeps a player out")
+    {
+        config.rooms[1].minPlayers = sim::MAX_PLAYERS_PER_ROOM - 1;
+        REQUIRE_MESSAGE(rooms.Configure(config, &error), error);
+        ServerRoom& ffa = rooms.FindRoom("Free for all")->GetRoom();
+        std::vector<std::unique_ptr<Player>> players;
+        std::vector<Player*> all;
+        for (std::uint32_t id = 1; id <= sim::MAX_PLAYERS_PER_ROOM; ++id)
+        {
+            players.push_back(std::make_unique<Player>(rooms, id, MakeHello(std::format("P{}", id), "Free for all")));
+            all.push_back(players.back().get());
+            Pump(rooms, all);
+            CHECK(players.back()->session.GetState() != ClientSession::State::REJECTED);
+            CHECK(ffa.GetWorld().Tanks().size() <= sim::MAX_PLAYERS_PER_ROOM);
+        }
+        Pump(rooms, all, 2);
+        CHECK(ffa.PlayerCount() == sim::MAX_PLAYERS_PER_ROOM);
+        CHECK(ffa.BotCount() == 0);
+        CHECK_FALSE(ffa.HasRoom());
+    }
+    SUBCASE("a build nobody has is refused as the room is built")
+    {
+        config.lobby.botLoadout = "hovercraft";
+        CHECK_FALSE(rooms.Configure(config, &error));
+        CHECK(error.find("hovercraft") != std::string::npos);
+    }
+}
+
+TEST_CASE("The sample server configs load, with a bot for whoever is alone in the lobby")
+{
+    std::string error;
+    for (const auto& file : {DataDir() / "server.json", DataDir().parent_path() / "deploy" / "server.json"})
+    {
+        if (!std::filesystem::exists(file))
+        {
+            continue; // a package has no deploy folder
+        }
+        const auto config = LoadServerConfig(file, &error);
+        REQUIRE_MESSAGE(config, error);
+        CHECK(config->lobby.minPlayers == 2);
+        RoomManager rooms(GetDefs(), DataDir());
+        CHECK_MESSAGE(rooms.Configure(*config, &error), error);
+    }
+}
+
 TEST_CASE("Weapon overrides: what a room may change")
 {
     const auto apply = [](const char* json)
@@ -494,7 +633,9 @@ TEST_CASE("A room's weapon values hold in that room only, on the server and its 
     const auto config = LoadServerConfig(WriteTemp("tg_weapon_rooms.json", std::format(R"({{
       "rooms": [ {{ "name": "Plain", "mode": "ffa" }},
                  {{ "name": "Big guns", "mode": "ffa", "weapons": {{ "{}": {{ "damage": 77, "cooldown": 0.5 }} }} }} ]
-    }})", gun)), &error);
+    }})",
+                                                                                       gun)),
+                                         &error);
     REQUIRE_MESSAGE(config, error);
     RoomManager rooms(GetDefs(), DataDir());
     REQUIRE_MESSAGE(rooms.Configure(*config, &error), error);

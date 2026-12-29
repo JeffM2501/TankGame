@@ -199,7 +199,7 @@ std::size_t ServerRoom::PlayerCount() const
 
 bool ServerRoom::HasRoom() const
 {
-    return PlayerCount() + m_bots.size() < static_cast<std::size_t>(sim::MAX_PLAYERS_PER_ROOM);
+    return PlayerCount() + m_bots.size() - FillBotCount() < static_cast<std::size_t>(sim::MAX_PLAYERS_PER_ROOM);
 }
 
 std::optional<sim::Loadout> ServerRoom::LoadoutOf(std::uint32_t clientId) const
@@ -278,8 +278,6 @@ void ServerRoom::OnDisconnect(std::uint32_t clientId)
 
 void ServerRoom::RemoveClientTank(const Client& client)
 {
-    // What this does to the match happens between ticks: its events are
-    // handled here, since the next tick starts a new list.
     const std::size_t before = m_world.Events().size();
     m_world.ForfeitTank(client.tankId);
     if (const auto entry = m_matchPlayers.find(client.accountId);
@@ -299,8 +297,14 @@ void ServerRoom::RemoveClientTank(const Client& client)
             now + static_cast<std::uint64_t>(std::ceil(tank->respawnTimer * static_cast<float>(sim::TICK_RATE)));
     }
     m_world.RemoveTank(client.tankId);
+    HandleEventsSince(before);
+}
+
+void ServerRoom::HandleEventsSince(std::size_t first)
+{
+    // The next tick starts a new list, so these are handled now.
     const auto& all = m_world.Events();
-    const std::vector<sim::SimEvent> events(all.begin() + static_cast<std::ptrdiff_t>(std::min(before, all.size())),
+    const std::vector<sim::SimEvent> events(all.begin() + static_cast<std::ptrdiff_t>(std::min(first, all.size())),
                                             all.end());
     LogMatchEvents(events);
     for (const sim::SimEvent& e : events)
@@ -311,6 +315,79 @@ void ServerRoom::RemoveClientTank(const Client& client)
         }
     }
     m_pendingEvents.insert(m_pendingEvents.end(), events.begin(), events.end());
+}
+
+std::size_t ServerRoom::FillBotCount() const
+{
+    return static_cast<std::size_t>(std::count_if(m_bots.begin(), m_bots.end(),
+                                                  [](const Bot& b)
+                                                  {
+                                                      return b.fill;
+                                                  }));
+}
+
+std::size_t ServerRoom::FillBotsWanted() const
+{
+    // Those still loading don't count: until they have a tank there is nobody to play against.
+    const auto joined = static_cast<std::size_t>(std::count_if(m_clients.begin(), m_clients.end(),
+                                                               [](const auto& kv)
+                                                               {
+                                                                   return kv.second.joined;
+                                                               }));
+    const std::size_t others = joined + m_bots.size() - FillBotCount();
+    const auto least = static_cast<std::size_t>(std::max(0, m_config.minPlayers));
+    return joined > 0 && least > others ? least - others : 0;
+}
+
+void ServerRoom::AddFillBots()
+{
+    if (m_config.fillBuilds.empty())
+    {
+        return;
+    }
+    const std::size_t wanted = FillBotsWanted();
+    for (std::size_t n = FillBotCount(); n < wanted; ++n)
+    {
+        if (AddBot(m_config.fillBuilds[m_nextFillBuild++ % m_config.fillBuilds.size()]) == 0)
+        {
+            return;
+        }
+        m_bots.back().fill = true;
+        TG_INFO("{}{} fills the room up", m_tag, TankName(m_bots.back().tankId));
+    }
+}
+
+void ServerRoom::TrimFillBots()
+{
+    const std::size_t wanted = FillBotsWanted();
+    for (std::size_t n = FillBotCount(); n > wanted; --n)
+    {
+        // From the biggest team, so the teams stay even; of those, the last to come.
+        std::map<int, int> sizes;
+        for (const sim::Tank& t : m_world.Tanks())
+        {
+            ++sizes[t.team];
+        }
+        auto leaving = m_bots.end();
+        int most = 0;
+        for (auto it = m_bots.begin(); it != m_bots.end(); ++it)
+        {
+            const sim::Tank* tank = m_world.FindTank(it->tankId);
+            const int size = tank ? sizes[tank->team] : 0;
+            if (it->fill && size >= most)
+            {
+                leaving = it;
+                most = size;
+            }
+        }
+        const std::uint32_t tankId = leaving->tankId;
+        TG_INFO("{}{} makes way", m_tag, TankName(tankId));
+        m_bots.erase(leaving);
+        const std::size_t before = m_world.Events().size();
+        m_world.ForfeitTank(tankId); // whoever was beating it gets the kill, as when a player leaves
+        m_world.RemoveTank(tankId);
+        HandleEventsSince(before);
+    }
 }
 
 void ServerRoom::SetLink(std::uint32_t clientId, const LinkState& link)
@@ -487,6 +564,7 @@ void ServerRoom::HandleReady(Client& client, std::span<const std::uint8_t> bytes
     client.welcomed = false;
     client.downloads.clear();
     client.joined = true;
+    TrimFillBots(); // first, so the player takes the leaving bot's place in its team
     float spawnDelay = 0.0f;
     if (const auto left = m_respawnAt.find(RespawnKey(client.accountId, client.id)); left != m_respawnAt.end())
     {
@@ -670,11 +748,20 @@ std::uint32_t ServerRoom::AddBot(const std::string& presetOrChassis)
     {
         return 0;
     }
-    ++m_botCount;
-    m_world.SetTankName(id, "Bot " + std::to_string(m_botCount) + " (" + role + ")");
+    // The first free number: bots that fill the room up come and go.
+    int number = 1;
+    while (std::any_of(m_bots.begin(), m_bots.end(),
+                       [&](const Bot& b)
+                       {
+                           return b.number == number;
+                       }))
+    {
+        ++number;
+    }
+    m_world.SetTankName(id, "Bot " + std::to_string(number) + " (" + role + ")");
     m_world.SetTankBot(id, true);
     // In each team, every third bot guards the base; the rest go for the flag.
-    Bot bot{id};
+    Bot bot{id, number};
     const sim::Tank* tank = m_world.FindTank(id);
     const auto teammates = std::count_if(m_bots.begin(), m_bots.end(),
                                          [&](const Bot& b)
@@ -1100,6 +1187,11 @@ void ServerRoom::LogMatchEvents(const std::vector<sim::SimEvent>& events)
 
 void ServerRoom::Tick()
 {
+    if (!m_world.ScriptsPaused())
+    {
+        TrimFillBots();
+        AddFillBots();
+    }
     for (auto& [id, client] : m_clients)
     {
         if (client.joined)

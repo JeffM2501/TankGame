@@ -1,0 +1,2 @@
+# These run on Linux: no Windows line endings, whatever core.autocrlf says.
+* text eol=lf

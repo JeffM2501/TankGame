@@ -29,7 +29,7 @@
 //
 // {
 //   "contentRate": 256,                       // map downloads, KB/s per client
-//   "lobby": { "map": "proving_ground", "bots": 0 },
+//   "lobby": { "map": "proving_ground", "bots": 0, "minPlayers": 2 },
 //   "landing": "Lobby",                       // where newcomers go (default: the lobby)
 //   "rooms": [
 //     { "name": "Twin Bases CTF", "map": "twin_bases", "mode": "ctf",   // ffa, tdm, ctf
@@ -37,6 +37,8 @@
 //       "scoreLimit": 3, "timeLimit": 15,     // minutes; leave out for the mode's defaults, 0 = none
 //       "bots": 6, "botSkill": "normal",      // training (for testing), easy, normal, hard
 //       "botLoadout": "",                     // a preset or chassis id; empty = a mix
+//       "minPlayers": 8,                      // while anyone is playing, bots fill the room up to this many
+//                                             // (players and "bots" count), and make way as players join; default 0
 //       "scripts": ["examples/sudden_death"], // override scripts (see sim/RoomScripts.h)
 //       "weapons": { "cannon": { "damage": 60 } } } // this room's weapon values (see sim/WeaponOverrides.h)
 //   ],
@@ -91,9 +93,10 @@ struct RoomSpec
     std::optional<int> scoreLimit;  // unset: the mode's default; 0 = none
     std::optional<float> timeLimit; // seconds; unset: the mode's default; 0 = none
     int bots = 0;
+    int minPlayers = 0;     // bots fill up to this many while anyone is playing (see RoomConfig)
     std::string botLoadout; // preset or chassis id; empty = cycle through all
     BotSkill botSkill = BotSkill::NORMAL;
-    std::vector<std::string> scripts; // override scripts
+    std::vector<std::string> scripts;              // override scripts
     std::vector<sim::WeaponOverride> weapons = {}; // values it changes from the defs
 };
 

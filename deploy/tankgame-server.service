@@ -1,0 +1,44 @@
+# The TankGame game server. Installed by install-server.sh; its rooms are in
+# /etc/tankgame/server.json. Its console is tankgame-server.socket.
+[Unit]
+Description=TankGame game server
+After=network-online.target tankgame-master.service
+Wants=network-online.target
+
+[Service]
+User=tankserver
+Group=tankserver
+Sockets=tankgame-server.socket
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+# Its identity key and the season's DM list: /var/lib/tankgame-server.
+StateDirectory=tankgame-server
+StateDirectoryMode=0700
+LogsDirectory=tankgame-server
+LogsDirectoryMode=0750
+WorkingDirectory=/var/lib/tankgame-server
+Environment=TANKGAME_DATA=/opt/tankgame/current/game/data
+Environment=TANKGAME_LOGS=/var/log/tankgame-server
+# Two workers beside the network thread leave a core for the other services.
+ExecStart=/opt/tankgame/current/game/server --central https://tankgame.hopto.org --public-host tankgame.hopto.org --port 27650 --server-name TankGame --config /etc/tankgame/server.json --identity /var/lib/tankgame-server/server_identity.key --dm-contacts /var/lib/tankgame-server/dm_contacts.json --workers 2
+Restart=always
+RestartSec=5
+# It saves and closes at once when told to stop.
+TimeoutStopSec=5
+UMask=0077
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

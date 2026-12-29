@@ -388,7 +388,7 @@ TEST_CASE("Renaming a variable renames it in functions, and only where it means 
     REQUIRE(doc.Set("v", DocPointer("/variables"),
                     DocJson::array({{{"name", "total"}, {"type", "int"}, {"scope", "room"}}})));
     const std::string get = Add(doc, "team_leader", "var.get", "total");
-    CHECK_FALSE(RenameGraphVariable(doc, {}, 0, "best").Ok());            // the function's local
+    CHECK_FALSE(RenameGraphVariable(doc, {}, 0, "best").Ok());             // the function's local
     CHECK_FALSE(RenameGraphVariable(doc, "team_leader", 0, "total").Ok()); // the script's
     CHECK_FALSE(RenameGraphVariable(doc, "team_leader", 0, "who").Ok());
     CHECK_FALSE(RenameGraphVariable(doc, "team_leader", 0, "a b").Ok());
@@ -406,7 +406,8 @@ TEST_CASE("Part of a graph becomes a function, or is refused with the reason")
     MapDocument doc = OpenInlined();
     const auto before = Play(Build(doc), 5, 60);
     const ExtractedFunction e = ExtractFunction(
-        doc, {"isEnemy", "enemies", "addKill", "killPoint", "teamPoint", "friendlyPenalty", "teamPenalty", "killerTeam"},
+        doc,
+        {"isEnemy", "enemies", "addKill", "killPoint", "teamPoint", "friendlyPenalty", "teamPenalty", "killerTeam"},
         "score_kill");
     REQUIRE_MESSAGE(e.edits.Ok(), e.edits.error);
     CHECK(e.call == "score_kill");
@@ -424,7 +425,8 @@ TEST_CASE("Part of a graph becomes a function, or is refused with the reason")
     CHECK(doc.GetJson() == OpenInlined().GetJson());
 
     // Pure nodes alone make a pure function.
-    const ExtractedFunction pure = ExtractFunction(doc, {"noKiller", "ownFault", "selfDestroyed", "nobody"}, "own_fault");
+    const ExtractedFunction pure =
+        ExtractFunction(doc, {"noKiller", "ownFault", "selfDestroyed", "nobody"}, "own_fault");
     REQUIRE_MESSAGE(pure.edits.Ok(), pure.edits.error);
     MapDocument made = doc;
     Do(made, pure.edits);
@@ -483,6 +485,10 @@ TEST_CASE("A script does the same after any part of it becomes a function")
             const GraphRef graph(doc, function);
             const DocJson& nodes = GraphNodes(graph);
             const DocJson& links = GraphLinks(graph);
+            if (nodes.empty() || links.empty())
+            {
+                continue; // no rules, no parts (the lobby's)
+            }
             for (int trial = 0; trial < 40; ++trial)
             {
                 // A random connected part, grown along the links.

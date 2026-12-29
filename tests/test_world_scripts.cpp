@@ -969,32 +969,39 @@ TEST_CASE("Shipped scripts: Gatehouse's hill, kill points, sudden death")
     }
 }
 
-TEST_CASE("The lobby harms nobody and never ends")
+TEST_CASE("In the lobby tanks fight, but nothing scores and it never ends")
 {
     World w(GetDefs(), Arena(), Rules(GameMode::LOBBY, 1.0f));
     CHECK(w.Rules().mode == GameMode::LOBBY);
     CHECK(w.Rules().teams == 1);
     const std::uint32_t red = AddTank(w, 0);
     const std::uint32_t blue = AddTank(w, 0);
-    bool hit = false;
-    for (int i = 0; i < 600; ++i)
+    bool destroyed = false;
+    bool back = false; // respawned
+    for (int i = 0; i < 1200; ++i)
     {
         w.SetTankState(red, {0, 0, 0}, 0.0f);
-        w.SetTankState(blue, {0, 0, 12}, 0.0f);
+        if (w.FindTank(blue)->alive)
+        {
+            back = back || destroyed;
+            w.SetTankState(blue, {0, 0, 12}, 0.0f);
+        }
         TankInput fire;
         fire.fire = true;
         w.SetInput(red, fire);
         w.Step(DT);
         for (const SimEvent& e : w.Events())
         {
-            hit = hit || (e.type == SimEvent::Type::PROJECTILE_HIT || e.type == SimEvent::Type::TANK_DAMAGED);
+            destroyed = destroyed || e.type == SimEvent::Type::TANK_DESTROYED;
         }
     }
-    CHECK(w.FindTank(blue)->hitPoints == doctest::Approx(w.FindTank(blue)->stats.maxHitPoints));
-    CHECK(hit); // shots landed
+    CHECK(destroyed);
+    CHECK(back);
     CHECK(w.FindTank(blue)->deaths == 0);
+    CHECK(w.FindTank(red)->kills == 0);
     CHECK(w.FindTank(red)->score == 0);
-    CHECK(w.Playing()); // ten seconds past its "time limit": the lobby's script never ends a match
+    CHECK(w.ScriptErrorCount() == 0);
+    CHECK(w.Playing()); // long past its "time limit": the lobby's script never ends a match
 }
 
 TEST_CASE("Room scripts load in layers")

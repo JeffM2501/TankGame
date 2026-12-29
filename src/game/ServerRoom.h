@@ -112,6 +112,11 @@ struct RoomConfig
     // Weapon values this room changes, told to its clients. The Defs the room
     // is given must have them applied already.
     std::vector<sim::WeaponOverride> weapons = {};
+    // While anyone is playing, bots fill the room up to this many tanks (0: never).
+    // They come on top of the room's own bots, make way as players join, and
+    // leave with the last player.
+    int minPlayers = 0;
+    std::vector<std::string> fillBuilds = {}; // what they drive (as AddBot takes), in turn
 };
 
 // Why a map can't host this mode (capture the flag needs a flag base for
@@ -163,7 +168,8 @@ public:
     {
         return m_bots.size();
     }
-    // Whether another player fits (players and bots share MAX_PLAYERS_PER_ROOM).
+    // Whether another player fits (players and bots share MAX_PLAYERS_PER_ROOM;
+    // bots that only fill the room up make way).
     [[nodiscard]] bool HasRoom() const;
     [[nodiscard]] std::uint32_t TankOf(std::uint32_t clientId) const;
     // A client's build: the one its next spawn uses (for taking it to another room).
@@ -222,6 +228,8 @@ private:
     struct Bot
     {
         std::uint32_t tankId = 0;
+        int number = 0;        // in its name
+        bool fill = false;     // here only to make up minPlayers
         bool defender = false; // capture the flag: guards the base instead of raiding
         float wanderTurn = 0.0f;
         float wanderTimer = 0.0f;
@@ -270,6 +278,12 @@ private:
     // Its tank leaves the world: a death if it was fleeing a fight, and it
     // can't come straight back to skip its respawn time.
     void RemoveClientTank(const Client& client);
+    // Handles what a change to the world between ticks did to the match: its events from `first` on.
+    void HandleEventsSince(std::size_t first);
+    [[nodiscard]] std::size_t FillBotCount() const;
+    [[nodiscard]] std::size_t FillBotsWanted() const;
+    void AddFillBots();
+    void TrimFillBots();
     void TrackMatch(bool wasPlaying, float dt);
     void BankStats(MatchEntry& entry);
     void FinishMatch();
@@ -291,7 +305,7 @@ private:
         m_respawnAt; // who left while destroyed (see RespawnKey) -> tick they may spawn
     std::uint32_t m_rng = 12345;
     std::uint64_t m_heldTicks = 0; // ticks a debugger has held the scripts paused
-    int m_botCount = 0;
+    std::size_t m_nextFillBuild = 0;
 };
 
 } // namespace tg::game

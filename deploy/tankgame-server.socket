@@ -1,0 +1,11 @@
+# The game server's console:
+#   echo help | sudo tee /run/tankgame-server.console
+# and the answer is in: journalctl -u tankgame-server
+[Unit]
+Description=TankGame game server console
+
+[Socket]
+ListenFIFO=/run/tankgame-server.console
+SocketMode=0600
+RemoveOnStop=true
+Service=tankgame-server.service

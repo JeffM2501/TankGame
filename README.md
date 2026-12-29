@@ -42,6 +42,9 @@ playtest.bat ctf 7 gatehouse              # doors, lifts and moving cover
 Extra options go through environment variables, e.g. `set SERVER_ARGS=--time-limit 5`,
 `set CLIENT_ARGS=--preset sniper`, `set PORT=27651`.
 
+`play_online.bat [debug|release]` builds the game and starts the client on the public
+master server, `https://tankgame.hopto.org`.
+
 ## Run
 ```
 server --no-auth | --central URL [--server-name NAME] [--public-host HOST]   # one of these, always
@@ -50,6 +53,7 @@ server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--map NAME|FILE] [--mode ffa|tdm|ctf] [--teams 1-4] [--friendly-fire]
        [--score-limit N] [--time-limit MINUTES]
        [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill training|easy|normal|hard] [--ticks N]
+       [--min-players N]           # bots fill the room up to N while anyone is playing, and make way for players
        [--script NAME|FILE]... [--content-rate KB/S] [--max-per-address N]
        [--identity FILE] [--dm-contacts FILE] [--watch-maps] [--debug-port N] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
@@ -96,11 +100,13 @@ for local play, bots and tests); it won't start without one of the two. On the
 main menu, tick "Local server, no auth" to join such a server by address.
 A server hosts several rooms on one port, each with its own map, rules, scripts,
 bots and match clock, and always a **lobby**: a room on `proving_ground` (or
-`--lobby-map`) in the `lobby` mode, where nobody is harmed, nothing scores and the
+`--lobby-map`) in the `lobby` mode, where tanks fight but nothing scores and the
 match never ends. With `--config FILE` the rooms come from a JSON file (format in
 `src/game/RoomManager.h`; `data/server.json` is a sample) and newcomers land in the
 lobby; without it, the flags describe one room (named `Main`, or `--room-name`)
-beside the lobby, and newcomers land there. `client --room NAME` joins a room by
+beside the lobby, and newcomers land there. A room's `minPlayers` (`--min-players N`)
+has bots fill it up to that many while anyone is playing; they make way as players
+join and leave with the last one. `client --room NAME` joins a room by
 name. Once connected, the room browser (F8, or Rooms in the Esc menu) lists the
 server's rooms and moves you to one with a click; your name and build go with you,
 and the new room's map is fetched if you lack it. F10 goes back to the lobby.
@@ -198,7 +204,7 @@ through the presets and starter builds.
 | `ffa` Free-for-all | 1 (everyone is an enemy) | +1 per kill | 20 points or 10 min |
 | `tdm` Team deathmatch (default) | 2–4 | team +1 per kill, −1 per team kill | 50 kills or 10 min |
 | `ctf` Capture the flag | 2–4 | team +1 per capture | 3 captures or 15 min |
-| `lobby` Lobby | 1 | nothing (no damage) | none: never ends |
+| `lobby` Lobby | 1 | nothing | none: never ends |
 
 Limits live in `data/defs/modes.json`; the rules themselves are node-graph scripts
 in `data/scripts/modes/` (capture-the-flag tuning is the `ctf` script's variables); `--score-limit`

@@ -185,7 +185,7 @@ struct MovementDef
 
 // Game modes. Free-for-all has one "team" (everyone is an enemy); the others
 // have 2 to MAX_TEAMS teams.
-// Lobby: a server's meeting room; no scoring, no harm, no match end.
+// Lobby: a server's meeting room; tanks fight, but no scoring and no match end.
 enum class GameMode : std::uint8_t
 {
     FREE_FOR_ALL = 0,
