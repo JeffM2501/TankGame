@@ -129,9 +129,3 @@ from the repository (Caddy and PostgreSQL are stock images). On that server:
 - [ ] Add a new "unreleased" section at the top of `CHANGELOG.md`.
 - [ ] Announce the release with the link, and watch the server logs and the
       central service for the first day.
-
-## Known gaps
-
-- The repository has no `LICENSE` file for TankGame itself, so the packages
-  carry only third-party licences. Add one before a public release;
-  `tools/package.py` includes it once it's there.

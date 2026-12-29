@@ -71,7 +71,7 @@ class FileList(unittest.TestCase):
                 for required in ("shaders/world.vert.dxil", "data/defs/chassis.json", "data/server.json",
                                  "data/sounds/sounds.json", "data/ui/fonts/LICENSE-Lato.txt",
                                  "docs/EDITOR.md", "docs/SCRIPTING.md",
-                                 "README.txt", "THIRD_PARTY_NOTICES.txt", "VERSION.txt"):
+                                 "README.txt", "LICENSE", "THIRD_PARTY_NOTICES.txt", "VERSION.txt"):
                     self.assertIn(required, paths)
 
     def test_nothing_from_the_build_or_the_developer_ships(self):

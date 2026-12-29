@@ -19,7 +19,7 @@ its SHA-256 beside it (<archive>.sha256). Each package is one folder:
     README.txt                    for players: running, hosting, controls
     THIRD_PARTY_NOTICES.txt       every library and asset licence
     VERSION.txt                   the version and the commit it was built from
-    LICENSE                       TankGame's own, when the repository has one
+    LICENSE                       TankGame's own (zlib)
 
 The version is src/core/Version.h's (a different --version is refused, so a
 package never claims a version its programs don't report). --list prints the
@@ -239,8 +239,7 @@ def manifest(platform: str, bin_dir: Path, version: str, commit: str, vc_dir: Pa
         add(rel, ROOT / rel)
     for rel in DOCS:
         add(rel, ROOT / rel)
-    if (ROOT / "LICENSE").is_file():
-        add("LICENSE", ROOT / "LICENSE")
+    add("LICENSE", ROOT / "LICENSE")
     entries.append(Entry("README.txt", text=players_readme(platform, version)))
     entries.append(Entry("THIRD_PARTY_NOTICES.txt", text=third_party_notices(platform)))
     entries.append(Entry("VERSION.txt", text=f"TankGame {version}\nplatform: {platform}-x64\n"
@@ -370,7 +369,8 @@ and compile maps and scripts from the command line.
 
 Licences
 --------
-THIRD_PARTY_NOTICES.txt lists the libraries and assets TankGame uses and
+TankGame is under the zlib license (LICENSE).
+THIRD_PARTY_NOTICES.txt lists the libraries and assets it uses and
 their licences. VERSION.txt says exactly which build this is.
 """
 

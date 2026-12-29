@@ -1588,8 +1588,8 @@ Linux tarball; servers stay on Docker (`docs/OPERATIONS.md`).
    file list on both platforms, nothing from the build or the developer,
    data equal to git's, leftovers skipped, executables and stripping, a
    missing program, the version stamp, every licence in the notices,
-   archives, and the library readers). *Open:* the repository has no
-   LICENSE for TankGame itself (see docs/RELEASE.md).
+   archives, and the library readers). TankGame itself is under the
+   zlib license (`LICENSE`), which the packages carry.
 
 **Phase 12 — Script functions**
 
