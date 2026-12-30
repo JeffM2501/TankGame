@@ -59,9 +59,8 @@ Each phase ends with something playable or testable.
 - Server-side ballistics plus lag compensation: rewind history buffer, hit validation. **Decided:** "rollback" means prediction plus lag compensation, not full resimulation, so the sim doesn't need to be bit-deterministic.
 - Headless bots and a network-condition simulator (latency, loss, jitter) for testing.
 
-**Phase 3 — Web target (deferred until SDL_GPU supports WebGPU, libsdl-org/SDL#10768)**
-- Meanwhile: keep platform-specific code out of `sim/` and `net/`, and keep the transport layer behind an interface.
-- Once SDL supports it: an Emscripten build of the client on SDL_GPU's WebGPU backend.
+**Phase 3 — Web target** built; still to do: a match on the deployed server, the first CI run, and Safari. Details and results: [docs/WEB.md](docs/WEB.md).
+- An Emscripten build of the client on SDL_GPU's WebGPU backend (experimental; its SDL commit is pinned until SDL 3.6).
 - WebSocket transport on the server, so mixed desktop and web players share a room.
 - Asset fetching over HTTP for the web build.
 

@@ -85,6 +85,11 @@
     </div>
     <div class="page" data-if="page == 'help'">
         <h2 class="section">If something goes wrong</h2>
+        <div data-if="!log_folder">
+        <p>The game writes down what it does in the browser's console (in its developer tools). To report a
+           problem, send what it says there. It can include your player name and the servers you joined.</p>
+        </div>
+        <div data-if="log_folder">
         <p>The game writes down what it does in a log file, and a report if it crashes. They stay on this
            computer: nothing is sent unless you send it.</p>
         <p>To report a problem, open the folder and send the newest files whose names start with "client"
@@ -92,6 +97,7 @@
            computer's user name.</p>
         <p class="dim">{{ log_file }}</p>
         <div class="row"><div class="btn" data-event-click="logs()">Open the folder</div></div>
+        </div>
     </div>
     <div id="footer">
         <div class="note dim">{{ capturing >= 0 ? 'Esc keeps the old key, Backspace clears it.' : note }}</div>

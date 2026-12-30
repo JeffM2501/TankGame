@@ -17,11 +17,23 @@ namespace TankGame.Central;
 //        Tokens for the game client.
 //   POST /auth/sign-out  refresh_token=
 //   GET  /auth/providers  {"providers": ["github", ...]}
+//
+// The browser version (Central:WebUrl, docs/WEB.md) uses the same flow, but its
+// sign-ins come back to its own page and it never sees its refresh token, which
+// lives in a cookie only these two get. Both take requests from that page alone:
+//
+//   POST /auth/web/token     grant_type=authorization_code&code=&code_verifier=
+//                            grant_type=refresh_token
+//   POST /auth/web/sign-out
 public static class SignIn
 {
     public sealed record TokenResponse(string AccessToken, string RefreshToken, int ExpiresIn, string TokenType = "Bearer");
+    public sealed record WebTokenResponse(string AccessToken, int ExpiresIn, string TokenType = "Bearer");
     public sealed record ErrorResponse(string Error);
     public sealed record BannedResponse(string Error, string Reason, long Until);
+
+    public const string WebCookie = "tankgame_session";
+    private const string WebPath = "/auth/web";
 
     public static void Map(WebApplication app, bool fakeProvider)
     {
@@ -40,7 +52,7 @@ public static class SignIn
             if (provider is null || !providers.TryGetValue(provider, out var idp))
                 return Page(400, "Unknown sign-in provider.");
             if (!Tokens.IsState(state) || !Tokens.IsChallenge(challenge) || method != "S256" ||
-                !Tokens.IsLoopbackRedirect(redirect))
+                !(Tokens.IsLoopbackRedirect(redirect) || IsWebRedirect(redirect, options)))
                 return Page(400, "This sign-in link is malformed. Start again from the game.");
 
             var providerState = Tokens.New();
@@ -106,20 +118,16 @@ public static class SignIn
             TokenPair? tokens = Field(form, "grant_type") switch
             {
                 "authorization_code" when code is { Length: > 0 and <= 128 } && verifier is not null &&
-                                          redirect is not null =>
-                    await store.RedeemSignInCodeAsync(code, verifier, redirect, cancel),
+                                          Tokens.IsLoopbackRedirect(redirect) => // the web's go to /auth/web/token
+                    await store.RedeemSignInCodeAsync(code, verifier, redirect!, cancel),
                 "refresh_token" when refresh is { Length: > 0 and <= 128 } =>
                     await store.RefreshAsync(refresh, cancel),
                 _ => null,
             };
             if (tokens is not null)
                 return Results.Json(new TokenResponse(tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresIn));
-            // A good refresh token refused because its account is banned: say so,
-            // with the reason and the end (0: until lifted).
-            if (refresh is { Length: > 0 and <= 128 } && await store.RefreshAccountAsync(refresh, cancel) is { } id &&
-                await moderation.LiveAsync(id, "ban", cancel) is { } ban)
-                return Results.Json(new BannedResponse("banned", ban.Reason, ban.Until), statusCode: 403);
-            return Results.Json(new ErrorResponse("invalid_grant"), statusCode: 400);
+            return await BannedAsync(refresh, store, moderation, cancel) ??
+                   Results.Json(new ErrorResponse("invalid_grant"), statusCode: 400);
         }).DisableAntiforgery();
 
         auth.MapPost("/sign-out", async (IFormCollection form, AccountStore store, CancellationToken cancel) =>
@@ -128,6 +136,9 @@ public static class SignIn
                 await store.SignOutAsync(refresh, cancel);
             return Results.NoContent();
         }).DisableAntiforgery();
+
+        if (app.Services.GetRequiredService<CentralOptions>().WebUrl.Length > 0)
+            MapWeb(auth);
 
         if (!fakeProvider)
             return;
@@ -152,6 +163,85 @@ public static class SignIn
                                     Uri.EscapeDataString(state));
         }).DisableAntiforgery();
     }
+
+    private static bool IsWebRedirect(string? redirect, CentralOptions options) =>
+        options.WebRedirect.Length > 0 && redirect == options.WebRedirect;
+
+    private static void MapWeb(RouteGroupBuilder auth)
+    {
+        // Browsers name the page a POST comes from, and pages can't change it.
+        var web = auth.MapGroup("/web").DisableAntiforgery();
+        web.AddEndpointFilter(async (context, next) =>
+        {
+            var http = context.HttpContext;
+            var options = http.RequestServices.GetRequiredService<CentralOptions>();
+            http.Response.Headers.CacheControl = "no-store";
+            return http.Request.Headers.Origin.ToString() == options.WebOrigin
+                       ? await next(context)
+                       : Results.Json(new ErrorResponse("wrong_origin"), statusCode: 403);
+        });
+
+        web.MapPost("/token", async (HttpContext http, IFormCollection form, AccountStore store,
+                                     ModerationStore moderation, CentralOptions options, CancellationToken cancel) =>
+        {
+            string? code = Field(form, "code"), verifier = Field(form, "code_verifier"),
+                    grant = Field(form, "grant_type"), refresh = http.Request.Cookies[WebCookie];
+            if (refresh is not { Length: > 0 and <= 128 })
+                refresh = null;
+            TokenPair? tokens = grant switch
+            {
+                "authorization_code" when code is { Length: > 0 and <= 128 } && verifier is not null =>
+                    await store.RedeemSignInCodeAsync(code, verifier, options.WebRedirect, cancel),
+                "refresh_token" when refresh is not null => await store.RefreshAsync(refresh, cancel),
+                _ => null,
+            };
+            if (tokens is not null)
+            {
+                if (grant == "authorization_code" && refresh is not null)
+                    await store.SignOutAsync(refresh, cancel); // the session this one replaces
+                http.Response.Cookies.Append(WebCookie, tokens.RefreshToken,
+                                             WebCookieOptions(options, TimeSpan.FromDays(options.RefreshTokenDays)));
+                return Results.Json(new WebTokenResponse(tokens.AccessToken, tokens.ExpiresIn));
+            }
+            if (grant == "refresh_token")
+            {
+                // A banned account keeps its token for when the ban ends.
+                if (await BannedAsync(refresh, store, moderation, cancel) is { } banned)
+                    return banned;
+                if (refresh is not null)
+                    http.Response.Cookies.Delete(WebCookie, WebCookieOptions(options, null));
+            }
+            return Results.Json(new ErrorResponse("invalid_grant"), statusCode: 400);
+        });
+
+        web.MapPost("/sign-out", async (HttpContext http, AccountStore store, CentralOptions options,
+                                        CancellationToken cancel) =>
+        {
+            if (http.Request.Cookies[WebCookie] is { Length: > 0 and <= 128 } refresh)
+                await store.SignOutAsync(refresh, cancel);
+            http.Response.Cookies.Delete(WebCookie, WebCookieOptions(options, null));
+            return Results.NoContent();
+        });
+    }
+
+    private static CookieOptions WebCookieOptions(CentralOptions options, TimeSpan? age) => new()
+    {
+        HttpOnly = true,
+        SameSite = SameSiteMode.Strict,
+        Secure = options.WebUrl.StartsWith("https:", StringComparison.Ordinal),
+        Path = WebPath,
+        MaxAge = age,
+        IsEssential = true,
+    };
+
+    // The answer to a good refresh token refused because its account is banned,
+    // with the reason and the end (0: until lifted); null if that isn't why.
+    private static async Task<IResult?> BannedAsync(string? refresh, AccountStore store, ModerationStore moderation,
+                                                    CancellationToken cancel) =>
+        refresh is { Length: > 0 and <= 128 } && await store.RefreshAccountAsync(refresh, cancel) is { } id &&
+                await moderation.LiveAsync(id, "ban", cancel) is { } ban
+            ? Results.Json(new BannedResponse("banned", ban.Reason, ban.Until), statusCode: 403)
+            : null;
 
     // A form field given exactly once (a repeated field is treated as missing).
     private static string? Field(IFormCollection form, string name) =>
@@ -204,11 +294,16 @@ public static class AccountApi
     // The account an "Authorization: Bearer" access token belongs to, or null.
     public static async Task<Account?> BearerAsync(HttpContext http, AccountStore store, CancellationToken cancel)
     {
+        return BearerToken(http) is { } token ? await store.AuthenticateAsync(token, cancel) : null;
+    }
+
+    public static string? BearerToken(HttpContext http)
+    {
         var header = http.Request.Headers.Authorization.ToString();
         const string bearer = "Bearer ";
-        if (!header.StartsWith(bearer, StringComparison.Ordinal) || header.Length > bearer.Length + 128)
-            return null;
-        return await store.AuthenticateAsync(header[bearer.Length..], cancel);
+        return header.StartsWith(bearer, StringComparison.Ordinal) && header.Length <= bearer.Length + 128
+                   ? header[bearer.Length..]
+                   : null;
     }
 
     public static IResult Unauthorized() =>

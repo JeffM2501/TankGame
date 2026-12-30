@@ -102,14 +102,17 @@ public sealed class GameServerSim : IDisposable
     public Task<HttpResponseMessage> ApplyAsync(string name = "Test Server", int? port = null) =>
         PostAsync("/servers/apply", new { name, host = "127.0.0.1", port = port ?? Port });
 
-    public static object Beat(int players = 3, int maxPlayers = 32) => new
+    public string? WebUrl { get; set; } // sent with its heartbeats
+
+    public static object Beat(int players = 3, int maxPlayers = 32, string? webUrl = null) => new
     {
+        web_url = webUrl,
         players,
         max_players = maxPlayers,
         rooms = new[] { new { name = "Lobby", map = "gatehouse", mode = "ctf", players, max_players = maxPlayers } },
     };
 
-    public Task<HttpResponseMessage> HeartbeatAsync() => PostAsync("/servers/heartbeat", Beat());
+    public Task<HttpResponseMessage> HeartbeatAsync() => PostAsync("/servers/heartbeat", Beat(webUrl: WebUrl));
 
     // Applies, has `owner` claim it, and approves it as the admin tool would:
     // a server ready for its first heartbeat. Returns its id.

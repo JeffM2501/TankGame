@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TankGame web spike</title>
+<style>body{background:#222;color:#ddd;font:14px system-ui;margin:16px}canvas{display:block}</style>
+<canvas id="canvas" width="960" height="540"></canvas>
+<pre id="status">loading</pre>
+<script>
+window.spike = { gpuErrors: [], log: [] };
+const show = () => document.getElementById('status').textContent = JSON.stringify(window.spike, null, 1);
+const note = (list, text) => { if (list.length < 30) list.push(String(text)); show(); };
+if (!('gpu' in navigator)) window.spike.error = 'no WebGPU in this browser';
+if (!('Suspending' in WebAssembly)) window.spike.error = 'no JSPI in this browser';
+// Every validation error, whoever reports it.
+if (window.GPUAdapter) {
+  const request = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = async function (...args) {
+    const device = await request.apply(this, args);
+    const i = this.info;
+    window.spike.adapter = [i.vendor, i.architecture, i.device, i.description].join(' ');
+    window.spikeDevice = device;
+    device.addEventListener('uncapturederror', (e) => note(window.spike.gpuErrors, e.error.message));
+    device.lost.then((i) => note(window.spike.gpuErrors, 'device lost: ' + i.message));
+    return device;
+  };
+}
+window.addEventListener('error', (e) => note(window.spike.log, 'page error: ' + e.message));
+window.addEventListener('unhandledrejection', (e) => note(window.spike.log, 'rejection: ' + e.reason));
+const times = [];
+window.spikeFrame = (n, seconds) => {
+  times.push(performance.now());
+  window.spike.frames = n;
+  window.spike.fps = +(n / seconds).toFixed(1);
+  // Taken in the frame's own task, while the canvas still holds it.
+  if (n === 60) window.spike.image = document.getElementById('canvas').toDataURL('image/png').length;
+  if (n === 60) document.getElementById('canvas').toBlob((b) => fetch('/capture.png', { method: 'PUT', body: b }));
+  if (n % 30 === 0) show();
+  if (n === 300) finish();
+};
+var Module = {
+  canvas: document.getElementById('canvas'),
+  print: (t) => note(window.spike.log, t),
+  printErr: (t) => note(window.spike.log, t),
+};
+// Results go to the server at frame 300, or after 30 s if it never gets there,
+// with an error caused on purpose at the end to prove errors are seen.
+let finished = false;
+async function finish() {
+  if (finished) return;
+  finished = true;
+  const result = { ...window.spike, gpuErrors: [...window.spike.gpuErrors], agent: navigator.userAgent, visible: document.visibilityState };
+  // Frame intervals in ms, leaving out the start and the capture at frame 60.
+  const gaps = times.slice(90).map((t, i, a) => t - a[i - 1]).slice(1).sort((a, b) => a - b);
+  const at = (q) => +gaps[Math.floor((gaps.length - 1) * q)].toFixed(1);
+  if (gaps.length) result.intervals = { p5: at(0.05), p50: at(0.5), p95: at(0.95), max: at(1) };
+  if (window.spikeDevice) {
+    window.spikeDevice.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.VERTEX });
+    await new Promise((done) => setTimeout(done, 500));
+    result.deliberateErrorSeen = window.spike.gpuErrors.length > result.gpuErrors.length;
+  }
+  fetch('/results.json', { method: 'PUT', body: JSON.stringify(result, null, 1) });
+}
+setTimeout(finish, 30000);
+show();
+</script>
+<script src="spike.js"></script>

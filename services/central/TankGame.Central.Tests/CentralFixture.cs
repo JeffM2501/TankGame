@@ -58,6 +58,7 @@ public sealed class CentralFixture : IAsyncLifetime
             // settings while the app is built, before that would apply.
             web.UseSetting("ConnectionStrings:Central", ConnectionString);
             web.UseSetting("Central:PublicUrl", "http://localhost");
+            web.UseSetting("Central:WebUrl", "http://localhost/play/");
             web.UseSetting("Central:FakeProvider", "true");
             web.UseSetting("Central:FilterFile", filter);
             web.UseSetting("Central:SignInPerMinute", "100000");
@@ -131,9 +132,9 @@ public sealed class GameClient(HttpClient http)
 
     // Start, "sign in" at the fake provider as `login`, and follow the
     // browser back; returns where the browser lands on the game client.
-    public async Task<Uri> BrowserSignInAsync(string login)
+    public async Task<Uri> BrowserSignInAsync(string login, string? redirect = null)
     {
-        var start = await http.GetAsync(StartUrl());
+        var start = await http.GetAsync(StartUrl(redirect: redirect));
         Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
         var authorize = start.Headers.Location!;
         Assert.StartsWith("http://localhost/fake-provider/authorize", authorize.ToString());

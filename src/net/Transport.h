@@ -1,7 +1,9 @@
 #pragma once
 
-// ENet transports for server and client, with an optional link simulator that
-// adds latency, jitter and packet loss for testing bad networks.
+// How the server and client reach each other: the two interfaces, and the ENet
+// transports, with an optional link simulator that adds latency, jitter and
+// packet loss for testing bad networks. net/MemoryTransport.h has the other
+// kind, for a server in the same program.
 
 #include "net/Net.h"
 #include "net/Secure.h"
@@ -96,16 +98,65 @@ struct PeerStats
     std::size_t queuedBytes = 0; // reliable data sent but not yet acknowledged
 };
 
-// Both transports encrypt everything they carry (see net/Secure.h): the
+// A server's end of every connection.
+class ServerTransport
+{
+public:
+    ServerTransport() = default;
+    virtual ~ServerTransport() = default;
+    ServerTransport(const ServerTransport&) = delete;
+    ServerTransport& operator=(const ServerTransport&) = delete;
+
+    // Appends what has happened, waiting up to waitMs for something to.
+    virtual void Poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0) = 0;
+    virtual void Send(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable) = 0;
+    [[nodiscard]] virtual std::vector<PeerStats> Stats() const = 0;
+    // The peer's IP address as a number (0: no such peer).
+    [[nodiscard]] virtual std::uint32_t AddressOf(std::uint32_t peerId) const = 0;
+    // Disconnects once queued packets have been sent.
+    virtual void DisconnectLater(std::uint32_t peerId) = 0;
+    virtual void Flush() = 0;
+    virtual void Shutdown() = 0;
+};
+
+// A client's end of its connection.
+class ClientTransport
+{
+public:
+    ClientTransport() = default;
+    virtual ~ClientTransport() = default;
+    ClientTransport(const ClientTransport&) = delete;
+    ClientTransport& operator=(const ClientTransport&) = delete;
+
+    // Starts connecting. With `expected`, the server must prove it holds that
+    // identity key; without it any key is taken (a server named by address).
+    virtual bool Connect(const std::string& host, std::uint16_t port,
+                         const std::optional<PublicKey>& expected = std::nullopt) = 0;
+    // Makes the exchange key the next Connect() uses, so a join ticket can
+    // name it first.
+    virtual const PublicKey& PrepareKey() = 0;
+    virtual void SetLinkSimulation(const LinkSimulation& sim) = 0;
+    virtual void Poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0) = 0;
+    virtual void Send(std::span<const std::uint8_t> bytes, bool reliable) = 0;
+    virtual void Disconnect() = 0;
+    [[nodiscard]] virtual bool Connected() const = 0;
+    // The server's identity key, once it has proved it holds it.
+    [[nodiscard]] virtual const std::optional<PublicKey>& GetServerIdentity() const = 0;
+    [[nodiscard]] virtual std::uint32_t RoundTripMs() const = 0;
+};
+
+// What this program reaches servers with: ENet, or in the browser version a
+// WebSocket (net/SocketClient.h).
+[[nodiscard]] std::unique_ptr<ClientTransport> MakeClientTransport();
+
+// Both ENet transports encrypt everything they carry (see net/Secure.h): the
 // address check and key exchange run before the game sees Connected, and a
 // packet that fails its check ends the connection.
-class EnetServerTransport
+class EnetServerTransport : public ServerTransport
 {
 public:
     EnetServerTransport() = default;
-    ~EnetServerTransport();
-    EnetServerTransport(const EnetServerTransport&) = delete;
-    EnetServerTransport& operator=(const EnetServerTransport&) = delete;
+    ~EnetServerTransport() override;
 
     // The key the server proves itself with (call before Listen(); without
     // it, a fresh one is made, as tests want).
@@ -133,22 +184,25 @@ public:
     bool Listen(std::uint16_t port, std::size_t maxPeers, std::size_t maxPerAddress = DEFAULT_MAX_PER_ADDRESS);
     // Listens on 127.0.0.1 alone, on a port that is free: only this computer can connect.
     bool ListenLocal(std::size_t maxPeers);
+    // A number for a new connection, for another transport of the same server to use.
+    [[nodiscard]] std::uint32_t NewPeerId()
+    {
+        return m_nextPeerId++;
+    }
     // The port it listens on (0: it doesn't).
     [[nodiscard]] std::uint16_t Port() const;
     void SetLinkSimulation(const LinkSimulation& sim);
     // Waits up to waitMs for network activity, then appends events. Handles a
     // bounded amount at a time, so a flood can't keep the caller from its
     // other work; the rest waits for the next call.
-    void Poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0);
+    void Poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0) override;
     // A peer with more than MAX_CLIENT_QUEUED_BYTES waiting is dropped.
-    void Send(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable);
-    [[nodiscard]] std::vector<PeerStats> Stats() const;
-    // The peer's IP address as a number (0: no such peer).
-    [[nodiscard]] std::uint32_t AddressOf(std::uint32_t peerId) const;
-    // Disconnects once queued packets have been sent.
-    void DisconnectLater(std::uint32_t peerId);
-    void Flush();
-    void Shutdown();
+    void Send(std::uint32_t peerId, std::span<const std::uint8_t> bytes, bool reliable) override;
+    [[nodiscard]] std::vector<PeerStats> Stats() const override;
+    [[nodiscard]] std::uint32_t AddressOf(std::uint32_t peerId) const override;
+    void DisconnectLater(std::uint32_t peerId) override;
+    void Flush() override;
+    void Shutdown() override;
 
     // For the raw-datagram hook (see Transport.cpp); not for callers.
     int Intercept();
@@ -203,20 +257,15 @@ private:
     LinkSimulator m_incoming;
 };
 
-class EnetClientTransport
+class EnetClientTransport : public ClientTransport
 {
 public:
     EnetClientTransport() = default;
-    ~EnetClientTransport();
-    EnetClientTransport(const EnetClientTransport&) = delete;
-    EnetClientTransport& operator=(const EnetClientTransport&) = delete;
+    ~EnetClientTransport() override;
 
-    // Starts connecting. With `expected`, the server must prove it holds that
-    // identity key; without it any key is taken (a server named by address).
-    bool Connect(const std::string& host, std::uint16_t port, const std::optional<PublicKey>& expected = std::nullopt);
-    // Makes the exchange key the next Connect() uses, so a join ticket can
-    // name it first.
-    const PublicKey& PrepareKey()
+    bool Connect(const std::string& host, std::uint16_t port,
+                 const std::optional<PublicKey>& expected = std::nullopt) override;
+    const PublicKey& PrepareKey() override
     {
         if (!m_handshake)
         {
@@ -224,21 +273,20 @@ public:
         }
         return m_handshake->GetPublicKey();
     }
-    void SetLinkSimulation(const LinkSimulation& sim);
-    void Poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0);
-    void Send(std::span<const std::uint8_t> bytes, bool reliable);
-    void Disconnect();
-    [[nodiscard]] bool Connected() const
+    void SetLinkSimulation(const LinkSimulation& sim) override;
+    void Poll(std::vector<TransportEvent>& out, std::uint32_t waitMs = 0) override;
+    void Send(std::span<const std::uint8_t> bytes, bool reliable) override;
+    void Disconnect() override;
+    [[nodiscard]] bool Connected() const override
     {
         return m_state == State::READY;
     }
-    // The server's identity key, once it has proved it holds it.
-    [[nodiscard]] const std::optional<PublicKey>& GetServerIdentity() const
+    [[nodiscard]] const std::optional<PublicKey>& GetServerIdentity() const override
     {
         return m_serverIdentity;
     }
     // Round-trip time as measured by ENet (ms).
-    [[nodiscard]] std::uint32_t RoundTripMs() const;
+    [[nodiscard]] std::uint32_t RoundTripMs() const override;
 
     // For the raw-datagram hook (see Transport.cpp); not for callers.
     int Intercept();

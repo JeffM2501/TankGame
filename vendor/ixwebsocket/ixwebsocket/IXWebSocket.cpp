@@ -159,6 +159,11 @@ namespace ix
         _enablePong = true;
     }
 
+    void WebSocket::setBlockingSend(bool blocking)
+    {
+        _ws.setBlockingSend(blocking);
+    }
+
     void WebSocket::disablePong()
     {
         std::lock_guard<std::mutex> lock(_configMutex);

@@ -99,6 +99,10 @@ bool ReadPrimitive(const cgltf_primitive& prim, MeshData& out, std::string* erro
 
 bool DecodePng(const std::uint8_t* bytes, std::size_t size, ImageData& out, std::string* why)
 {
+#ifdef __EMSCRIPTEN__
+    // The web package's pictures are JPEGs where those are smaller (tools/package.py), which this newer SDL reads.
+    const SurfaceHandle loaded(SDL_LoadSurface_IO(SDL_IOFromConstMem(bytes, size), true));
+#else
     static constexpr std::uint8_t SIGNATURE[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
     if (size < sizeof(SIGNATURE) || std::memcmp(bytes, SIGNATURE, sizeof(SIGNATURE)) != 0)
     {
@@ -106,6 +110,7 @@ bool DecodePng(const std::uint8_t* bytes, std::size_t size, ImageData& out, std:
         return false;
     }
     const SurfaceHandle loaded(SDL_LoadPNG_IO(SDL_IOFromConstMem(bytes, size), true));
+#endif
     if (!loaded)
     {
         *why = std::string("cannot decode: ") + SDL_GetError();

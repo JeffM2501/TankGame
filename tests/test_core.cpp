@@ -1,4 +1,5 @@
 #include "core/BinaryStream.h"
+#include "core/DataFiles.h"
 #include "core/FixedTimestep.h"
 #include "core/Guid.h"
 #include "core/Hash.h"
@@ -196,6 +197,33 @@ TEST_CASE("JSON helpers")
     CHECK_FALSE(LoadJsonFile(path, &error));
     CHECK_FALSE(error.empty());
     std::filesystem::remove(path);
+}
+
+TEST_CASE("Data files that aren't on disk are fetched once, and only by those who ask")
+{
+    static std::filesystem::path wanted;
+    static int fetched = 0;
+    wanted = std::filesystem::temp_directory_path() / "tankgame_test_fetched.txt";
+    std::filesystem::remove(wanted);
+    CHECK_FALSE(DataFileExists(wanted));
+    NeedDataFile(wanted); // nothing to fetch it with
+    CHECK_FALSE(HashFile(wanted));
+
+    SetDataFileSource({[](const std::filesystem::path& file) { return file == wanted; },
+                       [](const std::filesystem::path& file)
+                       {
+                           ++fetched;
+                           std::ofstream(file) << "here";
+                       }});
+    CHECK(DataFileExists(wanted));
+    CHECK_FALSE(DataFileExists(wanted.string() + ".other"));
+    CHECK(fetched == 0);
+    CHECK(HashFile(wanted));
+    NeedDataFile(wanted);
+    NeedDataFile(wanted.string() + ".other");
+    CHECK(fetched == 1);
+    SetDataFileSource({});
+    std::filesystem::remove(wanted);
 }
 
 TEST_CASE("FixedTimestep")

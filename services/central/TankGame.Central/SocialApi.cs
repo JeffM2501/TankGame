@@ -13,6 +13,8 @@ namespace TankGame.Central;
 //   PUT    /me/presence       {appear_offline}
 //   POST   /reports           {account_id} or {name}, {category, details}: report a player
 //   GET    /social                      the WebSocket (SocialHub)
+//   POST   /social/ticket               for a browser, which can't put the bearer token in a
+//                                       WebSocket's handshake: GET /social?ticket=... instead, once, soon
 public static class SocialApi
 {
     public sealed record FriendEntry(long AccountId, string Name, bool Online, long? ServerId, string? ServerName,
@@ -23,6 +25,7 @@ public static class SocialApi
     public sealed record AccountRequest(long? AccountId, string? Name);
     public sealed record PresenceRequest(bool AppearOffline);
     public sealed record RequestResponse(string Status, long AccountId, string Name);
+    public sealed record SocketTicketResponse(string Ticket, int ExpiresIn);
     public sealed record ReportRequest(long? AccountId, string? Name, string? Category, string? Details);
 
     private static IResult Error(string error, int status) =>
@@ -35,6 +38,10 @@ public static class SocialApi
         {
             var store = context.HttpContext.RequestServices.GetRequiredService<AccountStore>();
             var account = await AccountApi.BearerAsync(context.HttpContext, store, context.HttpContext.RequestAborted);
+            if (account is null && context.HttpContext.Request.Path == "/social" &&
+                context.HttpContext.Request.Query["ticket"].ToString() is { Length: > 0 } ticket &&
+                context.HttpContext.RequestServices.GetRequiredService<SocketTickets>().Take(ticket) is { } token)
+                account = await store.AuthenticateAsync(token, context.HttpContext.RequestAborted);
             if (account is null)
                 return AccountApi.Unauthorized();
             context.HttpContext.Items[typeof(Account)] = account;
@@ -161,7 +168,13 @@ public static class SocialApi
             return Results.Ok();
         });
 
-        // The WebSocket: authenticated by the same bearer header in its handshake.
+        social.MapPost("/social/ticket", (HttpContext http, SocketTickets tickets, CentralOptions options) =>
+            AccountApi.BearerToken(http) is { } token
+                ? Results.Json(new SocketTicketResponse(tickets.New(token), options.SocketTicketSeconds))
+                : AccountApi.Unauthorized());
+
+        // The WebSocket: authenticated by the same bearer header in its
+        // handshake, or by a ticket.
         social.MapGet("/social", async (HttpContext http, SocialHub hub) =>
         {
             if (!http.WebSockets.IsWebSocketRequest)

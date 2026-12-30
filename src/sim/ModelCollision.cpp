@@ -1,5 +1,6 @@
 #include "sim/ModelCollision.h"
 
+#include "core/DataFiles.h"
 #include "sim/ModelSetup.h"
 
 // The one cgltf implementation in the build: the simulation reads colliders
@@ -154,6 +155,7 @@ std::optional<std::vector<PlacedShape>> LoadModelColliders(const std::filesystem
     {
         return std::move(*setup->colliders);
     }
+    NeedDataFile(file);
     std::ifstream in(file, std::ios::binary);
     if (!in)
     {

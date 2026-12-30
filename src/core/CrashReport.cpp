@@ -20,7 +20,7 @@
 // After windows.h:
 #include <dbghelp.h>
 #include <intrin.h>
-#else
+#elif !defined(__EMSCRIPTEN__)
 #include <execinfo.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -36,7 +36,7 @@ namespace
 // the standard library, can't be trusted once something has gone wrong.
 char g_heading[512];
 char g_reason[512];
-std::atomic<bool> g_crashing{false};
+[[maybe_unused]] std::atomic<bool> g_crashing{false}; // (not in a browser)
 
 void SetReason(const char* text)
 {
@@ -405,6 +405,22 @@ void InstallHandlers(const std::filesystem::path& base)
     _set_abort_behavior(0, _CALL_REPORTFAULT | _WRITE_ABORT_MSG);
     _set_invalid_parameter_handler(OnInvalidParameter);
     _set_purecall_handler(OnPureCall);
+}
+
+#elif defined(__EMSCRIPTEN__)
+
+// No signals or call stacks from inside a browser, whose own console has the
+// stack: only the reason, for an exception nothing caught.
+[[noreturn]] void OnTerminate()
+{
+    SetReasonFromException("std::terminate called");
+    std::fprintf(stderr, "%s\nCrashed: %s\n", g_heading, g_reason);
+    std::abort();
+}
+
+void InstallHandlers(const std::filesystem::path&)
+{
+    std::set_terminate(OnTerminate);
 }
 
 #else

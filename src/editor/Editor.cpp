@@ -312,7 +312,10 @@ bool Editor::Frame(double dt)
     ImGui::Render();
     const float density = SDL_GetWindowPixelDensity(m_window);
     m_renderer.SetSceneRect(m_viewMin * density, m_viewMax * density);
-    m_renderer.SetFog(m_fog && !InModel() && !InGraph());
+    const bool mapView = !InModel() && !InGraph();
+    m_renderer.SetFog(m_fog && mapView);
+    const bool post = m_postEffects && mapView;
+    m_renderer.SetEffects({.bloom = post, .fxaa = post, .ssao = post});
     return m_renderer.Render(ViewProjection(), m_camera.Position());
 }
 

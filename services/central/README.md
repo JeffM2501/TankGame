@@ -20,14 +20,15 @@ through Npgsql and plain SQL.
 | `GET /auth/callback/{provider}` | Where the provider sends the browser back |
 | `POST /auth/token` | `grant_type=authorization_code` (`code`, `code_verifier`, `redirect_uri`) or `grant_type=refresh_token` (`refresh_token`) |
 | `POST /auth/sign-out` | `refresh_token`: ends that session |
+| `POST /auth/web/token`, `POST /auth/web/sign-out` | The browser version's, only from its own page: as the two above, with the refresh token in a cookie instead. Only with `Central:WebUrl` set |
 | `GET /auth/providers` | The providers this service offers |
 | `GET /me`, `PUT /me/name` | The signed-in account (`Authorization: Bearer ACCESS_TOKEN`) |
-| `GET /servers` | The server list: approved servers, address proved, heard from in the last 90 s |
+| `GET /servers` | The server list: approved servers, address proved, heard from in the last 90 s. `web_url`: where browsers connect, if they can |
 | `POST /join` | Bearer. JSON `{"server_id": N}` or `{"address": "host[:port]"}`, and `"client_key"` (hex): a join ticket, and the server's address and key |
 | `GET /tickets/keys` | The ticket-signing public keys game servers check tickets with |
 | `POST /servers/apply` | Signed by the server: name, host, port. A new key gets a claim code |
 | `POST /servers/claim` | Bearer. `{"code": "..."}`: the account owns that server |
-| `POST /servers/heartbeat` | Signed by the server: rooms, players and the signed-in `accounts`. Proves the address first if needed. The reply has the `season`, `season_ends`, those players' rank `tiers` and their `sanctions` (`{"ID": {"ban": {"reason", "until"}, "mute": {...}}}`, `until` 0 = until lifted) |
+| `POST /servers/heartbeat` | Signed by the server: rooms, players, the signed-in `accounts`, and `web_url` if it takes players in browsers (`wss://`, on the host it applied with; anything else is ignored). Proves the address first if needed. The reply has the `season`, `season_ends`, those players' rank `tiers` and their `sanctions` (`{"ID": {"ban": {"reason", "until"}, "mute": {...}}}`, `until` 0 = until lifted) |
 | `POST /servers/reports` | Signed by an approved server: `reporter`, `reported`, `category`, `details` and the reported player's recent `chat` lines. `202`; `409 not_on_server` unless both had tickets for it in the last day |
 | `POST /reports` | Bearer. `{"account_id": N}` or `{"name": "..."}`, `category` (`cheating`, `chat`, `name`, `griefing`, `other`), `details`: a report from outside a game. `202`; `429` past 10 an hour |
 | `POST /servers/results` | Signed by an approved server: a finished match's result (`docs/CENTRAL_SERVICES.md`, Seasons). Answers `counted`, `not_counted` or `duplicate`; `422` if implausible |
@@ -41,7 +42,8 @@ through Npgsql and plain SQL.
 | `DELETE /friends/{id}` | Bearer. Unfriend |
 | `POST /blocks`, `DELETE /blocks/{id}` | Bearer. Block (`{"account_id": N}` or `{"name": "..."}`) or unblock |
 | `PUT /me/presence` | Bearer. `{"appear_offline": true\|false}` |
-| `GET /social` | Bearer. The WebSocket for presence and friends chat (`docs/CENTRAL_SERVICES.md`) |
+| `POST /social/ticket` | Bearer. A ticket for `GET /social?ticket=...`, good once and for 30 s: browsers can't send the bearer token there |
+| `GET /social` | Bearer, or a ticket. The WebSocket for presence and friends chat (`docs/CENTRAL_SERVICES.md`) |
 
 A game server signs its requests with its Ed25519 identity key: headers
 `X-TankGame-Key` (hex), `X-TankGame-Time` (milliseconds) and
@@ -53,6 +55,15 @@ Access tokens last 15 minutes; refresh tokens 30 days, and each is good
 once: a used one coming back revokes its whole session. A banned account's
 refresh gets `403 {"error": "banned", "reason", "until"}` (and the sign-in
 callback sends the game `error=banned&reason=..&until=..`).
+
+## The browser version
+
+`Central:WebUrl` is the address of its page, such as
+`https://central.example.org/play/` (empty, the default: browsers can't sign
+in). It must end in `/`, be on the same origin as `Central:PublicUrl`, and be
+`https` (`http://localhost` will do in Development).
+`docs/CENTRAL_SERVICES.md`, "In a browser", says why; `docs/WEB.md` how to try
+it locally.
 
 ## The admin page
 

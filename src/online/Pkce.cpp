@@ -190,7 +190,7 @@ std::string ServiceHost(std::string_view url)
     {
         return std::string(url.substr(1, url.find(']') - 1));
     }
-    return std::string(url.substr(0, url.find(':')));
+    return std::string(url.substr(0, url.find_first_of(":/")));
 }
 
 } // namespace tg::online

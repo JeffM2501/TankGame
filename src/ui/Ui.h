@@ -289,6 +289,7 @@ struct SettingsState
     bool vsyncChoice = true; // the window can do without
     std::vector<SettingsKeyRow> keys;
     std::string logFile; // this run's, or why there is none
+    bool logFolder = true; // the player can open it (not in a browser)
     std::string note;    // "F was Reverse, which now has no key"
 };
 

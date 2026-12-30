@@ -522,6 +522,7 @@ private:
     Tool m_tool = Tool::MOVE;
     bool m_snap = true;
     bool m_fog = false; // the game's distance fog, in the map view (off: the far side stays clear)
+    bool m_postEffects = false; // the game's bloom, ambient occlusion and FXAA, in the map view (off: sharp from afar)
     float m_grid = 1.0f;
     bool m_angleSnap = true;
     float m_angleStep = 15.0f;

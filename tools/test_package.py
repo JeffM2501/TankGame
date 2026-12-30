@@ -8,6 +8,8 @@ scratch folder. `python tools/package.py check ARCHIVE` is the test of a real
 package (the client joining a server from it).
 """
 import io
+import json
+import struct
 import subprocess
 import sys
 import tarfile
@@ -18,6 +20,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import package  # noqa: E402
+import package_web  # noqa: E402
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None  # only making the web package's pictures needs it
 
 
 def fake_build(folder: Path, platform: str) -> Path:
@@ -163,6 +171,14 @@ class Archives(unittest.TestCase):
                 self.assertEqual(z.read("TankGame-1-windows-x64/data/a.json"), b"{}")
             self.assertFalse(any(p.name.endswith(".partial") for p in Path(tmp).iterdir()))
 
+    def test_the_checksum_file_suits_sha256sum_on_any_system(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "a.zip"
+            archive.write_bytes(b"abc")
+            digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            self.assertEqual(package.write_checksum(archive), digest)
+            self.assertEqual((Path(tmp) / "a.zip.sha256").read_bytes(), f"{digest}  a.zip\n".encode())
+
 
 class LibraryAudit(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "reads a Windows program")
@@ -180,6 +196,84 @@ class LibraryAudit(unittest.TestCase):
             package.pe_imports(b"not a program")
         with self.assertRaises(package.PackageError):
             package.elf_needed(b"not a program")
+
+
+def fake_model(pictures: list[bytes], tail: bytes) -> bytes:
+    """A .glb whose buffer holds some geometry, the pictures, and `tail`."""
+    data, views = bytearray(), []
+    for part in (b"geometry", *pictures, tail):
+        data += bytes(-len(data) % 4)
+        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(part)})
+        data += part
+    data += bytes(-len(data) % 4)
+    doc = {"asset": {"version": "2.0"}, "nodes": [{"name": "col_box"}], "buffers": [{"byteLength": len(data)}],
+           "images": [{"bufferView": i + 1, "mimeType": "image/png"} for i in range(len(pictures))], "bufferViews": views}
+    text = json.dumps(doc).encode()
+    text += b" " * (-len(text) % 4)
+    return (struct.pack("<4sII", b"glTF", 2, 28 + len(text) + len(data)) + struct.pack("<II", len(text), 0x4E4F534A) +
+            text + struct.pack("<II", len(data), 0x004E4942) + bytes(data))
+
+
+def parts_of(glb: bytes) -> tuple[dict, list[bytes]]:
+    size, = struct.unpack_from("<I", glb, 12)
+    doc = json.loads(glb[20:20 + size])
+    data = glb[28 + size:]
+    return doc, [data[v["byteOffset"]:v["byteOffset"] + v["byteLength"]] for v in doc["bufferViews"]]
+
+
+class WebPackage(unittest.TestCase):
+    @unittest.skipUnless(Image, "needs Pillow")
+    def test_a_models_pictures_shrink_and_nothing_else_changes(self):
+        def png(image):
+            out = io.BytesIO()
+            image.save(out, "PNG")
+            return out.getvalue()
+        noisy = Image.effect_noise((64, 64), 60).convert("RGB")
+        clear = noisy.convert("RGBA")
+        clear.putalpha(100)
+        flat = png(Image.new("RGB", (64, 64), "red"))  # smaller as it is
+        model = fake_model([png(noisy), png(clear), flat], b"more geometry")
+        small = package_web.smaller_model(model)
+        self.assertLess(len(small), len(model))
+        self.assertEqual(struct.unpack_from("<4sII", small), (b"glTF", 2, len(small)))
+        doc, parts = parts_of(small)
+        self.assertEqual(parts[0], b"geometry")
+        self.assertTrue(parts[1].startswith(b"\xff\xd8"))
+        self.assertEqual(parts[2:], [png(clear), flat, b"more geometry"])
+        self.assertEqual([i["mimeType"] for i in doc["images"]], ["image/jpeg", "image/png", "image/png"])
+        self.assertEqual(doc["nodes"], [{"name": "col_box"}])
+        self.assertTrue(all(v["byteOffset"] % 4 == 0 for v in doc["bufferViews"]))
+
+    def test_only_the_textures_in_use_are_fetched(self):
+        files = ["data/defs/a.json", "data/models/x.glb", "data/models/x.model.json", "data/textures/used.png",
+                 "data/textures/unused.png"]
+        self.assertEqual(package_web.fetched_files(files, '{"albedo": "used"}'),
+                         ["data/models/x.glb", "data/textures/used.png"])
+
+    def test_the_page_shell_has_the_place_for_the_table(self):
+        shell = (package.ROOT / "tools/web/shell.html").read_text(encoding="utf-8")
+        page = package_web.fill_page(shell, {"index.js": "a/x.js"}, {"</script>": {}})
+        self.assertNotIn(package_web.MARKER, page)
+        self.assertEqual(page.count("</script>"), shell.count("</script>"))
+        with self.assertRaises(package_web.WebPackageError):
+            package_web.fill_page("<html></html>", {}, {})
+
+    def test_the_audit_finds_missing_changed_and_stray_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "a").mkdir()
+            url = package_web.named("index.js", b"code")
+            (folder / url).write_bytes(b"code")
+            for name in ("signed-in.html", "LICENSE", "THIRD_PARTY_NOTICES.txt", "VERSION.txt"):
+                (folder / name).write_text("x")
+            (folder / "index.html").write_text(package_web.fill_page(package_web.MARKER, {"index.js": url}, {}))
+            self.assertEqual(package_web.audit(folder), [])
+            (folder / "a" / "stray.0.js").write_bytes(b"")
+            self.assertEqual(len(package_web.audit(folder)), 1)
+            (folder / url).write_bytes(b"other code")
+            self.assertEqual(len(package_web.audit(folder)), 2)
+            (folder / url).unlink()
+            self.assertIn("isn't there", package_web.audit(folder)[0])
 
 
 if __name__ == "__main__":

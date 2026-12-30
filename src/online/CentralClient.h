@@ -8,7 +8,11 @@
 // Signed in, it also keeps the friends WebSocket open (presence and friends
 // chat) and manages friends, requests and blocks.
 //
-// HTTPS runs on one worker thread and the WebSocket on its own, so nothing
+// The browser version has the same calls and events (web/CentralClientWeb.cpp):
+// its page is on the service's own address, the refresh token is in a cookie
+// no script can read, and answers are waited for between frames.
+//
+// On desktop, HTTPS runs on one worker thread and the WebSocket on its own, so nothing
 // here blocks the game; results arrive through Poll().
 
 #include "net/Secure.h"
@@ -38,6 +42,7 @@ namespace tg::online
 {
 
 class ServiceHttp;
+struct Reply;
 
 struct Account
 {
@@ -52,6 +57,7 @@ struct ListedServer
     std::string name, address;
     std::uint16_t port = 0;
     net::PublicKey key{};
+    std::string webUrl; // where browsers reach it (wss://...); empty: they can't
     bool official = false;
     bool withService = false; // on the central service's own host
     int players = 0, maxPlayers = 0;
@@ -100,6 +106,7 @@ struct JoinTicket
     std::string name, address;
     std::uint16_t port = 0;
     net::PublicKey key{};
+    std::string webUrl; // as in ListedServer
     std::vector<std::uint8_t> ticket;
 };
 
@@ -273,6 +280,16 @@ private:
     void StartSocial();
     void StopSocial();
     void OnSocialMessage(const std::string& text);
+
+#ifdef __EMSCRIPTEN__
+    // As RequestAuthorized and RenewAccess, but answering later.
+    void Authorized(const std::string& verb, const std::string& path, const std::string& body,
+                    std::function<void(const Reply&)> then);
+    void Renew(std::function<void(bool)> then);
+    void EnterAccount(const char* refused);
+    void PollSignIn();
+    void PollSocial();
+#endif
 
     Config m_config;
     CredentialStore m_store;

@@ -71,6 +71,8 @@ namespace ix
         void setPingInterval(int pingIntervalSecs);
         void enablePong();
         void disablePong();
+        // TankGame: see WebSocketTransport::setBlockingSend. Call once connected.
+        void setBlockingSend(bool blocking);
         void enablePerMessageDeflate();
         void disablePerMessageDeflate();
         void addSubProtocol(const std::string& subProtocol);

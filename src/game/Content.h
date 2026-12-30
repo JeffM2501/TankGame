@@ -73,7 +73,11 @@ public:
     using LocalSource = std::function<std::optional<std::vector<std::uint8_t>>(const net::ManifestEntry&)>;
 
     // cache may be null (nothing cached, nothing stored).
-    ContentDownload(std::vector<net::ManifestEntry> manifest, LocalSource local, const ContentCache* cache);
+    // standsIn: says that our own file counts as an entry's though its hash
+    // differs (the browser version has the same models with smaller pictures).
+    using StandsIn = std::function<bool(const net::ManifestEntry&)>;
+    ContentDownload(std::vector<net::ManifestEntry> manifest, LocalSource local, const ContentCache* cache,
+                    StandsIn standsIn = {});
 
     // Checks the manifest and finds what it can without the network. Returns
     // the ContentRequest to send (reliably), empty when nothing is missing, or
@@ -135,6 +139,7 @@ private:
     std::vector<net::ManifestEntry> m_manifest;
     LocalSource m_local;
     const ContentCache* m_cache;
+    StandsIn m_standsIn;
     std::vector<std::vector<std::uint8_t>> m_files;
     std::vector<bool> m_present;
     std::vector<std::uint16_t> m_requested; // in the order the server sends them

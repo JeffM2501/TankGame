@@ -91,6 +91,14 @@ constexpr float SSAO_STRENGTH = 1.1f;
 constexpr float BLOOM_STRENGTH = 0.06f; // how much of the bloom is mixed into the scene
 constexpr int BLOOM_LEVELS = 6;
 
+#ifdef SDL_PLATFORM_EMSCRIPTEN
+constexpr SDL_GPUShaderFormat SHADER_FORMATS = SDL_GPU_SHADERFORMAT_WGSL;
+constexpr bool WEBGPU = true;
+#else
+constexpr SDL_GPUShaderFormat SHADER_FORMATS = SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL;
+constexpr bool WEBGPU = false;
+#endif
+
 constexpr SDL_GPUTextureFormat HDR_FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 constexpr Uint32 MATERIAL_SAMPLERS = 5;
 constexpr Uint32 WORLD_SAMPLERS = 7;  // the material's, the shadow atlas, the sky cube
@@ -351,7 +359,7 @@ bool Renderer::Init(SDL_Window* window, const std::filesystem::path& shaderDir, 
 #else
     constexpr bool DEBUG_DEVICE = false;
 #endif
-    m_device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL, DEBUG_DEVICE, nullptr);
+    m_device = SDL_CreateGPUDevice(SHADER_FORMATS, DEBUG_DEVICE, nullptr);
     if (!m_device || !SDL_ClaimWindowForGPUDevice(m_device, window))
     {
         *error = std::string("SDL_GPU device: ") + SDL_GetError();
@@ -364,11 +372,13 @@ bool Renderer::Init(SDL_Window* window, const std::filesystem::path& shaderDir, 
             SDL_GetStringProperty(gpu, SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING, ""),
             SDL_GetStringProperty(gpu, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, ""));
 
-    // Shaders: DXIL on Direct3D 12, SPIR-V on Vulkan.
+    // Shaders: DXIL on Direct3D 12, SPIR-V on Vulkan, WGSL in a browser.
     const SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(m_device);
     const bool dxil = (formats & SDL_GPU_SHADERFORMAT_DXIL) != 0;
-    const SDL_GPUShaderFormat format = dxil ? SDL_GPU_SHADERFORMAT_DXIL : SDL_GPU_SHADERFORMAT_SPIRV;
-    const std::string ext = dxil ? "dxil" : "spv";
+    const SDL_GPUShaderFormat format = WEBGPU ? SHADER_FORMATS
+                                       : dxil ? SDL_GPU_SHADERFORMAT_DXIL
+                                              : SDL_GPU_SHADERFORMAT_SPIRV;
+    const std::string ext = WEBGPU ? "wgsl" : dxil ? "dxil" : "spv";
     // name, stage, samplers, uniform buffers
     struct ShaderSpec
     {
@@ -649,7 +659,7 @@ bool Renderer::Init(SDL_Window* window, const std::filesystem::path& shaderDir, 
     m_environmentSampler = SDL_CreateGPUSampler(m_device, &sampler);
     sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
     sampler.max_lod = 0.0f;
-    sampler.enable_compare = true;
+    sampler.enable_compare = !WEBGPU; // SDL's WebGPU backend can't bind one; world.hlsl compares by hand there
     sampler.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL; // lit where the point is no deeper than the map
     m_shadowSampler = SDL_CreateGPUSampler(m_device, &sampler);
     sampler.enable_compare = false;
@@ -1053,8 +1063,17 @@ bool Renderer::UploadInstances(SDL_GPUCommandBuffer* cmd)
     return true;
 }
 
+void Renderer::RequestGpuTiming()
+{
+    m_gpuProbe = !WEBGPU; // it waits for the GPU, which a browser does by spinning
+}
+
 bool Renderer::SetVsync(bool on)
 {
+    if (WEBGPU)
+    {
+        return true; // the browser says when to draw
+    }
     // Immediate is the least delay; mailbox never tears. Either one doesn't wait.
     SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
     if (!on)
@@ -1289,9 +1308,11 @@ bool Renderer::Render(const glm::mat4& viewProj, const glm::vec3& cameraPos)
     Uint32 width = 0, height = 0;
     bool acquired = false;
     {
-        // Waits while the GPU is still busy with earlier frames.
+        // Waits while the GPU is still busy with earlier frames (a browser can't: the frame is skipped).
         const ProfileScope wait(m_profile, "render: wait for GPU");
-        acquired = SDL_WaitAndAcquireGPUSwapchainTexture(finalCmd, m_window, &swapchain, &width, &height);
+        acquired = WEBGPU
+                       ? SDL_AcquireGPUSwapchainTexture(finalCmd, m_window, &swapchain, &width, &height)
+                       : SDL_WaitAndAcquireGPUSwapchainTexture(finalCmd, m_window, &swapchain, &width, &height);
     }
     if (!acquired)
     {

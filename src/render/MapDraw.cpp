@@ -1,5 +1,6 @@
 #include "render/MapDraw.h"
 
+#include "core/DataFiles.h"
 #include "render/ModelData.h"
 
 #include <glm/ext/matrix_transform.hpp>
@@ -18,7 +19,9 @@ namespace
 std::optional<ImageData> LoadTextureImage(const std::filesystem::path& dataDir, const std::string& name,
                                           std::string* why)
 {
-    std::ifstream in(dataDir / "textures" / (name + ".png"), std::ios::binary);
+    const std::filesystem::path file = dataDir / "textures" / (name + ".png");
+    NeedDataFile(file);
+    std::ifstream in(file, std::ios::binary);
     const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     if (bytes.empty())
     {

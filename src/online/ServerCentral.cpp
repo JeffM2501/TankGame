@@ -292,6 +292,10 @@ bool ServerCentral::Apply()
 void ServerCentral::Heartbeat()
 {
     nlohmann::json body;
+    if (!m_config.webUrl.empty())
+    {
+        body["web_url"] = m_config.webUrl;
+    }
     {
         const std::lock_guard lock(m_mutex);
         body["players"] = m_figures.players;

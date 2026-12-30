@@ -3,6 +3,7 @@
 
     python tools/package.py [--platform windows|linux] [--config Release]
                             [--out dist] [--version X.Y.Z] [--list]
+    python tools/package.py web [--config Release] [--out dist]
     python tools/package.py check ARCHIVE [--no-client] [--port N]
 
 The first form packages what the build left in bin/<platform>-<config>
@@ -24,6 +25,11 @@ its SHA-256 beside it (<archive>.sha256). Each package is one folder:
 The version is src/core/Version.h's (a different --version is refused, so a
 package never claims a version its programs don't report). --list prints the
 package's file list instead of writing it.
+
+`web` packages the browser version (python tools/bootstrap.py --web --build
+release builds it) into dist/TankGame-<version>-web.tar.gz, for a web server:
+tools/package_web.py says what is in it. `check` on it plays it in a headless
+Chrome (--no-client: only checks its files; --gpu: draws with the graphics card).
 
 `check` unpacks a package into a scratch folder and tests it as a player
 would get it: every library a program or library in it needs is either in
@@ -52,6 +58,9 @@ import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+
+import bootstrap
+import package_web
 
 ROOT = Path(__file__).resolve().parent.parent
 PROGRAMS = ["client", "editor", "server", "mapc", "scriptc"]
@@ -92,6 +101,23 @@ LIBRARIES = [
     Library("IXWebSocket", "13.0.0", "BSD 3-Clause", ("vendor/ixwebsocket/LICENSE.txt",)),
     Library("stb_vorbis", "1.25", "MIT, or public domain", ("vendor/stb_vorbis/LICENSE",), "client"),
 ]
+
+# The browser version's: some of the above, and what comes with Emscripten.
+WEB_LEAVES_OUT = {"ENet", "Mbed TLS", "IXWebSocket", "Dear ImGui", "ImGuizmo", "SDL"}
+
+
+def web_libraries() -> list[Library]:
+    emscripten = bootstrap.find_emscripten()
+    dawn = emscripten / "cache/ports/emdawnwebgpu/emdawnwebgpu_pkg/webgpu/src/LICENSE"
+    version = bootstrap.EMSCRIPTEN_VERSION
+    return [Library("SDL", f"main branch, commit {bootstrap.WEB_SDL_COMMIT[:12]}", "zlib", ("vendor/SDL3/LICENSE.txt",)),
+            *(Library(l.name, l.version, l.licence, l.files) for l in LIBRARIES if l.name not in WEB_LEAVES_OUT),
+            Library("Emscripten", version, "MIT, or University of Illinois/NCSA", (emscripten / "LICENSE",)),
+            Library("musl", f"with Emscripten {version}", "MIT", (emscripten / "system/lib/libc/musl/COPYRIGHT",)),
+            Library("LLVM's libc++, libc++abi, libunwind and compiler-rt", f"with Emscripten {version}",
+                    "Apache 2.0 with LLVM exceptions", (emscripten / "system/lib/libcxx/LICENSE.TXT",)),
+            Library("Dawn's WebGPU bindings (emdawnwebgpu)", f"with Emscripten {version}", "BSD 3-Clause", (dawn,))]
+
 
 # nlohmann/json is vendored as its header alone: its licence is the header's
 # SPDX line, MIT, whose text is this.
@@ -250,7 +276,7 @@ def manifest(platform: str, bin_dir: Path, version: str, commit: str, vc_dir: Pa
 
 
 def package_name(version: str, platform: str) -> str:
-    return f"TankGame-{version}-{platform}-x64"
+    return f"TankGame-{version}-web" if platform == "web" else f"TankGame-{version}-{platform}-x64"
 
 
 def archive_name(version: str, platform: str) -> str:
@@ -260,18 +286,19 @@ def archive_name(version: str, platform: str) -> str:
 # ------------------------------------------------------------ generated texts
 
 def third_party_notices(platform: str) -> str:
+    libraries = web_libraries() if platform == "web" else LIBRARIES
     rule = "=" * 78
     out = ["TankGame includes the following third-party software and assets. Each is",
            "listed with its licence; the licence texts follow.", ""]
-    for lib in LIBRARIES:
-        out.append(f"  {lib.name} {lib.version}: {lib.licence} ({lib.used_by})")
+    for lib in libraries:
+        out.append(f"  {lib.name} {lib.version}: {lib.licence}" + (f" ({lib.used_by})" if platform != "web" else ""))
     if platform == "windows":
         out.append("  Microsoft Visual C++ runtime (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll):")
         out.append("    redistributed under the Microsoft Visual Studio licence terms")
     for name, rel in ASSET_LICENCES:
-        out.append(f"  {name}: see {rel}")
+        out.append(f"  {name}: " + ("below" if platform == "web" else f"see {rel}"))
     out.append("")
-    for lib in LIBRARIES:
+    for lib in libraries:
         out += [rule, f"{lib.name} {lib.version}", rule, ""]
         if not lib.files:
             out.append(NLOHMANN_MIT)
@@ -633,13 +660,63 @@ def check(archive: Path, run_client: bool, port: int | None) -> int:
 
 # ---------------------------------------------------------------------- main
 
+def write_checksum(archive: Path) -> str:
+    """Writes <archive>.sha256 and returns the digest. Always with \\n: sha256sum -c takes a \\r as part of the name."""
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    archive.with_name(archive.name + ".sha256").write_text(f"{digest}  {archive.name}\n", newline="\n")
+    return digest
+
+
+def build_web(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="package.py web")
+    p.add_argument("--config", default="Release")
+    p.add_argument("--out", type=Path, default=ROOT / "dist")
+    a = p.parse_args(argv)
+    version = read_version()
+    top = package_name(version, "web")
+    texts = {"THIRD_PARTY_NOTICES.txt": third_party_notices("web"),
+             "VERSION.txt": f"TankGame {version}\nplatform: web\ncommit: {git_commit() or 'unknown'}\n"}
+    with tempfile.TemporaryDirectory(prefix="tankgame-web-") as scratch:
+        folder = Path(scratch) / top
+        package_web.build(folder, a.config, data_files(), texts)
+        out = a.out / archive_name(version, "web")
+        files = sorted(f for f in folder.rglob("*") if f.is_file())
+        write_archive([Entry(f.relative_to(folder).as_posix(), source=f) for f in files], out, top)
+        first, everything = package_web.sizes(folder)
+    digest = write_checksum(out)
+    print(f"{out} ({len(files)} files, {out.stat().st_size / (1024 * 1024):.1f} MB)\nsha256 {digest}\n"
+          f"a player downloads {first / (1024 * 1024):.1f} MB for the menu, "
+          f"{everything / (1024 * 1024):.1f} MB with every model and map")
+    return 0
+
+
+def check_web(archive: Path, run_client: bool, gpu: bool) -> int:
+    with tempfile.TemporaryDirectory(prefix="tankgame-check-") as scratch:
+        with tarfile.open(archive) as t:
+            t.extractall(scratch, filter="data")
+        folder = Path(scratch) / archive.name.removesuffix(".tar.gz")
+        problems = package_web.audit(folder) if folder.is_dir() else [f"no {folder.name}/ in it"]
+        print("files: " + ("every one the page names is there, and no others" if not problems else "FAILED\n  " +
+                           "\n  ".join(problems)), flush=True)
+        ok = not problems
+        if ok and run_client:
+            ok = package_web.check_in_browser(folder, ["--gpu"] if gpu else [])
+    print(f"\n{archive.name}: " + ("all checks passed" if ok else "FAILED"))
+    return 0 if ok else 1
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["web"]:
+        return build_web(argv[1:])
     if argv[:1] == ["check"]:
         p = argparse.ArgumentParser(prog="package.py check")
         p.add_argument("archive", type=Path)
         p.add_argument("--no-client", action="store_true", help="skip the client (no display or GPU)")
         p.add_argument("--port", type=int)
+        p.add_argument("--gpu", action="store_true", help="the browser version: draw with the graphics card")
         a = p.parse_args(argv[1:])
+        if a.archive.name.endswith("-web.tar.gz"):
+            return check_web(a.archive, not a.no_client, a.gpu)
         return check(a.archive, not a.no_client, a.port)
 
     p = argparse.ArgumentParser(prog="package.py", description=__doc__.split("\n\n")[0])
@@ -664,8 +741,7 @@ def main(argv: list[str]) -> int:
         return 0
     out = a.out / archive_name(version, a.platform)
     write_archive(entries, out, top)
-    digest = hashlib.sha256(out.read_bytes()).hexdigest()
-    out.with_name(out.name + ".sha256").write_text(f"{digest}  {out.name}\n")  # sha256sum -c reads it
+    digest = write_checksum(out)
     size = out.stat().st_size / (1024 * 1024)
     print(f"{out} ({len(entries)} files, {size:.1f} MB)\nsha256 {digest}")
     return 0
@@ -674,6 +750,6 @@ def main(argv: list[str]) -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except PackageError as e:
+    except (PackageError, package_web.WebPackageError) as e:
         print(f"package.py: {e}", file=sys.stderr)
         sys.exit(1)

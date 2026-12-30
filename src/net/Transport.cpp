@@ -89,19 +89,6 @@ ENetPacket* MakePacket(std::span<const std::uint8_t> bytes, bool reliable)
     return enet_packet_create(bytes.data(), bytes.size(), reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
 }
 
-std::uint8_t ChannelFor(std::span<const std::uint8_t> bytes, bool reliable)
-{
-    if (reliable)
-    {
-        return PeekType(bytes) == MessageType::CONTENT_CHUNK ? CHANNEL_CONTENT : CHANNEL_RELIABLE;
-    }
-    if (PeekType(bytes) == MessageType::RADAR_UPDATE)
-    {
-        return CHANNEL_RADAR;
-    }
-    return CHANNEL_UNRELIABLE;
-}
-
 // Goes with a packet until ENet frees it (delivered, or its peer gone).
 struct Queued
 {
@@ -916,6 +903,11 @@ void EnetClientTransport::Disconnect()
 std::uint32_t EnetClientTransport::RoundTripMs() const
 {
     return m_peer ? m_peer->roundTripTime : 0;
+}
+
+std::unique_ptr<ClientTransport> MakeClientTransport()
+{
+    return std::make_unique<EnetClientTransport>();
 }
 
 } // namespace tg::net

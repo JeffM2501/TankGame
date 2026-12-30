@@ -33,6 +33,9 @@ if ((options.AutoApproveServers || options.AllowPrivateAddresses) && !fakeAllowe
         "Central:AutoApproveServers and Central:AllowPrivateAddresses are for tests and development; they are " +
         "refused in " + builder.Environment.EnvironmentName);
 
+if (options.CheckWebUrl(fakeAllowed) is { } badWebUrl)
+    throw new InvalidOperationException($"Central:WebUrl ({options.WebUrl}): {badWebUrl}");
+
 var connectionString = builder.Configuration.GetConnectionString("Central")
     ?? throw new InvalidOperationException("ConnectionStrings:Central is not set");
 
@@ -45,6 +48,7 @@ builder.Services.AddSingleton<ServerStore>();
 builder.Services.AddSingleton<TicketKeys>();
 builder.Services.AddSingleton<SocialStore>();
 builder.Services.AddSingleton<SocialHub>();
+builder.Services.AddSingleton<SocketTickets>();
 builder.Services.AddSingleton<ResultStore>();
 builder.Services.AddSingleton<ModerationStore>();
 builder.Services.AddSingleton<AdminStore>();

@@ -1,7 +1,31 @@
 # Imported by /etc/caddy/Caddyfile. Caddy gets and renews the certificate.
 tankgame.hopto.org {
 	encode zstd gzip
-	reverse_proxy 127.0.0.1:5080
+
+	# The browser version (docs/WEB.md), and its players' way to the game server.
+	redir /play /play/ 308
+	handle /play/socket {
+		reverse_proxy 127.0.0.1:27651
+	}
+	handle_path /play/* {
+		root * /opt/tankgame/current/web
+		# What is in a/ is named by its contents, so browsers may keep it for good.
+		@kept {
+			path /a/*
+			file
+		}
+		@page not path /a/*
+		header @kept Cache-Control "public, max-age=31536000, immutable"
+		header @page Cache-Control no-cache
+		file_server {
+			precompressed br gzip
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:5080
+	}
+
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff

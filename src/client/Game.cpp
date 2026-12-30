@@ -1,6 +1,9 @@
 #include "client/Game.h"
 
+#include "client/Browser.h"
 #include "core/CrashReport.h"
+#include "core/DataFiles.h"
+#include "core/Json.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Version.h"
@@ -22,6 +25,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -201,6 +205,122 @@ Game::~Game()
     m_central.reset(); // joins its thread
 }
 
+bool Game::FetchDataFiles(const std::vector<std::filesystem::path>& files, const std::string& what, std::string* error)
+{
+    std::vector<std::filesystem::path> coming;
+    for (const auto& file : files)
+    {
+        browser::StartDataFile(file);
+        if (browser::DataFileComing(file))
+        {
+            coming.push_back(file);
+        }
+    }
+    const std::size_t total = coming.size();
+    while (!coming.empty())
+    {
+        DrawLoading(what, 1.0f - static_cast<float>(coming.size()) / static_cast<float>(total));
+        if (m_session && !PumpNetwork(0, error)) // stays connected meanwhile
+        {
+            return false;
+        }
+        std::erase_if(coming, [](const auto& file) { return !browser::DataFileComing(file); });
+    }
+    if (browser::ACTIVE)
+    {
+        std::error_code ec;
+        for (const auto& file : files)
+        {
+            if (!std::filesystem::exists(file, ec))
+            {
+                *error = "Could not download part of the game (" + file.filename().string() +
+                         "). Check the connection, then reload the page.";
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool Game::LoadKit(std::string* error)
+{
+    if (m_kitLoaded)
+    {
+        return true;
+    }
+    const std::vector<std::string> models = m_defs.visuals.ModelNames();
+    std::vector<std::filesystem::path> files;
+    for (const std::string& name : models)
+    {
+        files.push_back(sim::ModelFile(m_dataDir / "models", name));
+    }
+    for (const auto& [name, material] : m_defs.materials.materials)
+    {
+        for (const std::string& texture : {material.albedo, material.normal, material.roughnessMap, material.metallicMap})
+        {
+            if (!texture.empty())
+            {
+                files.push_back(m_dataDir / "textures" / (texture + ".png"));
+            }
+        }
+    }
+    if (!FetchDataFiles(files, "Downloading the tanks...", error))
+    {
+        return false;
+    }
+    std::vector<std::string> warnings;
+    m_looks.Create(m_renderer, m_defs.materials, m_dataDir, &warnings);
+    for (const std::string& w : warnings)
+    {
+        TG_WARN("materials: {}", w);
+    }
+    // The tank kit, from our own data (a server's differing models replace them online).
+    for (const std::string& name : models)
+    {
+        if (PropModel(name).nodes.empty())
+        {
+            *error = "tank model '" + name + "' failed to load";
+            return false;
+        }
+    }
+    m_kitLoaded = true;
+    return true;
+}
+
+std::vector<std::filesystem::path> Game::ModelsOfMap(const std::string& name) const
+{
+    std::vector<std::filesystem::path> files;
+    if (!browser::ACTIVE)
+    {
+        return files; // they are here
+    }
+    const auto json = LoadJsonFile(sim::ResolveMapPath(m_dataDir, name), nullptr);
+    if (!json)
+    {
+        return files; // loading the map says why
+    }
+    const auto collect = [&](const auto& self, const Json& j) -> void
+    {
+        if (j.is_object() && j.contains("model") && j["model"].is_object())
+        {
+            const auto file = sim::ModelFile(m_dataDir / "models", JsonGetOr<std::string>(j["model"], "name", ""));
+            if (DataFileExists(file))
+            {
+                files.push_back(file);
+            }
+        }
+        if (j.is_structured())
+        {
+            for (const Json& child : j)
+            {
+                self(self, child);
+            }
+        }
+    };
+    collect(collect, *json);
+    return files;
+}
+
 bool Game::LoadMap(const std::string& name, std::optional<sim::CompiledMap>& map, std::string* error)
 {
     map = sim::LoadMap(sim::ResolveMapPath(m_dataDir, name), error);
@@ -275,6 +395,7 @@ bool Game::Init(SDL_Window* window, const GameOptions& options, std::string* err
         return false;
     }
     m_dataDir = *dataDir;
+    browser::UseDataFiles();
     auto defs = sim::LoadDefs(m_dataDir, error);
     if (!defs)
     {
@@ -306,14 +427,6 @@ bool Game::Init(SDL_Window* window, const GameOptions& options, std::string* err
         return false;
     }
     m_cube = m_renderer.CreateMesh(render::MakeCube());
-    {
-        std::vector<std::string> warnings;
-        m_looks.Create(m_renderer, m_defs.materials, m_dataDir, &warnings);
-        for (const std::string& w : warnings)
-        {
-            TG_WARN("materials: {}", w);
-        }
-    }
     m_wedge = m_renderer.CreateMesh(render::MakeWedge());
     m_cylinder = m_renderer.CreateMesh(render::MakeCylinder());
     m_sphere = m_renderer.CreateMesh(render::MakeSphere());
@@ -327,14 +440,9 @@ bool Game::Init(SDL_Window* window, const GameOptions& options, std::string* err
     m_shieldSphere = m_renderer.CreateMesh(render::MakeSphere(48, 32));
     m_beamTube = m_renderer.CreateMesh(render::MakeBeamTube());
     MakeShieldArcs(m_defs);
-    // The tank kit, from our own data (a server's differing models replace them online).
-    for (const std::string& name : m_defs.visuals.ModelNames())
+    if (!browser::ACTIVE && !LoadKit(error))
     {
-        if (PropModel(name).nodes.empty())
-        {
-            *error = "tank model '" + name + "' failed to load";
-            return false;
-        }
+        return false;
     }
 
     // Settings: the name, recent servers, crosshair and last offline game.
@@ -374,6 +482,7 @@ bool Game::Init(SDL_Window* window, const GameOptions& options, std::string* err
     if (options.startInMenu)
     {
         OpenMainMenu("", false);
+        browser::StartRestOfDataFiles();
         return true;
     }
     return options.bots > 0 ? StartBots(error) : StartOffline(error);
@@ -395,6 +504,10 @@ bool Game::StartBots(std::string* error)
     }
     room.bots = std::clamp(m_options.bots, 1, game::MAX_BOTS);
     room.botSkill = *skill;
+    if (!LoadKit(error) || !FetchDataFiles(ModelsOfMap(room.map), "Downloading the map...", error))
+    {
+        return false;
+    }
     DrawLoading("Setting up the match...", -1.0f);
     m_localServer = game::LocalServer::Start(m_defs, m_dataDir, room, error);
     if (!m_localServer)
@@ -425,6 +538,10 @@ bool Game::StartOffline(std::string* error)
 {
     const auto loadout = BuildLoadout(error);
     if (!loadout)
+    {
+        return false;
+    }
+    if (!LoadKit(error) || !FetchDataFiles(ModelsOfMap(m_options.map), "Downloading the map...", error))
     {
         return false;
     }
@@ -480,7 +597,7 @@ bool Game::StartOffline(std::string* error)
 
 bool Game::StartOnline(std::string* error)
 {
-    if (!Connect(error))
+    if (!LoadKit(error) || !Connect(error))
     {
         return false;
     }
@@ -583,12 +700,15 @@ void Game::OpenMainMenu(const std::string& status, bool bad)
 
 void Game::StartCentral()
 {
-    if (!m_options.centralUrl.empty() && m_options.centralUrl != m_settings.centralUrl)
+    if (!browser::ACTIVE && !m_options.centralUrl.empty() && m_options.centralUrl != m_settings.centralUrl)
     {
         m_settings.centralUrl = m_options.centralUrl;
         SaveSettings();
     }
-    const std::string address = m_settings.centralUrl.empty() ? DEFAULT_CENTRAL_URL : m_settings.centralUrl;
+    // The browser version's page comes from the account service's own address.
+    const std::string address = browser::ACTIVE               ? browser::PageOrigin()
+                                : m_settings.centralUrl.empty() ? DEFAULT_CENTRAL_URL
+                                                                : m_settings.centralUrl;
     if (address.empty())
     {
         return;
@@ -708,6 +828,10 @@ void Game::PollCentral()
                 row.official = s.official;
                 row.detail = std::format("{} of {} players - {} room{} - {}:{}", s.players, s.maxPlayers,
                                          s.rooms.size(), s.rooms.size() == 1 ? "" : "s", s.address, s.port);
+                if (browser::ACTIVE && s.webUrl.empty())
+                {
+                    row.detail += " - desktop game only";
+                }
                 m_account.servers.push_back(std::move(row));
             }
             m_serversListed = true;
@@ -807,11 +931,19 @@ bool Game::FetchTicket(const net::PublicKey& connectionKey, std::string* error)
         SDL_PumpEvents();
         PollCentral();
         DrawLoading("Asking the account service to let you in...", -1.0f);
-        SDL_Delay(10);
+        if (!browser::ACTIVE) // it has waited for the next frame
+        {
+            SDL_Delay(10);
+        }
     }
     if (!m_ticket)
     {
         *error = m_joinFailure;
+        return false;
+    }
+    if (browser::ACTIVE && m_ticket->webUrl.empty())
+    {
+        *error = m_ticket->name + " doesn't take players in browsers: join it with the desktop game";
         return false;
     }
     // From here on, the server is where (and who) the account service says.
@@ -871,7 +1003,7 @@ void Game::SaveSettings()
 
 bool Game::Connect(std::string* error)
 {
-    m_transport = std::make_unique<net::EnetClientTransport>();
+    m_transport = m_localServer ? m_localServer->MakeClientTransport() : net::MakeClientTransport();
     if (m_options.link.Enabled())
     {
         m_transport->SetLinkSimulation(m_options.link);
@@ -893,8 +1025,11 @@ bool Game::Connect(std::string* error)
         expected = m_ticket->key;
         ticket = std::move(m_ticket->ticket);
     }
-    const std::uint16_t port = m_options.port ? m_options.port : net::DEFAULT_PORT;
-    if (!m_transport->Connect(m_options.connectHost, port, expected))
+    const std::uint16_t port = m_options.port    ? m_options.port
+                               : browser::ACTIVE ? net::DEFAULT_WEB_PORT
+                                                 : net::DEFAULT_PORT;
+    const bool byWeb = browser::ACTIVE && expected; // the ticket has the address for browsers
+    if (!m_transport->Connect(byWeb ? m_ticket->webUrl : m_options.connectHost, port, expected))
     {
         *error = "cannot connect to " + m_options.connectHost;
         return false;
@@ -922,6 +1057,7 @@ bool Game::Connect(std::string* error)
             return false;
         }
         SDL_PumpEvents();
+        browser::WaitForNextFrame();
         if (!PumpNetwork(10, error))
         {
             return false;
@@ -1025,6 +1161,10 @@ bool Game::EnterRoom(std::string* error)
 
 bool Game::PumpNetwork(std::uint32_t waitMs, std::string* error)
 {
+    if (m_localServer)
+    {
+        m_localServer->Step();
+    }
     m_netEvents.clear();
     m_transport->Poll(m_netEvents, waitMs);
     for (const auto& ev : m_netEvents)
@@ -1120,14 +1260,35 @@ bool Game::FetchContent(std::string* error)
             auto compiled = sim::CompileMapFile(file);
             return compiled ? std::optional(std::move(compiled->bytes)) : std::nullopt;
         }
-        std::ifstream in(sim::ModelFile(m_dataDir / "models", e.name), std::ios::binary);
+        const auto file = sim::ModelFile(m_dataDir / "models", e.name);
+        NeedDataFile(file);
+        std::ifstream in(file, std::ios::binary);
         if (!in)
         {
             return std::nullopt;
         }
         return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     };
-    m_content = std::make_unique<game::ContentDownload>(welcome.manifest, local, m_cache.get());
+    const auto standsIn = [this](const net::ManifestEntry& e)
+    {
+        return e.kind == net::ManifestEntry::Kind::MODEL &&
+               browser::StandsFor(sim::ModelFile(m_dataDir / "models", e.name), e.size, e.hash);
+    };
+    std::vector<std::filesystem::path> models; // those the page has, all at once
+    for (const net::ManifestEntry& e : welcome.manifest)
+    {
+        const auto file = sim::ModelFile(m_dataDir / "models", e.name);
+        if (e.kind == net::ManifestEntry::Kind::MODEL && browser::ACTIVE && sim::IsValidPrefabName(e.name) &&
+            DataFileExists(file))
+        {
+            models.push_back(file);
+        }
+    }
+    if (std::string why; !FetchDataFiles(models, "Downloading the map...", &why))
+    {
+        TG_WARN("{}", why); // the server has them too
+    }
+    m_content = std::make_unique<game::ContentDownload>(welcome.manifest, local, m_cache.get(), standsIn);
     m_modelKeys.clear(); // models by name now come from this manifest
     const auto request = m_content->begin();
     if (!request)
@@ -1203,6 +1364,7 @@ void Game::DrawLoading(const std::string& text, float progress)
                             {0.35f, 0.75f, 1.0f, 0.9f});
     }
     m_renderer.Render(glm::mat4(1.0f), glm::vec3(0.0f));
+    browser::WaitForNextFrame();
 }
 
 const sim::World& Game::GetWorld() const
@@ -1317,6 +1479,68 @@ void Game::SetMouseCaptured(bool captured)
 {
     m_mouseCaptured = captured;
     SDL_SetWindowRelativeMouseMode(m_window, captured);
+    m_browserMouse = false;
+    if (captured)
+    {
+        browser::AskForMouse();
+        m_mouseWantedAt = m_mouseAskedAt = m_time;
+    }
+}
+
+void Game::OpenGameMenu()
+{
+    SetMouseCaptured(false);
+    const std::string where =
+        m_localServer
+            ? std::format("{} on {}, against bots", sim::ModeName(GetWorld().Rules().mode), GetWorld().GetMap().name)
+        : m_session ? std::format("{} on {}, {}", sim::ModeName(GetWorld().Rules().mode), GetWorld().GetMap().name,
+                                  m_serverAddress)
+                    : std::format("Offline: {} on {}", Practice() ? "practice" : sim::ModeName(GetWorld().Rules().mode),
+                                  GetWorld().GetMap().name);
+    m_ui.ShowGameMenu(where, m_session != nullptr && !m_localServer, InLobby());
+}
+
+void Game::CheckBrowser()
+{
+    if (!browser::ACTIVE)
+    {
+        return;
+    }
+    if (const bool on = browser::IsFullscreen(); on != m_settings.fullscreen)
+    {
+        m_settings.fullscreen = on;
+        RefreshSettings();
+    }
+    if (!m_mouseCaptured)
+    {
+        return;
+    }
+    if (browser::HasMouse())
+    {
+        m_browserMouse = true;
+    }
+    else if (m_browserMouse)
+    {
+        // The browser keeps the Esc that frees the mouse to itself: this is that key.
+        m_mouseLostAt = m_time;
+        if (InGame() && !m_ui.OverlayOpen())
+        {
+            OpenGameMenu();
+        }
+        else
+        {
+            SetMouseCaptured(false);
+        }
+    }
+    else if (m_time > m_mouseWantedAt + 2.0f)
+    {
+        SetMouseCaptured(false); // it said no: the next click asks again
+    }
+    else if (m_time > m_mouseAskedAt + 0.25f)
+    {
+        browser::AskForMouse(); // right after letting go of the mouse it says no at first
+        m_mouseAskedAt = m_time;
+    }
 }
 
 void Game::HandleEvent(const SDL_Event& event)
@@ -1325,6 +1549,11 @@ void Game::HandleEvent(const SDL_Event& event)
     {
         m_quit = true;
         return;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE && m_mouseLostAt >= 0.0f &&
+        m_time < m_mouseLostAt + 0.3f)
+    {
+        return; // a browser that passes on the Esc that freed the mouse: the menu is already open
     }
     SDL_Event copy = event;
     const bool wasOpen = m_ui.OverlayOpen();
@@ -1361,16 +1590,7 @@ void Game::HandleEvent(const SDL_Event& event)
     case SDL_EVENT_KEY_DOWN:
         if (event.key.key == SDLK_ESCAPE && !event.key.repeat)
         {
-            SetMouseCaptured(false);
-            const std::string where =
-                m_localServer ? std::format("{} on {}, against bots", sim::ModeName(GetWorld().Rules().mode),
-                                            GetWorld().GetMap().name)
-                : m_session
-                    ? std::format("{} on {}, {}", sim::ModeName(GetWorld().Rules().mode), GetWorld().GetMap().name,
-                                  m_serverAddress)
-                    : std::format("Offline: {} on {}", Practice() ? "practice" : sim::ModeName(GetWorld().Rules().mode),
-                                  GetWorld().GetMap().name);
-            m_ui.ShowGameMenu(where, m_session != nullptr && !m_localServer, InLobby());
+            OpenGameMenu();
         }
         else if (control)
         {
@@ -2644,7 +2864,7 @@ void Game::HandleUiActions()
         case ui::UiAction::Kind::SIGN_IN:
             if (m_central && m_providerIds.contains(a.provider))
             {
-                m_account.note = "Opening your web browser...";
+                m_account.note = browser::ACTIVE ? "Opening the sign-in window..." : "Opening your web browser...";
                 m_account.noteBad = false;
                 m_account.waiting = true;
                 m_ui.SetAccount(m_account);
@@ -2984,6 +3204,7 @@ bool Game::Frame(double elapsedSeconds)
     const float dt = static_cast<float>(elapsedSeconds);
     m_frameDt = dt;
     m_time += dt;
+    CheckBrowser();
     // The last frame's figures, then this frame's timings. A GPU-timing
     // frame is slow on purpose: its length isn't counted.
     if (m_renderer.TakeGpuTimes(m_gpuTimes))
@@ -3007,6 +3228,11 @@ bool Game::Frame(double elapsedSeconds)
         const ProfileScope scope(&m_profile, "game: menus and accounts");
         HandleUiActions();
         PollCentral();
+    }
+    if (m_localServer && m_localServer->Stepped())
+    {
+        const ProfileScope scope(&m_profile, "game: the match's server");
+        m_localServer->Step();
     }
     if (m_session)
     {
@@ -3098,8 +3324,9 @@ void Game::FillPerfOverlay()
                                      render::QualityName(m_renderer.GetQuality()), m_lastViewTanks));
     perf.notes.push_back(std::format("{} draw calls ({} shadow), {} out of view", m_renderer.LastDrawCalls(),
                                      m_renderer.LastShadowDrawCalls(), m_renderer.LastCulled()));
-    perf.notes.push_back(std::format("{} lights, {} decals; GPU timed once a second", m_renderer.LastLightCount(),
-                                     m_renderer.LastDecalCount()));
+    perf.notes.push_back(std::format("{} lights, {} decals; GPU {}", m_renderer.LastLightCount(),
+                                     m_renderer.LastDecalCount(),
+                                     browser::ACTIVE ? "not timed in a browser" : "timed once a second"));
     for (const FrameProfile::Stat& s : m_profile.Stats())
     {
         if (s.name != "frame")
@@ -3159,7 +3386,9 @@ const render::Model& Game::PropModel(const std::string& name)
     std::vector<std::uint8_t> local;
     if (!bytes)
     {
-        std::ifstream in(sim::ModelFile(m_dataDir / "models", name), std::ios::binary);
+        const auto file = sim::ModelFile(m_dataDir / "models", name);
+        NeedDataFile(file);
+        std::ifstream in(file, std::ios::binary);
         local.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         bytes = &local;
     }

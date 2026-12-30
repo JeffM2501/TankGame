@@ -5,11 +5,12 @@
 #   sudo bash release.sh use NAME        switch to it and restart; goes back if it doesn't start
 #   sudo bash release.sh update FOLDER   back up, add, use
 #   sudo bash release.sh list
-# FOLDER holds TankGame-*-linux-x64.tar.gz with its .sha256, TankGame.Central/ and TankGame.Central.Admin/.
+# FOLDER holds TankGame-*-linux-x64.tar.gz with its .sha256, TankGame.Central/ and TankGame.Central.Admin/,
+# and TankGame-*-web.tar.gz with its .sha256 (without it, /play has nothing to show).
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 add() {
-    local from tarball name
+    local from tarball web name
     from="$(cd "$1" && pwd)"
     tarball="$(cd "$from" && ls TankGame-*-linux-x64.tar.gz)"
     [[ "$(wc -l <<<"$tarball")" == 1 ]] || die "More than one game package in $from."
@@ -24,6 +25,16 @@ add() {
     tar -xzf "$from/$tarball" -C "$part/game" --strip-components=1 --no-same-owner
     cp -r "$from/TankGame.Central" "$part/master"
     cp -r "$from/TankGame.Central.Admin" "$part/admin"
+    web="$(cd "$from" && find . -maxdepth 1 -name 'TankGame-*-web.tar.gz' -printf '%f\n')"
+    if [[ -n "$web" ]]; then
+        [[ "$(wc -l <<<"$web")" == 1 ]] || die "More than one browser package in $from."
+        (cd "$from" && sha256sum -c --quiet "$web.sha256") || die "The browser package is damaged."
+        mkdir "$part/web"
+        tar -xzf "$from/$web" -C "$part/web" --strip-components=1 --no-same-owner
+        # The two must be one build, or the server may turn browser players away.
+        cmp -s <(grep -v ^platform "$part/game/VERSION.txt") <(grep -v ^platform "$part/web/VERSION.txt") ||
+            die "The browser package is from another build than the game package (see their VERSION.txt)."
+    fi
     chown -R root:root "$part"
     chmod -R u=rwX,go=rX "$part"
     chmod 755 "$part/game/server"
@@ -86,7 +97,7 @@ case "${1:-} $#" in
     done
     ;;
 *)
-    sed -n '2,8s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+    sed -n '2,9s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
     exit 2
     ;;
 esac

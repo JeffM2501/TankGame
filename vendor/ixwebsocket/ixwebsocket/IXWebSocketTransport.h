@@ -85,6 +85,13 @@ namespace ix
                        const ProxyOptions& proxyOptions = {},
                        uint64_t maxMessageSize = 0);
 
+        // TankGame: whether a send waits until the socket has taken everything (server
+        // sockets do). If not, the polling thread sends the rest.
+        void setBlockingSend(bool blocking)
+        {
+            _blockingSend = blocking;
+        }
+
         // Client
         WebSocketInitResult connectToUrl(
             const std::string& url,

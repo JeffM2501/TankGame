@@ -40,7 +40,9 @@ SamplerState s_occlusion : register(s3, space2);
 Texture2D<float4> t_emissive : register(t4, space2);
 SamplerState s_emissive : register(s4, space2);
 Texture2D<float> t_shadow : register(t5, space2); // the cascades side by side
+#ifndef TG_WGSL
 SamplerComparisonState s_shadow : register(s5, space2);
+#endif
 TextureCube<float4> t_environment : register(t6, space2); // the sky, prefiltered by roughness
 SamplerState s_environment : register(s6, space2);
 
@@ -124,6 +126,32 @@ float3 srgbToLinear(float3 c)
     return select(c <= 0.04045, c / 12.92, pow(max((c + 0.055) / 1.055, 0.0), 2.4));
 }
 
+// The nine bilinear depth comparisons around uv, summed.
+float shadowTaps(float2 uv, float depth)
+{
+    float sum = 0.0;
+#ifdef TG_WGSL
+    // SDL's WebGPU backend can't bind a comparison sampler. The nine taps
+    // cover 4x4 texels: compare those and weight them as the taps would.
+    const float2 size = round(1.0 / float2(u_horizon.w, u_ground.w));
+    const float2 texel = uv * size - 0.5;
+    const float2 first = floor(texel);
+    const float2 f = texel - first;
+    [unroll] for (int y = -1; y <= 2; ++y)
+        [unroll] for (int x = -1; x <= 2; ++x)
+        {
+            const float2 at = clamp(first + float2(x, y), 0.0, size - 1.0);
+            const float2 w = float2(x < 0 ? 1.0 - f.x : x > 1 ? f.x : 1.0, y < 0 ? 1.0 - f.y : y > 1 ? f.y : 1.0);
+            sum += depth <= t_shadow.Load(int3(at, 0)) ? w.x * w.y : 0.0;
+        }
+#else
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+            sum += t_shadow.SampleCmpLevelZero(s_shadow, uv + float2(x * u_horizon.w, y * u_ground.w), depth);
+#endif
+    return sum;
+}
+
 // How much sunlight reaches this point: 0 in shadow, 1 in the open. 3x3
 // filtered taps (each a bilinear comparison), fading out at the shadow
 // distance.
@@ -148,10 +176,7 @@ float sunVisibility(float3 worldPos, float3 n)
     const float cascadeTexel = u_horizon.w * count; // one texel, in this cascade's 0..1
     uv.x = clamp(uv.x, cascadeTexel * 1.5, 1.0 - cascadeTexel * 1.5);
     uv.x = (c + uv.x) / count;
-    float sum = 0.0;
-    [unroll] for (int y = -1; y <= 1; ++y)
-        [unroll] for (int x = -1; x <= 1; ++x)
-            sum += t_shadow.SampleCmpLevelZero(s_shadow, uv + float2(x * u_horizon.w, y * u_ground.w), lp.z);
+    const float sum = shadowTaps(uv, lp.z);
     const float fade = saturate((u_cameraForward.w - depth) / (u_cameraForward.w * 0.15));
     return lerp(1.0, sum / 9.0, fade);
 }

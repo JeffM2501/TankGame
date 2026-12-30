@@ -11,6 +11,29 @@ public sealed class CentralOptions
     // https://central.example.org. Provider redirect addresses are built from it.
     public string PublicUrl { get; set; } = "http://127.0.0.1:5080";
 
+    // The address of the browser version's page, e.g. https://central.example.org/play/
+    // (docs/WEB.md). Empty: browsers can't sign in. It must be on this service's
+    // own origin; sign-ins may come back to signed-in.html beside it, and nowhere else.
+    public string WebUrl { get; set; } = "";
+    public string WebRedirect => WebUrl.Length == 0 ? "" : WebUrl + "signed-in.html";
+    public string WebOrigin => WebUrl.Length == 0 ? "" : new Uri(WebUrl).GetLeftPart(UriPartial.Authority);
+
+    // Null if WebUrl will do, else what is wrong with it.
+    public string? CheckWebUrl(bool development)
+    {
+        if (WebUrl.Length == 0)
+            return null;
+        if (!Uri.TryCreate(WebUrl, UriKind.Absolute, out var uri) || uri.AbsoluteUri != WebUrl ||
+            uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0 || !WebUrl.EndsWith('/'))
+            return "it must be a plain address that ends with /";
+        if (uri.Scheme != Uri.UriSchemeHttps && !(development && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
+            return "it must be https";
+        if (!Uri.TryCreate(PublicUrl, UriKind.Absolute, out var own) ||
+            own.GetLeftPart(UriPartial.Authority) != WebOrigin)
+            return "it must be on the same origin as Central:PublicUrl";
+        return null;
+    }
+
     public int AccessTokenMinutes { get; set; } = 15;
     public int RefreshTokenDays { get; set; } = 30;
     public int SignInMinutes { get; set; } = 10;     // browser time with the provider
@@ -47,6 +70,7 @@ public sealed class CentralOptions
     public int ClaimsPerAccountPerDay { get; set; } = 10;            // claim tries (good or bad) from one account
     public int SocialRequestsPerMinute { get; set; } = 120;  // friends requests from one address
     public int FriendRequestsPerHour { get; set; } = 20;     // friend requests one account may send
+    public int SocketTicketSeconds { get; set; } = 30;       // a browser's ticket for the friends socket
     public int SocialMessagesPer10Seconds { get; set; } = 40; // anything on the friends socket
     public int FriendChatBurst { get; set; } = 5;             // friends chat: this many at once,
     public double FriendChatPerSecond { get; set; } = 1;      // then this many a second

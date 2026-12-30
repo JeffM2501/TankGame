@@ -1,5 +1,6 @@
 #include "RmlUi_Renderer_SDL_GPU.h"
 #include "RmlUi_SDL_GPU/ShadersCompiledSPV.h"
+#include "RmlUi_SDL_GPU/ShadersWGSL.h" // TankGame patch
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/FileInterface.h>
 #include <RmlUi/Core/Log.h>
@@ -30,6 +31,7 @@ struct Shader {
 	int uniforms;
 	int samplers;
 	SDL_GPUShaderStage stage;
+	const char* wgsl; // TankGame patch
 };
 
 #undef X
@@ -40,9 +42,9 @@ struct Shader {
 	}
 
 static const Shader shaders[ShaderTypeCount] = {
-	{{X(shader_frag_color_spirv), X(shader_frag_color_msl), X(shader_frag_color_dxil)}, 0, 0, SDL_GPU_SHADERSTAGE_FRAGMENT},
-	{{X(shader_frag_texture_spirv), X(shader_frag_texture_msl), X(shader_frag_texture_dxil)}, 0, 1, SDL_GPU_SHADERSTAGE_FRAGMENT},
-	{{X(shader_vert_spirv), X(shader_vert_msl), X(shader_vert_dxil)}, 2, 0, SDL_GPU_SHADERSTAGE_VERTEX}};
+	{{X(shader_frag_color_spirv), X(shader_frag_color_msl), X(shader_frag_color_dxil)}, 0, 0, SDL_GPU_SHADERSTAGE_FRAGMENT, shader_frag_color_wgsl},
+	{{X(shader_frag_texture_spirv), X(shader_frag_texture_msl), X(shader_frag_texture_dxil)}, 0, 1, SDL_GPU_SHADERSTAGE_FRAGMENT, shader_frag_texture_wgsl},
+	{{X(shader_vert_spirv), X(shader_vert_msl), X(shader_vert_dxil)}, 2, 0, SDL_GPU_SHADERSTAGE_VERTEX, shader_vert_wgsl}};
 
 #undef X
 
@@ -69,6 +71,13 @@ static SDL_GPUShader* CreateShaderFromMemory(SDL_GPUDevice* device, ShaderType t
 		format = ShaderFormatMSL;
 		entrypoint = "main0";
 	}
+#ifdef SDL_GPU_SHADERFORMAT_WGSL // TankGame patch: SDL's WebGPU backend (SDL 3.5.2 on)
+	else if (sdl_shader_format & SDL_GPU_SHADERFORMAT_WGSL)
+	{
+		sdl_shader_format = SDL_GPU_SHADERFORMAT_WGSL;
+		entrypoint = "main";
+	}
+#endif
 	else
 	{
 		RMLUI_ERRORMSG("Invalid shader format");
@@ -76,8 +85,16 @@ static SDL_GPUShader* CreateShaderFromMemory(SDL_GPUDevice* device, ShaderType t
 	}
 	const Shader& shader = shaders[type];
 	SDL_GPUShaderCreateInfo info{};
-	info.code = static_cast<const Uint8*>(shader.data[format].data());
-	info.code_size = shader.data[format].size();
+	if (format != ShaderFormatCount)
+	{
+		info.code = static_cast<const Uint8*>(shader.data[format].data());
+		info.code_size = shader.data[format].size();
+	}
+	else
+	{
+		info.code = reinterpret_cast<const Uint8*>(shader.wgsl);
+		info.code_size = SDL_strlen(shader.wgsl);
+	}
 	info.entrypoint = entrypoint;
 	info.format = sdl_shader_format;
 	info.stage = shader.stage;

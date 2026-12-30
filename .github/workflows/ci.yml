@@ -65,6 +65,42 @@ jobs:
           path: dist/*.tar.gz
           retention-days: 14
 
+  # The browser version (docs/WEB.md): its build, the unit tests that need no
+  # threads or sockets as 32-bit wasm in Node, and its package played in a
+  # headless Chrome, drawn on the processor as the runner has no GPU.
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build python3-pil
+      # Emscripten, with its compiled system libraries, and the browser build's SDL.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/emsdk
+            build/sdl3/install-emscripten
+          key: web-${{ runner.os }}-${{ hashFiles('tools/bootstrap.py') }}
+      - name: Install Emscripten
+        run: |
+          version=$(sed -n 's/^EMSCRIPTEN_VERSION = "\(.*\)"$/\1/p' tools/bootstrap.py)
+          [ -d build/emsdk/.git ] || git clone --depth 1 --branch "$version" https://github.com/emscripten-core/emsdk build/emsdk
+          build/emsdk/emsdk install "$version"
+          build/emsdk/emsdk activate "$version"
+      - name: Build, and test in Node
+        run: python3 tools/bootstrap.py --web --build release --tests
+      - name: Package, and play it in Chrome
+        run: |
+          python3 tools/test_package.py
+          python3 tools/package.py web
+          python3 tools/package.py check dist/TankGame-*-web.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-web
+          path: dist/*-web.tar.gz
+          retention-days: 14
+
   # Every message, the handshake, snapshots, tickets, and the map and model
   # parsers, under libFuzzer with the address and undefined-behaviour
   # sanitizers (fuzz/README.md). A crash keeps its input as an artifact.

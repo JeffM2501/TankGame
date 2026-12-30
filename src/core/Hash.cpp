@@ -1,5 +1,7 @@
 #include "core/Hash.h"
 
+#include "core/DataFiles.h"
+
 #include <blake3.h>
 
 #include <fstream>
@@ -33,6 +35,7 @@ ContentHash HashBytes(std::span<const std::uint8_t> data)
 
 std::optional<ContentHash> HashFile(const std::filesystem::path& file)
 {
+    NeedDataFile(file);
     std::ifstream in(file, std::ios::binary);
     if (!in)
     {

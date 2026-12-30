@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TankGame</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #14181d; color: #dfe6ee; font: 16px/1.5 system-ui, sans-serif; }
+  #canvas { display: block; width: 100%; height: 100%; outline: none; }
+  #front { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+           justify-content: center; gap: 20px; padding: 24px; box-sizing: border-box; background: #14181d; }
+  #front[hidden] { display: none; }
+  h1 { margin: 0; font-size: 40px; font-weight: 650; }
+  #message { margin: 0; max-width: 60ch; text-align: center; }
+  progress { width: min(360px, 80vw); height: 8px; accent-color: #58b0f0; }
+  button { font: inherit; font-weight: 600; padding: 12px 32px; border: 0; border-radius: 6px;
+           background: #58b0f0; color: #0b1016; cursor: pointer; }
+  button:hover { background: #7cc3f6; }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  #log { max-width: min(900px, 100%); max-height: 30vh; overflow: auto; margin: 0; color: #9fb0c0;
+         font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
+  #log:empty { display: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1"></canvas>
+<main id="front">
+  <h1>TankGame</h1>
+  <p id="message" role="status">Loading</p>
+  <progress id="progress" max="1" value="0" aria-label="Loading"></progress>
+  <button id="play" hidden>Click to play</button>
+  <pre id="log"></pre>
+</main>
+<script>
+const at = (id) => document.getElementById(id);
+const say = (text) => { at('message').textContent = text; };
+const log = (text) => { at('log').textContent += text + '\n'; at('log').scrollTop = at('log').scrollHeight; };
+
+// Ends the page: the game stopped, or can't start.
+function stop(text) {
+  say(text);
+  at('progress').hidden = true;
+  at('play').hidden = true;
+  at('front').hidden = false;
+}
+
+// What this browser lacks, or null (docs/WEB.md has the versions).
+async function missing() {
+  if (!('Suspending' in WebAssembly)) return 'JavaScript Promise Integration';
+  if (!navigator.gpu) return window.isSecureContext ? 'WebGPU' : 'a secure (https) address for WebGPU';
+  if (!(await navigator.gpu.requestAdapter().catch(() => null))) return 'a graphics card that WebGPU can use';
+  return null;
+}
+
+// In a package, tools/package.py puts its own names for the files here:
+// { names: { "index.js": URL, ... }, files: src/web/DataFilesWeb.cpp's table }.
+const PACKAGE = null;
+
+var Module = {
+  files: PACKAGE?.files,
+  locateFile: (name) => PACKAGE?.names[name] ?? name,
+  canvas: at('canvas'),
+  print: (text) => { console.log(text); log(text); },
+  printErr: (text) => { console.warn(text); log(text); },
+  noInitialRun: true, // the click starts it: browsers allow sound and mouse capture only after one
+  setStatus(text) {
+    const part = /\((\d+)\/(\d+)\)/.exec(text);
+    if (part) at('progress').value = part[1] / part[2];
+  },
+  onRuntimeInitialized() {
+    say('Ready');
+    at('progress').hidden = true;
+    at('play').hidden = false;
+    at('play').focus();
+  },
+  onFirstFrame: () => { at('front').hidden = true; at('canvas').focus(); },
+  onExit: (code) => stop(code === 0 ? 'The game has closed. Reload the page to play again.'
+                                    : 'The game stopped with an error. The log below says why.'),
+  onAbort: () => stop('The game crashed. The log below says why.'),
+};
+at('canvas').addEventListener('contextmenu', (event) => event.preventDefault()); // the right button fires
+at('play').addEventListener('click', () => {
+  say('Starting');
+  at('play').hidden = true;
+  setTimeout(() => callMain(Module.arguments ?? []), 50); // after the page has shown that
+}, { once: true });
+</script>
+<script>
+// The game's script is added only where it can run.
+missing().then((what) => {
+  if (what) {
+    stop(`This browser can't run TankGame: it lacks ${what}. Use a current Chrome, Edge, Firefox or Safari on a computer.`);
+    return;
+  }
+  const script = document.createElement('script');
+  script.src = Module.locateFile('index.js');
+  script.onerror = () => stop('The game could not be downloaded. Check the connection and reload the page.');
+  document.body.append(script);
+});
+</script>
+<!-- Emscripten insists on placing its own tag; unused, as the script above adds it: {{{ SCRIPT }}} -->
+</body>
+</html>

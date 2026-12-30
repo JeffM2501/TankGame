@@ -20,8 +20,9 @@ LogsDirectoryMode=0750
 WorkingDirectory=/var/lib/tankgame-server
 Environment=TANKGAME_DATA=/opt/tankgame/current/game/data
 Environment=TANKGAME_LOGS=/var/log/tankgame-server
+# Players in browsers come through Caddy (tankgame.caddy) to TCP port 27651 on this machine.
 # Two workers beside the network thread leave a core for the other services.
-ExecStart=/opt/tankgame/current/game/server --central https://tankgame.hopto.org --public-host tankgame.hopto.org --port 27650 --server-name TankGame --config /etc/tankgame/server.json --identity /var/lib/tankgame-server/server_identity.key --dm-contacts /var/lib/tankgame-server/dm_contacts.json --workers 2
+ExecStart=/opt/tankgame/current/game/server --central https://tankgame.hopto.org --public-host tankgame.hopto.org --port 27650 --web-port 27651 --web-url wss://tankgame.hopto.org/play/socket --server-name TankGame --config /etc/tankgame/server.json --identity /var/lib/tankgame-server/server_identity.key --dm-contacts /var/lib/tankgame-server/dm_contacts.json --workers 2
 Restart=always
 RestartSec=5
 # It saves and closes at once when told to stop.

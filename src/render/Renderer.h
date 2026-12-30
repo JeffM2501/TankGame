@@ -271,10 +271,8 @@ public:
     // Times the GPU on the next frame: it is sent in parts (shadows, scene,
     // post-processing, then the window and UI), each waited for, so that
     // frame runs slower; TakeGpuTimes then hands the parts' times over once.
-    void RequestGpuTiming()
-    {
-        m_gpuProbe = true;
-    }
+    // Does nothing in a browser.
+    void RequestGpuTiming();
     bool TakeGpuTimes(std::vector<std::pair<std::string_view, double>>& out);
     // Opaque draws left out of the last frame for being out of view.
     [[nodiscard]] std::uint32_t LastCulled() const

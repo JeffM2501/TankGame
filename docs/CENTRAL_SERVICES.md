@@ -123,6 +123,25 @@ and deletes the saved copy.
 After signing in, the client opens a WSS connection for friends, presence and
 friends chat. These work from the main menu too.
 
+### In a browser
+
+The browser version (`docs/WEB.md`) signs in the same way, with these differences:
+
+- Its page is on the service's own origin (`Central:WebUrl`), and sign-ins may
+  come back to `signed-in.html` beside it: that one address, besides the
+  desktop's loopback one. The window that opened hands the code to the game.
+- The page never sees its refresh token. It is in an `HttpOnly`,
+  `SameSite=Strict` cookie that only `/auth/web/*` gets, and those answer only
+  requests whose `Origin` is the game's page. A web sign-in's code is refused
+  at `/auth/token`, which would hand the refresh token over.
+- A browser can't send an `Authorization` header with a WebSocket. It asks
+  `/social/ticket` for a ticket, good once and for 30 seconds, and opens
+  `/social?ticket=...`.
+- It reaches game servers by WebSocket, so only those that give a `web_url` in
+  their heartbeats. That address must be `wss://` on the host the server
+  applied with, or it is left out. Join tickets, server keys and the encryption
+  inside the connection are the same as on desktop.
+
 ## Joining a game server
 
 There is one way to join. Picking from the server list and typing an address

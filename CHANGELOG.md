@@ -3,7 +3,12 @@
 Each release's notable changes, newest first. Versions are in
 `src/core/Version.h`; the release steps are in [docs/RELEASE.md](docs/RELEASE.md).
 
-## 0.0.1 (unreleased)
+## Unreleased
+
+- **Editor:** bloom, ambient occlusion and edge smoothing are off in the 3D
+  view, so a map is clear when zoomed out; Effects in the toolbar shows them.
+
+## 0.0.1 (2026-12-29)
 
 The first release: the desktop game, its server, editor and tools, for
 Windows and Linux.

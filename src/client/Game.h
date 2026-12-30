@@ -176,6 +176,13 @@ private:
     bool FetchContent(std::string* error);
     // A frame of the loading screen: text, and a progress bar unless progress < 0.
     void DrawLoading(const std::string& text, float progress);
+    // Waits for data files the browser version downloads when needed, showing how far it is. Elsewhere they
+    // are all here. False (with *error) if one can't be had, or the server went away meanwhile.
+    bool FetchDataFiles(const std::vector<std::filesystem::path>& files, const std::string& what, std::string* error);
+    // The models every match draws and the map materials' textures: at start, or in a browser before the first match.
+    bool LoadKit(std::string* error);
+    // A map of ours by name: the models it places, for FetchDataFiles.
+    [[nodiscard]] std::vector<std::filesystem::path> ModelsOfMap(const std::string& name) const;
     bool LoadMap(const std::string& name, std::optional<sim::CompiledMap>& map, std::string* error);
     std::optional<sim::Loadout> BuildLoadout(std::string* error) const;
     void RequestLoadout(const sim::Loadout& loadout, const std::string& label);
@@ -189,6 +196,9 @@ private:
 
     sim::TankInput SampleInput();
     void SetMouseCaptured(bool captured);
+    void OpenGameMenu();
+    // In a browser: follows what it did by itself with the mouse and full screen.
+    void CheckBrowser();
     void ConsumeEvents(const std::vector<sim::SimEvent>& events);
     void PlaySound(const sim::SimEvent& e);
     bool StepOnline(double elapsedSeconds);
@@ -250,6 +260,7 @@ private:
     std::map<int, render::MeshId> m_shieldArcs;            // Directional Shield panels, by arc (degrees)
     std::unordered_map<std::uint32_t, float> m_shieldHits; // tank -> when its shield last stopped a shot
     render::MeshId m_ground = render::INVALID_MESH;
+    bool m_kitLoaded = false;
     render::MapLooks m_looks; // defs/materials.json: how map shapes and the ground look
     // Models (map props and the tank kit) by content hash, loaded the first
     // time they are drawn; an empty model if the file failed to load (logged
@@ -272,7 +283,7 @@ private:
 
     // Online.
     std::unique_ptr<game::LocalServer> m_localServer; // in a match against bots; outlives the connection to it
-    std::unique_ptr<net::EnetClientTransport> m_transport;
+    std::unique_ptr<net::ClientTransport> m_transport;
     std::unique_ptr<game::ClientSession> m_session;
     std::unique_ptr<game::ContentCache> m_cache;
     std::unique_ptr<game::ContentDownload> m_content; // what the server's manifest listed, online
@@ -346,6 +357,12 @@ private:
     float m_aimPitch = 0.0f;
     bool m_aimInitialized = false;
     bool m_mouseCaptured = false;
+    // In a browser (CheckBrowser): it has given the mouse, when the game
+    // wanted it and last asked, and when the browser took it back.
+    bool m_browserMouse = false;
+    float m_mouseWantedAt = 0.0f;
+    float m_mouseAskedAt = 0.0f;
+    float m_mouseLostAt = -1.0f;
     bool m_quit = false;
     bool m_sideList = true; // B toggles the compact score list
     float m_hitMarker = 0.0f;

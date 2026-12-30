@@ -944,7 +944,7 @@ struct Ui::Impl
     Rml::DataModelHandle settingsModel;
     Rml::String settingsPage = "controls";
     Rml::String sensitivity, fieldOfView, settingsNote, logFile;
-    bool invertMouse = false, fullscreen = false, vsync = true, vsyncChoice = true;
+    bool invertMouse = false, fullscreen = false, vsync = true, vsyncChoice = true, logFolder = true;
     std::vector<KeyRowModel> keyRows;
     int capturing = -1; // the slot waiting for a key (see KeyRowModel), or -1
 
@@ -1030,6 +1030,7 @@ struct Ui::Impl
         c.Bind("capturing", &capturing);
         c.Bind("note", &settingsNote);
         c.Bind("log_file", &logFile);
+        c.Bind("log_folder", &logFolder);
         c.Bind("fullscreen", &fullscreen);
         c.Bind("vsync", &vsync);
         c.Bind("vsync_choice", &vsyncChoice);
@@ -2036,6 +2037,7 @@ void Ui::SetSettings(const SettingsState& s)
     m_impl->vsyncChoice = s.vsyncChoice;
     m_impl->settingsNote = s.note;
     m_impl->logFile = s.logFile;
+    m_impl->logFolder = s.logFolder;
     m_impl->keyRows.clear();
     for (const SettingsKeyRow& k : s.keys)
     {

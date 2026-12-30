@@ -26,7 +26,7 @@ Linux).
 
 ## 3. Tests
 
-- [ ] CI is green on the release commit: the Windows and Linux builds and
+- [ ] CI is green on the release commit: the Windows, Linux and browser builds and
       tests, the package jobs, fuzzing, and the central service's tests.
 - [ ] The slow tests, in Release, on Windows and Linux:
       `bin/windows-Release/tests.exe --no-skip` and
@@ -59,9 +59,18 @@ libstdc++ versions the binaries need.
       python3 tools/package.py check dist/TankGame-<version>-linux-x64.tar.gz
       ```
       (`check` without `--no-client` needs a display and a Vulkan driver.)
+- [ ] The browser version, on either (Emscripten: `docs/WEB.md`; Pillow:
+      `python -m pip install pillow`; Chrome for the check):
+      ```
+      python tools/bootstrap.py --web --build release --tests
+      python tools/package.py web
+      python tools/package.py check dist/TankGame-<version>-web.tar.gz
+      ```
+      From the same commit as the other two: the deployment refuses another's.
 - [ ] Each `check` ends "all checks passed": every library in the package or
       the operating system, the tools work, the server reports the version,
-      and the client joins it and plays.
+      and the client joins it and plays. The browser version draws its menu and
+      plays a match against bots.
 - [ ] Keep `bin/<platform>-Release` (the `.pdb` files on Windows, the
       unstripped binaries on Linux) with the release: crash reports from
       players need them (README, "Logs and crash reports").
@@ -77,6 +86,8 @@ per release, try each package where nothing else is:
       the package's own copy works.
 - [ ] Linux: on a fresh Ubuntu 24.04 desktop (a VM), unpack the tarball, run
       `./client --offline`, and `./server --no-auth` from a terminal.
+- [ ] The browser version: play a match in Chrome and in Firefox, from
+      `https://tankgame.hopto.org/play/` once deployed (`deploy/README.md`).
 - [ ] Read README.txt in the package as a player would: it should say
       everything needed to play and host.
 
@@ -117,7 +128,7 @@ from the repository (Caddy and PostgreSQL are stock images). On that server:
 
 - [ ] Tag the release commit and push the tag:
       `git tag -a v<version> -m "TankGame <version>"`, `git push origin v<version>`.
-- [ ] Make a GitHub release from the tag with both archives, their `.sha256`
+- [ ] Make a GitHub release from the tag with all three archives, their `.sha256`
       files, and the version's changelog section as the notes
       (`gh release create v<version> dist/* --notes-file <notes>`).
 - [ ] Download each archive from the release page and check its checksum

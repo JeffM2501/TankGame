@@ -1,5 +1,6 @@
 #include "sim/Defs.h"
 
+#include "core/DataFiles.h"
 #include "core/Json.h"
 #include "script/Program.h"
 #include "sim/Map.h"
@@ -518,8 +519,7 @@ MapMaterials ParseMapMaterials(const Json& j, const std::filesystem::path& dataD
         {
             throw std::runtime_error(std::string("invalid ") + key + " texture '" + name + "'");
         }
-        std::error_code ec;
-        if (!std::filesystem::is_regular_file(dataDir / "textures" / (name + ".png"), ec))
+        if (!DataFileExists(dataDir / "textures" / (name + ".png")))
         {
             throw std::runtime_error(std::string("no texture '") + name + "' (data/textures/" + name + ".png)");
         }

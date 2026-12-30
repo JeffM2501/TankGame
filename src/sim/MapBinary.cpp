@@ -3,6 +3,7 @@
 #include "sim/ModelSetup.h"
 
 #include "core/BinaryStream.h"
+#include "core/DataFiles.h"
 #include "sim/ModelCollision.h"
 
 #include <algorithm>
@@ -150,6 +151,7 @@ bool BuildManifest(Map& map, const std::filesystem::path& modelDir, std::string*
     for (const std::string& name : map.models)
     {
         const auto file = ModelFile(modelDir, name);
+        NeedDataFile(file);
         std::error_code ec;
         const auto size = std::filesystem::file_size(file, ec);
         const auto hash = ec ? std::nullopt : HashFile(file);

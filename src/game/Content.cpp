@@ -1,5 +1,6 @@
 #include "game/Content.h"
 
+#include "core/DataFiles.h"
 #include "sim/Map.h"
 #include "sim/ModelSetup.h"
 
@@ -27,6 +28,7 @@ bool Fail(std::string* error, const std::string& message)
 
 std::optional<std::vector<std::uint8_t>> ReadFile(const std::filesystem::path& file, std::uint64_t maxBytes)
 {
+    NeedDataFile(file);
     std::error_code ec;
     const auto size = std::filesystem::file_size(file, ec);
     if (ec || size > maxBytes)
@@ -205,8 +207,9 @@ bool ContentCache::Store(const net::ManifestEntry& entry, std::span<const std::u
     return true;
 }
 
-ContentDownload::ContentDownload(std::vector<net::ManifestEntry> manifest, LocalSource local, const ContentCache* cache)
-    : m_manifest(std::move(manifest)), m_local(std::move(local)), m_cache(cache)
+ContentDownload::ContentDownload(std::vector<net::ManifestEntry> manifest, LocalSource local, const ContentCache* cache,
+                                 StandsIn standsIn)
+    : m_manifest(std::move(manifest)), m_local(std::move(local)), m_cache(cache), m_standsIn(std::move(standsIn))
 {
 }
 
@@ -243,7 +246,7 @@ std::optional<std::vector<std::uint8_t>> ContentDownload::begin()
         {
             bytes = m_local(e);
         }
-        if (bytes && (bytes->size() != e.size || HashBytes(*bytes) != e.hash))
+        if (bytes && (bytes->size() != e.size || HashBytes(*bytes) != e.hash) && !(m_standsIn && m_standsIn(e)))
         {
             bytes.reset(); // ours differs from the server's
         }

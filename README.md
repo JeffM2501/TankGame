@@ -32,6 +32,10 @@ build.bat release test     # Release, then run the unit tests
 build.bat all rebuild      # clean build of Debug and Release
 ```
 
+The browser version ([docs/WEB.md](docs/WEB.md)) plays Solo, against bots, and online on servers that take
+players in browsers: `play_web.bat` builds it with Emscripten and serves it on localhost.
+`python tools/package.py web` packages it for a web server.
+
 ### Playtest (Windows)
 `playtest.bat` starts a server with bots in its own console window, then a client
 connected to it, named after your Windows user. Close the server console to stop it.
@@ -56,7 +60,7 @@ server [--port 27650] [--room-name NAME] [--lobby-map NAME|FILE]
        [--score-limit N] [--time-limit MINUTES]
        [--bots N] [--bot-loadout PRESET|CHASSIS] [--bot-skill training|easy|normal|hard] [--ticks N]
        [--min-players N]           # bots fill the room up to N while anyone is playing, and make way for players
-       [--script NAME|FILE]... [--content-rate KB/S] [--max-per-address N]
+       [--script NAME|FILE]... [--content-rate KB/S] [--max-per-address N] [--web-port N] [--web-url wss://HOST/PATH]
        [--identity FILE] [--dm-contacts FILE] [--watch-maps] [--debug-port N] [-v]
 client [--preset scout|support|sniper|tank] [--chassis light|medium|heavy]
        [--main ID] [--alt ID|none] [--active ID|none] [--passive ID|none]...
@@ -367,13 +371,14 @@ are the references behind them.
 | `src/ui` | RmlUi integration: HUD panel, message feed, match bar, scoreboard, loadout screen |
 | `src/audio` | Positional sound: software mixer on an SDL3 audio stream, synthesized placeholder sounds |
 | `src/script` | Node-graph scripts: value types, the node registry (the scripting API), loading and checking graphs, text listings and HTML diagrams, the bytecode compiler and the VM that runs scripts in layers, and its debugger (traces, breakpoints, stepping) |
-| `src/net` | Protocol messages, encrypted ENet transports and the link simulator |
+| `src/net` | Protocol messages, encrypted ENet transports, one over WebSocket and one in memory for the browser, and the link simulator |
 | `src/online` | The client's side of the central service: signing in (loopback browser flow with PKCE), the OS credential store |
 | `src/game` | Networked game logic: server room (inputs, snapshots, bots), client session (prediction, interpolation), delta-compressed snapshots, loadout editor rules, the script debugger's service (`--debug-port`) |
 | `src/server`, `src/client`, `src/editor` | Applications |
 | `src/edit` | The editor's documents (key order and unknown fields kept), undo and redo, the edits it makes (map, model setup and script graph), mapc's checks, scene and picking, camera |
 | `src/editor` | The editor's Dear ImGui panels (entities, Add, inspector, problems, log), its viewport (camera, ImGuizmo handles, placing), the model inspector, the node-graph editor for scripts and its debugger client |
-| `tools/package.py` | Release packages: the Windows zip and Linux tarball, and their checks (`tools/test_package.py`; see [docs/RELEASE.md](docs/RELEASE.md)) |
+| `tools/package.py` | Release packages: the Windows zip, the Linux tarball and the browser version (`tools/package_web.py`), and their checks (`tools/test_package.py`; see [docs/RELEASE.md](docs/RELEASE.md)) |
+| `tools/web/` | The browser version's page, its headless check, and what runs in Node |
 | `tools/test_crash.py` | Crashes the built server and client on purpose and checks the reports |
 | `tools/mapc` | Map compiler (`mapc`): map JSON to the binary map (format in `src/sim/MapBinary.h`) |
 | `tools/scriptc` | Script checker (`scriptc`): checks, lists and draws node-graph scripts |

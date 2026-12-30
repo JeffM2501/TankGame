@@ -941,7 +941,13 @@ void RoomManager::CreateRoom(std::uint32_t clientId, Client& client, const net::
     pending.account = client.accountId;
     pending.address = client.address;
     pending.name = spec.name;
-    pending.result = std::async(std::launch::async,
+    // Without threads (in a browser), it is built where it is picked up.
+#ifdef __EMSCRIPTEN__
+    constexpr auto WHERE = std::launch::deferred;
+#else
+    constexpr auto WHERE = std::launch::async;
+#endif
+    pending.result = std::async(WHERE,
                                 [&defs = m_defs, dataDir = m_dataDir, spec, rate = m_contentBytesPerSecond]
                                 {
                                     std::string error;
@@ -966,7 +972,7 @@ void RoomManager::OpenBuiltRooms(bool wait)
     for (std::size_t i = 0; i < m_pending.size();)
     {
         PendingRoom& p = m_pending[i];
-        if (!wait && p.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        if (!wait && p.result.wait_for(std::chrono::seconds(0)) == std::future_status::timeout)
         {
             ++i;
             continue;

@@ -383,6 +383,8 @@ struct ReportPlayer
 };
 
 std::optional<MessageType> PeekType(std::span<const std::uint8_t> packet);
+// The channel (Net.h) a message goes on.
+std::uint8_t ChannelFor(std::span<const std::uint8_t> packet, bool reliable);
 
 std::vector<std::uint8_t> Encode(const Hello& msg);
 std::vector<std::uint8_t> Encode(const Welcome& msg);

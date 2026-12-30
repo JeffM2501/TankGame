@@ -24,12 +24,13 @@ public static class ServerApi
                                       List<ReportedLine>? Chat);
     public sealed record ResultResponse(string Result);
     public sealed record ListedServer(long Id, string Name, string Address, int Port, string PublicKey, bool Official,
-                                      int Players, int MaxPlayers, List<RoomInfo> Rooms);
+                                      int Players, int MaxPlayers, List<RoomInfo> Rooms,
+                                      string? WebUrl);
     public sealed record ServerList(List<ListedServer> Servers);
     public sealed record KeyList(List<TicketKeys.PublishedKey> Keys);
     public sealed record JoinRequest(long? ServerId, string? Address, string? ClientKey);
     public sealed record JoinResponse(long ServerId, string Name, string Address, int Port, string PublicKey,
-                                      string Ticket, int ExpiresIn);
+                                      string Ticket, int ExpiresIn, string? WebUrl);
 
     private static IResult Error(string error, int status) =>
         Results.Json(new SignIn.ErrorResponse(error), statusCode: status);
@@ -155,7 +156,10 @@ public static class ServerApi
                 logger.LogInformation("Server {Server} ({Name}) proved it runs at {Address}:{Port}", server.Id,
                                       server.Name, address, server.Port);
             }
-            await store.SaveHeartbeatAsync(server.Id, beat with { Rooms = rooms, Accounts = null }, cancel);
+            await store.SaveHeartbeatAsync(server.Id, beat with
+            {
+                Rooms = rooms, Accounts = null, WebUrl = WebAddress(beat.WebUrl, server.Host, options),
+            }, cancel);
             var season = Season.Current();
             // The rank tiers of the signed-in players on it, for its scoreboards.
             var accounts = beat.Accounts?.Distinct().ToList() ?? [];
@@ -244,7 +248,7 @@ public static class ServerApi
         }).RequireRateLimiting("servers");
 
         // The server list, for anyone.
-        servers.MapGet("", async (ServerStore store, CancellationToken cancel) =>
+        servers.MapGet("", async (ServerStore store, CentralOptions options, CancellationToken cancel) =>
         {
             var list = new List<ListedServer>();
             foreach (var s in await store.ListedAsync(cancel))
@@ -252,7 +256,8 @@ public static class ServerApi
                 var beat = s.Heartbeat is null ? null : JsonSerializer.Deserialize<Heartbeat>(s.Heartbeat, ServerStore.Json);
                 list.Add(new ListedServer(s.Id, s.Name, s.VerifiedAddress!.ToString(), s.Port,
                                           Convert.ToHexStringLower(s.PublicKey), s.Official, beat?.Players ?? 0,
-                                          beat?.MaxPlayers ?? 0, beat?.Rooms ?? []));
+                                          beat?.MaxPlayers ?? 0, beat?.Rooms ?? [],
+                                          WebAddress(beat?.WebUrl, s.Host, options)));
             }
             return Results.Json(new ServerList(list));
         });
@@ -303,11 +308,26 @@ public static class ServerApi
                 return Error("unknown_server", 404); // not registered, not approved, revoked or not proved
             var ticket = await keys.IssueAsync(account.Id, account.DisplayName, server.PublicKey, clientKey, cancel);
             await results.RecordTicketAsync(TicketFormat.Parse(ticket)!.Id, account.Id, server.Id, cancel);
+            var beat = server.Heartbeat is null
+                           ? null
+                           : JsonSerializer.Deserialize<Heartbeat>(server.Heartbeat, ServerStore.Json);
             return Results.Json(new JoinResponse(server.Id, server.Name, server.VerifiedAddress!.ToString(), server.Port,
                                                  Convert.ToHexStringLower(server.PublicKey),
-                                                 Convert.ToBase64String(ticket), options.TicketSeconds));
+                                                 Convert.ToBase64String(ticket), options.TicketSeconds,
+                                                 WebAddress(beat?.WebUrl, server.Host, options)));
         }).RequireRateLimiting("joins");
     }
+
+    // Where browsers reach a server, as it says itself, or null: a WebSocket
+    // address on the host it applied with, so that a server can't send players'
+    // browsers anywhere else. Unencrypted ones only in development.
+    public static string? WebAddress(string? url, string host, CentralOptions options) =>
+        url is { Length: > 0 and <= 200 } && Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeWss || (uri.Scheme == Uri.UriSchemeWs && options.AllowPrivateAddresses)) &&
+        uri.Host == host && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
+        uri.AbsoluteUri == url
+            ? url
+            : null;
 
     private static async Task<IPAddress?> ProveAsync(ServerRow server, CentralOptions options, ILogger logger,
                                                      CancellationToken cancel)

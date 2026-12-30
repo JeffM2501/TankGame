@@ -337,6 +337,29 @@ TEST_CASE("A client downloads what it lacks over a lossy link, at the server's r
     std::filesystem::remove_all(cache.Dir());
 }
 
+TEST_CASE("Own data that stands in for the server's file counts, though its hash differs")
+{
+    const Data& d = GetData();
+    const auto local = [](const net::ManifestEntry&) -> std::optional<std::vector<std::uint8_t>>
+    {
+        return std::vector<std::uint8_t>{1, 2, 3};
+    };
+    const auto crate = [](const net::ManifestEntry& e)
+    {
+        return e.name == "props/crate";
+    };
+    ContentDownload download(d.package->manifest, local, nullptr, crate);
+    const auto request = download.begin();
+    REQUIRE(request);
+    const auto decoded = net::DecodeContentRequest(*request);
+    REQUIRE(decoded);
+    CHECK(decoded->entries.size() == d.package->manifest.size() - 1); // all the others are asked for
+    for (const std::uint16_t i : decoded->entries)
+    {
+        CHECK(d.package->manifest[i].name != "props/crate");
+    }
+}
+
 TEST_CASE("Own data counts only when it is exactly the server's")
 {
     const Data& d = GetData();
@@ -708,12 +731,12 @@ TEST_CASE("Client settings remember the name, servers and crosshair")
     REQUIRE(tg::game::SaveClientSettings(file, s)); // makes the folders
     CHECK(tg::game::LoadClientSettings(file, &error) == s);
 
-    // An unknown graphics quality falls back to high.
+    // An unknown graphics quality falls back to the default (high; medium in a browser).
     {
         std::ofstream out(file, std::ios::trunc);
         out << R"({ "graphicsQuality": "ultra" })";
     }
-    CHECK(tg::game::LoadClientSettings(file, &error).graphicsQuality == "high");
+    CHECK(tg::game::LoadClientSettings(file, &error).graphicsQuality == tg::game::DEFAULT_GRAPHICS_QUALITY);
 
     // Out-of-range numbers are brought into range.
     {

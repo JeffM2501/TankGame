@@ -8,6 +8,9 @@ master_healthy || die "The master server isn't answering: journalctl -u tankgame
 if ! installed tankgame-server.service && [[ -n "$(ss -Hlun 'sport = :27650')" ]]; then
     die "UDP port 27650 is already in use; nothing was changed."
 fi
+if ! installed tankgame-server.service && [[ -n "$(ss -Hltn 'sport = :27651')" ]]; then
+    die "TCP port 27651 is already in use; nothing was changed."
+fi
 
 id tankserver >/dev/null 2>&1 || useradd -r -M -d /var/lib/tankgame-server -s /usr/sbin/nologin tankserver
 [[ -e "$ETC/server.json" ]] || install -m 644 "$HERE/server.json" "$ETC/server.json"

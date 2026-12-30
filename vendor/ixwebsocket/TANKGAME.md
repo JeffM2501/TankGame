@@ -8,4 +8,7 @@
   `vendor/mbedtls`; no zlib, so the game never asks for compressed responses.
 - On Windows it reads the trusted certificates from the system store; on Linux the game passes
   the system's CA bundle file (`online/CentralClient.cpp`).
+- Local change: `WebSocket::setBlockingSend` (in `IXWebSocket.h`, `IXWebSocket.cpp` and
+  `IXWebSocketTransport.h`, marked "TankGame"). A server's sends otherwise wait for the client to
+  take them, which would let one slow browser stop the game server (`online/WebServerTransport.cpp`).
 - License: BSD-3-Clause (`LICENSE.txt`).

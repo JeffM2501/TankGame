@@ -121,7 +121,7 @@ ClientSettings LoadClientSettings(const std::filesystem::path& file, std::string
     }
     if (s.graphicsQuality != "low" && s.graphicsQuality != "medium" && s.graphicsQuality != "high")
     {
-        s.graphicsQuality = "high";
+        s.graphicsQuality = DEFAULT_GRAPHICS_QUALITY;
     }
     if (const auto it = json->find("effects"); it != json->end() && it->is_object())
     {

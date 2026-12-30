@@ -1,6 +1,7 @@
 // Game client. Offline by default (local World on a test map); with --connect
 // it joins a server and plays with prediction and interpolation.
 
+#include "client/Browser.h"
 #include "client/Game.h"
 #include "core/CrashReport.h"
 #include "core/FixedTimestep.h"
@@ -13,6 +14,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
@@ -309,13 +311,18 @@ int main(int argc, char** argv)
                 }
 
                 const double now = tg::MonotonicSeconds();
-                const double elapsed = now - last;
+                double elapsed = now - last;
                 last = now;
+                if (tg::client::browser::ACTIVE)
+                {
+                    elapsed = std::min(elapsed, 0.25); // the page was hidden: no time passed in the game
+                }
                 if (!game.Frame(elapsed))
                 {
                     exitCode = 1;
                     break;
                 }
+                tg::client::browser::WaitForNextFrame();
 
                 fpsTimer += elapsed;
                 ++fpsFrames;

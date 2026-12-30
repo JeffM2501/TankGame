@@ -7,11 +7,16 @@
 newoption { trigger = "fuzz", description = "Fuzz targets with libFuzzer and sanitizers (clang, Linux)" }
 local FUZZ = _OPTIONS["fuzz"] ~= nil
 
+-- The browser build: premake5 --os=emscripten gmake writes build/web (docs/WEB.md;
+-- tools/bootstrap.py --web runs it). Only the client, and the libraries it needs.
+newoption { trigger = "emscripten", value = "DIR", description = "Emscripten's own folder (default: from PATH)" }
+local WEB = os.target() == "emscripten"
+
 local ROOT = path.getabsolute(".")
 local SDL_INSTALL = ROOT .. "/build/sdl3/install-%{cfg.system}"
 
 workspace "TankGame"
-    architecture "x86_64"
+    architecture(WEB and "wasm32" or "x86_64")
     configurations { "Debug", "Release" }
     startproject "client"
     location "build"
@@ -30,6 +35,15 @@ workspace "TankGame"
         buildoptions { "-fsanitize=fuzzer-no-link,address,undefined", "-fno-sanitize-recover=undefined",
                        "-fno-omit-frame-pointer" }
         linkoptions { "-fsanitize=address,undefined" }
+    end
+
+    if WEB then
+        location "build/web"
+        toolset "clang"
+        local bin = _OPTIONS["emscripten"] and (_OPTIONS["emscripten"] .. "/") or ""
+        makesettings { "CC = " .. bin .. "emcc", "CXX = " .. bin .. "em++", "AR = " .. bin .. "emar" }
+        buildoptions { "-fwasm-exceptions" }
+        linkoptions { "-fwasm-exceptions" }
     end
 
     filter "configurations:Debug"
@@ -68,6 +82,12 @@ end
 
 -- The network layer: ENet, and libsodium for its encryption.
 local function useEnet()
+    if WEB then -- no UDP in a browser: src/web/TransportWeb.cpp stands in
+        includedirs { "vendor/libsodium/src/include" }
+        defines { "SODIUM_STATIC" }
+        links { "sodium" }
+        return
+    end
     includedirs { "vendor/enet/include", "vendor/libsodium/src/include" }
     defines { "SODIUM_STATIC" }
     links { "enet", "sodium" }
@@ -79,6 +99,10 @@ end
 -- Signing in and the central service: IXWebSocket over mbedTLS (and libsodium).
 -- Before useEnet(), so the static libraries link in order on Linux.
 local function useOnline()
+    if WEB then -- src/web/CentralClientWeb.cpp stands in
+        links { "online" }
+        return
+    end
     links { "online", "ixwebsocket", "mbedtls" }
     filter "system:windows"
         links { "crypt32", "bcrypt", "advapi32", "ws2_32" }
@@ -91,6 +115,10 @@ local function useSDL3()
     includedirs { SDL_INSTALL .. "/include" }
     libdirs { SDL_INSTALL .. "/lib" }
     links { "SDL3" }
+    if WEB then
+        linkoptions { "--use-port=emdawnwebgpu" } -- the version Emscripten names; SDL is built with it too
+        return
+    end
     filter "system:windows"
         postbuildcommands { '{COPYFILE} "' .. SDL_INSTALL .. '/bin/SDL3.dll" "%{cfg.targetdir}"' }
     filter "system:linux"
@@ -104,6 +132,7 @@ end
 -- ---------------------------------------------------------------------------
 group "vendor"
 
+if not WEB then
 project "enet"
     kind "StaticLib"
     language "C"
@@ -114,6 +143,7 @@ project "enet"
         defines { "HAS_FCNTL=1", "HAS_POLL=1", "HAS_GETADDRINFO=1", "HAS_GETNAMEINFO=1",
                   "HAS_INET_PTON=1", "HAS_INET_NTOP=1", "HAS_MSGHDR_FLAGS=1", "HAS_SOCKLEN_T=1",
                   "HAS_GETHOSTBYNAME_R=1", "HAS_GETHOSTBYADDR_R=1" }
+end
 
 project "spdlog"
     kind "StaticLib"
@@ -156,6 +186,9 @@ project "sodium"
                   "HAVE_AVX2INTRIN_H=1", "HAVE_AVX512FINTRIN_H=1", "HAVE_WMMINTRIN_H=1", "HAVE_SHAINTRIN_H=1",
                   "HAVE_RDRAND=1" }
         pic "On"
+    filter "system:emscripten" -- plain C; random bytes come from the browser
+        defines { "_GNU_SOURCE=1", "HAVE_INTTYPES_H=1", "HAVE_STDINT_H=1", "HAVE_TI_MODE=1", "HAVE_WEAK_SYMBOLS=1",
+                  "HAVE_CLOCK_GETTIME=1", "HAVE_POSIX_MEMALIGN=1", "HAVE_RAISE=1" }
     filter {}
 
 -- mbedTLS 4 (vendor/mbedtls/TANKGAME.md): TLS for IXWebSocket. Its own
@@ -168,6 +201,7 @@ local mbedtlsPublicIncludes = {
     TFPSA .. "drivers/everest/include", TFPSA .. "drivers/p256-m", TFPSA .. "drivers/pqcp/include",
 }
 
+if not WEB then
 project "mbedtls"
     kind "StaticLib"
     language "C"
@@ -207,6 +241,7 @@ project "ixwebsocket"
     filter "system:linux"
         pic "On"
     filter {}
+end
 
 project "freetype"
     kind "StaticLib"
@@ -255,7 +290,11 @@ project "rmlui"
     files { "vendor/RmlUi/Include/**.h", "vendor/RmlUi/Include/**.inl",
             "vendor/RmlUi/Source/Core/**.h", "vendor/RmlUi/Source/Core/**.cpp",
             "vendor/RmlUi/Backends/*.h", "vendor/RmlUi/Backends/*.cpp" }
+    if WEB then -- its object list is too long for a Windows command line, so ar reads it from a file
+        makesettings { "LINKCMD = $(file >$(OBJDIR)/objects.rsp,$(OBJECTS))$(AR) -rcs \"$@\" @$(OBJDIR)/objects.rsp" }
+    end
 
+if not WEB then
 -- Dear ImGui (docking branch) with its SDL3 and SDL_GPU backends, and ImGuizmo: the editor's UI.
 project "imgui"
     kind "StaticLib"
@@ -264,6 +303,7 @@ project "imgui"
     files { "vendor/imgui/*.h", "vendor/imgui/*.cpp",
             "vendor/imgui/backends/imgui_impl_sdl3.*", "vendor/imgui/backends/imgui_impl_sdlgpu3*",
             "vendor/imguizmo/ImGuizmo.h", "vendor/imguizmo/ImGuizmo.cpp" }
+end
 
 group ""
 
@@ -329,6 +369,10 @@ project "net"
     defines { "SODIUM_STATIC" }
     useSpdlog()
     files { "src/net/**.h", "src/net/**.cpp" }
+    if WEB then
+        removefiles { "src/net/Net.cpp", "src/net/Transport.cpp" }
+        files { "src/web/PageSocket.h", "src/web/PageSocket.cpp", "src/web/TransportWeb.cpp" }
+    end
 
 -- The client's link to the central service (signing in; later the server
 -- list and friends).
@@ -340,6 +384,11 @@ project "online"
     defines { "SODIUM_STATIC", "IXWEBSOCKET_USE_TLS", "IXWEBSOCKET_USE_MBED_TLS" }
     useSpdlog()
     files { "src/online/**.h", "src/online/**.cpp" }
+    if WEB then
+        removefiles { "src/online/**.cpp" }
+        files { "src/online/Pkce.cpp", "src/online/CentralClient.cpp", "src/online/CentralReplies.cpp",
+                "src/web/CentralClientWeb.cpp" }
+    end
 
 -- Networked game logic shared by server and client (rooms, sessions, snapshots).
 -- Transport-agnostic, so tests can wire a server and clients in one process.
@@ -350,6 +399,7 @@ project "game"
     useSpdlog()
     files { "src/game/**.h", "src/game/**.cpp" }
 
+if not WEB then
 -- The editor's documents, undo, scene and camera (no window, so the tests use it).
 project "edit"
     kind "StaticLib"
@@ -357,6 +407,7 @@ project "edit"
     includedirs { "src", "vendor/glm", "vendor/nlohmann_json/include", "vendor/cgltf" }
     useSpdlog()
     files { "src/edit/**.h", "src/edit/**.cpp" }
+end
 
 group ""
 
@@ -365,14 +416,16 @@ group ""
 -- ---------------------------------------------------------------------------
 group "apps"
 
+if not WEB then
 project "server"
     kind "ConsoleApp"
     warnings "Extra"
     files { "src/server/**.h", "src/server/**.cpp" }
+    useOnline() -- before net, which its browser players' transport uses
     links { "game", "net", "sim", "script" }
-    useOnline()
     useEnet()
     useCore()
+end
 
 project "client"
     kind "ConsoleApp" -- keeps a log console during development
@@ -383,17 +436,33 @@ project "client"
     includedirs { "vendor/RmlUi/Include" }
     -- Dependents before their dependencies (GNU ld resolves static libraries in order).
     links { "ui", "game", "audio", "render", "net", "sim", "script", "rmlui", "freetype" }
+    if WEB then
+        files { "src/web/BrowserWeb.cpp", "src/web/DataFilesWeb.cpp" }
+    end
     -- Compiles src/render/shaders/*.hlsl to DXIL/SPIR-V next to the executable (skips up-to-date files).
     filter "system:windows"
         prebuildcommands { 'python "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
     filter "system:linux"
         prebuildcommands { 'python3 "' .. ROOT .. '/tools/compile_shaders.py" "%{cfg.targetdir}/shaders"' }
+    filter "system:emscripten" -- index.html, with the script, the wasm and the packed files beside it
+        targetname "index"
+        targetextension ".html"
+        prebuildcommands { (os.host() == "windows" and "python" or "python3") .. ' "' .. ROOT ..
+                           '/tools/compile_shaders.py" --wgsl "' .. ROOT .. '/bin/emscripten-%{cfg.buildcfg}/shaders"' }
+        linkoptions { "-sJSPI", "-sALLOW_MEMORY_GROWTH", "-sSTACK_SIZE=1MB", "-sEXIT_RUNTIME", "-lidbfs.js",
+                      "-sEXPORTED_RUNTIME_METHODS=callMain",
+                      '--shell-file "' .. ROOT .. '/tools/web/shell.html"',
+                      '--preload-file "' .. ROOT .. '/bin/emscripten-%{cfg.buildcfg}/shaders@/shaders"',
+                      '--preload-file "' .. ROOT .. '/data@/data"',
+                      -- downloaded when needed (src/web/DataFilesWeb.cpp)
+                      '--exclude-file "*.glb"', '--exclude-file "*/data/textures/*"' }
     filter {}
     useOnline()
     useEnet()
     useSDL3()
     useCore()
 
+if not WEB then
 -- Map compiler: map JSON -> the binary map (sim/MapBinary.h).
 project "mapc"
     kind "ConsoleApp"
@@ -440,6 +509,40 @@ project "tests"
     useEnet()
     useSDL3()
     useCore()
+
+else -- WEB: what runs in Node instead of a page
+
+local function useNode()
+    targetextension ".js"
+    linkoptions { "-sNODERAWFS", "-sENVIRONMENT=node", "-sALLOW_MEMORY_GROWTH", "-sSTACK_SIZE=1MB", "-sEXIT_RUNTIME",
+                  '--pre-js "' .. ROOT .. '/tools/web/node.js"' }
+end
+
+-- The unit tests that need no threads, sockets, graphics or editor, in 32 bits.
+project "tests"
+    kind "ConsoleApp"
+    warnings "Extra"
+    includedirs { "vendor/doctest/include" }
+    files { "tests/main.cpp" }
+    for _, name in ipairs { "audio", "chat", "combat", "content", "core", "game", "interest", "map", "mapbinary", "match",
+                            "model_setup", "movers", "props", "script", "script_vm", "shapes", "sim",
+                            "visibility", "world_scripts" } do
+        files { "tests/test_" .. name .. ".cpp" }
+    end
+    links { "game", "audio", "net", "sim", "script" }
+    useNode()
+    useEnet()
+    useSDL3()
+    useCore()
+
+project "filehash"
+    kind "ConsoleApp"
+    warnings "Extra"
+    files { "tools/filehash/main.cpp" }
+    useNode()
+    useCore()
+
+end -- not WEB
 
 -- ---------------------------------------------------------------------------
 -- Fuzz targets (premake5 --fuzz gmake; see fuzz/README.md)

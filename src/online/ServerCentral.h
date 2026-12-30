@@ -58,6 +58,7 @@ public:
         std::string name; // as listed
         std::string host; // where players reach it; empty: the address the service sees
         std::uint16_t port = 0;
+        std::string webUrl; // where browser players reach it (wss://...); empty: they can't
         double heartbeatSeconds = 30.0;
         double keysSeconds = 300.0;
         double keysRetrySeconds = 5.0; // after a failure: players can't join without the keys

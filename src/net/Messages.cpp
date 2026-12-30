@@ -1,5 +1,7 @@
 #include "net/Messages.h"
 
+#include "net/Net.h"
+
 #include "core/BinaryStream.h"
 
 #include <algorithm>
@@ -902,6 +904,19 @@ std::optional<ReportPlayer> DecodeReportPlayer(std::span<const std::uint8_t> pac
     msg.category = static_cast<ReportCategory>(category);
     msg.details = in.ReadString(MAX_REPORT_DETAILS);
     return Finish(in, std::move(msg));
+}
+
+std::uint8_t ChannelFor(std::span<const std::uint8_t> bytes, bool reliable)
+{
+    if (reliable)
+    {
+        return PeekType(bytes) == MessageType::CONTENT_CHUNK ? CHANNEL_CONTENT : CHANNEL_RELIABLE;
+    }
+    if (PeekType(bytes) == MessageType::RADAR_UPDATE)
+    {
+        return CHANNEL_RADAR;
+    }
+    return CHANNEL_UNRELIABLE;
 }
 
 } // namespace tg::net

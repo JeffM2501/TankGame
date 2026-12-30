@@ -16,6 +16,7 @@
 #include "net/Transport.h"
 #include "online/Pkce.h"
 #include "online/ServerCentral.h"
+#include "online/WebServerTransport.h"
 #include "script/Program.h"
 #include "sim/RoomScripts.h"
 #include "sim/SimConfig.h"
@@ -140,6 +141,8 @@ struct Options
     bool noAuth = false; // no account service: anyone joins under any name
     std::string serverName = "TankGame Server"; // as listed
     std::string publicHost;                     // where players reach this server; empty: the address the service sees
+    std::uint16_t webPort = 0;                  // WebSockets for browser players, on this computer only; 0: none
+    std::string webUrl;                         // where browsers reach that port: wss://HOST/PATH
     bool watchMaps = false;                     // reload a room when its map file is saved (the editor's play-test)
     std::uint16_t debugPort = 0;                // script debugging for the editor (no-auth only); 0: none
     bool verbose = false;
@@ -274,6 +277,17 @@ bool ParseOptions(int argc, char** argv, Options& opt)
         {
             opt.publicHost = argv[++i];
         }
+        else if (arg == "--web-port" && hasValue)
+        {
+            if (!ParseNumber(std::string_view(argv[++i]), opt.webPort) || opt.webPort == 0)
+            {
+                return false;
+            }
+        }
+        else if (arg == "--web-url" && hasValue)
+        {
+            opt.webUrl = argv[++i];
+        }
         else if (arg == "--identity" && hasValue)
         {
             opt.identity = argv[++i];
@@ -357,6 +371,24 @@ int main(int argc, char** argv)
                    stderr);
         return 2;
     }
+    if (parsed && !opt.webUrl.empty())
+    {
+        std::string why;
+        if (opt.webPort == 0)
+        {
+            why = "it needs --web-port, the port it leads to";
+        }
+        else if (tg::online::CheckWebUrl(opt.webUrl, &why) && !opt.publicHost.empty() &&
+                 tg::online::ServiceHost(opt.webUrl) != opt.publicHost)
+        {
+            why = "it must be on this server's --public-host"; // the account service lists no other
+        }
+        if (!why.empty())
+        {
+            std::fprintf(stderr, "server: --web-url %s: %s\n", opt.webUrl.c_str(), why.c_str());
+            return 2;
+        }
+    }
     if (parsed && opt.debugPort != 0 && !opt.noAuth)
     {
         std::fputs("server: --debug-port is for a local server: it needs --no-auth (script debugging pauses rooms)\n",
@@ -377,6 +409,9 @@ int main(int argc, char** argv)
                    "              [--script NAME|FILE]...   (room rules layered over the mode's and map's scripts)\n"
                    "              [--content-rate KB/S]   (map downloads, per client; default 256)\n"
                    "              [--max-per-address N]   (connections from one IP address; default 8)\n"
+                   "              [--web-port N] [--web-url wss://HOST/PATH]   (players in browsers: a WebSocket port on "
+                   "this computer,\n"
+                   "              and the address a web server passes on to it; docs/WEB.md)\n"
                    "              [--identity FILE]   (the server's private key; made if missing; default "
                    "server_identity.key)\n"
                    "              [--dm-contacts FILE]   (who may DM whom this season, with --central; default "
@@ -523,6 +558,46 @@ int main(int argc, char** argv)
     TG_INFO("listening on UDP port {} at {} ticks/s; rooms tick on {} worker thread{} beside this one", opt.port,
             tg::sim::TICK_RATE, rooms.WorkerCount(), rooms.WorkerCount() == 1 ? "" : "s");
 
+    // Players in browsers come by WebSocket, beside the others.
+    std::unique_ptr<tg::online::WebServerTransport> web;
+    if (opt.webPort != 0)
+    {
+        tg::online::WebServerTransport::Config wc;
+        wc.identity = *identity;
+        wc.port = opt.webPort;
+        wc.maxConnections = std::min<std::size_t>(peers, 256);
+        wc.maxPerAddress = opt.maxPerAddress;
+        if (opt.webUrl.starts_with("wss://"))
+        {
+            wc.origin = "https" + opt.webUrl.substr(3, opt.webUrl.find('/', 6) - 3);
+        }
+        wc.newPeerId = [&transport]
+        {
+            return transport.NewPeerId();
+        };
+        web = std::make_unique<tg::online::WebServerTransport>(std::move(wc));
+        std::string why;
+        if (!web->Listen(&why))
+        {
+            TG_ERROR("failed to listen for browser players on TCP port {}: {}", opt.webPort, why);
+            return 1;
+        }
+        if (opt.link.Enabled())
+        {
+            TG_WARN("the link simulation doesn't cover players in browsers");
+        }
+        TG_INFO("listening for browser players on 127.0.0.1:{}{}", opt.webPort,
+                opt.webUrl.empty() ? std::string() : ", reached at " + opt.webUrl);
+    }
+    const auto transportOf = [&](std::uint32_t peerId) -> tg::net::ServerTransport&
+    {
+        if (web && web->Has(peerId))
+        {
+            return *web;
+        }
+        return transport;
+    };
+
     // Who may join: players with a join ticket from the account service, or
     // (--no-auth) anyone, under any name.
     tg::net::TicketChecker tickets(identity->publicKey);
@@ -547,6 +622,7 @@ int main(int argc, char** argv)
         cc.name = opt.serverName;
         cc.host = opt.publicHost;
         cc.port = opt.port;
+        cc.webUrl = opt.webUrl;
         central = std::make_unique<tg::online::ServerCentral>(std::move(cc));
         central->Start();
         rooms.RequireTickets(&tickets);
@@ -607,6 +683,10 @@ int main(int argc, char** argv)
         events.clear();
         const double waitMs = clock.TimeUntilNextTick() * 1000.0;
         transport.Poll(events, waitMs > 1.0 ? static_cast<std::uint32_t>(waitMs) : 0);
+        if (web)
+        {
+            web->Poll(events);
+        }
         for (auto& ev : events)
         {
             switch (ev.type)
@@ -618,7 +698,7 @@ int main(int argc, char** argv)
                 {
                     std::copy(ev.bytes.begin(), ev.bytes.end(), key.begin());
                 }
-                rooms.OnConnect(ev.peerId, key, transport.AddressOf(ev.peerId));
+                rooms.OnConnect(ev.peerId, key, transportOf(ev.peerId).AddressOf(ev.peerId));
                 break;
             }
             case tg::net::TransportEvent::Type::DISCONNECTED:
@@ -655,6 +735,10 @@ int main(int argc, char** argv)
         if (ticks > 0)
         {
             for (const tg::net::PeerStats& s : transport.Stats())
+            {
+                rooms.SetLink(s.peerId, {s.pingMs, s.jitterMs, s.queuedBytes});
+            }
+            for (const tg::net::PeerStats& s : web ? web->Stats() : std::vector<tg::net::PeerStats>{})
             {
                 rooms.SetLink(s.peerId, {s.pingMs, s.jitterMs, s.queuedBytes});
             }
@@ -735,13 +819,18 @@ int main(int argc, char** argv)
         }
         for (const auto& packet : rooms.TakeOutgoing())
         {
-            transport.Send(packet.clientId, packet.bytes, packet.reliable);
+            tg::net::ServerTransport& to = transportOf(packet.clientId);
+            to.Send(packet.clientId, packet.bytes, packet.reliable);
             if (packet.disconnectAfter)
             {
-                transport.DisconnectLater(packet.clientId);
+                to.DisconnectLater(packet.clientId);
             }
         }
         transport.Flush();
+        if (web)
+        {
+            web->Flush();
+        }
 
         if (ticks > 0 && clock.TickCount() % (60 * 60) == 0)
         {

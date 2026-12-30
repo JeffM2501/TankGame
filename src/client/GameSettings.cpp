@@ -4,6 +4,7 @@
 
 #include "client/Game.h"
 
+#include "client/Browser.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 
@@ -242,6 +243,11 @@ void Game::FillControlsHelp()
 
 void Game::SetFullscreen(bool on)
 {
+    if (browser::ACTIVE)
+    {
+        browser::SetFullscreen(on); // CheckBrowser sees what came of it
+        return;
+    }
     if (!SDL_SetWindowFullscreen(m_window, on))
     {
         TG_WARN("full screen: {}", SDL_GetError());
@@ -253,7 +259,7 @@ void Game::SetFullscreen(bool on)
 
 void Game::ApplyDisplay()
 {
-    if (m_settings.fullscreen && !SDL_SetWindowFullscreen(m_window, true))
+    if (m_settings.fullscreen && !browser::ACTIVE && !SDL_SetWindowFullscreen(m_window, true))
     {
         TG_WARN("full screen: {}", SDL_GetError());
     }
@@ -269,6 +275,7 @@ void Game::RefreshSettings(const std::string& note)
     s.fullscreen = m_settings.fullscreen;
     s.vsync = m_vsync;
     s.vsyncChoice = m_settings.vsync || !m_vsync; // asked for off and still on: this window can't
+    s.logFolder = !browser::ACTIVE;
     s.logFile = log::File().empty() ? "No log file: its folder can't be written." : PathText(log::File());
     s.note = note;
     for (const game::ControlInfo& c : game::ControlList())

@@ -8,6 +8,8 @@ used here: it brings its own Caddy, which would want the same ports.
 | What | Where | Open to |
 |---|---|---|
 | Game server, `tankgame-server` | UDP 27650 | everyone |
+| Its players in browsers | `127.0.0.1:27651` | everyone, through Caddy at `wss://tankgame.hopto.org/play/socket` |
+| The browser version | `/opt/tankgame/current/web` | everyone, through Caddy at `https://tankgame.hopto.org/play/` |
 | Master server, `tankgame-master` | `127.0.0.1:5080` | everyone, through Caddy at `https://tankgame.hopto.org` |
 | Admin page | `127.0.0.1:5081` | an SSH tunnel only |
 | PostgreSQL 18, database `tankgame` | this machine | the service's own Linux user, no password |
@@ -31,6 +33,10 @@ dotnet publish services/central/TankGame.Central.Admin -c Release -r linux-x64 -
 ```
 
 with `TankGame-VERSION-linux-x64.tar.gz` and its `.sha256` in the same folder.
+For the browser version (docs/WEB.md; leave it out and `/play` has nothing to show),
+put `TankGame-VERSION-web.tar.gz` and its `.sha256` there too, built from the same
+commit (docs/RELEASE.md, step 4). `release.sh` refuses one from another build.
+
 Then, from the repository root:
 
 ```
@@ -146,6 +152,34 @@ sudo bash tankgame-upload/deploy/release.sh use NAME
 Database changes stay when you go back; they only add. The installed service
 files, `master.env` and `server.json` aren't changed by an update: compare
 them with this folder's when a release changes these.
+
+### Adding the browser version to an older install
+
+An install from before the browser version needs three settings once, after an
+update to a release that has it:
+
+1. Add this line to `/etc/tankgame/master.env`:
+   `Central__WebUrl=https://tankgame.hopto.org/play/`
+2. Install the new service file and site:
+
+```
+sudo install -m 644 tankgame-upload/deploy/tankgame-server.service /etc/systemd/system/
+sudo install -m 644 tankgame-upload/deploy/tankgame.caddy /etc/caddy/
+sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
+```
+
+3. If Caddy finds no fault, restart both (matches in progress end):
+
+```
+sudo systemctl daemon-reload
+sudo systemctl restart tankgame-master tankgame-server
+sudo systemctl reload caddy
+```
+
+Then `https://tankgame.hopto.org/servers` should show a `web_url` for the server,
+and `https://tankgame.hopto.org/play/` the game. The sign-in apps need no new callbacks.
+Don't go back to a release from before this without the old service file: it
+stops at `--web-port`.
 
 To restore the database from a backup, as root in the backup's folder:
 

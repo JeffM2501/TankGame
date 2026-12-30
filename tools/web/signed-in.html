@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>TankGame sign-in</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-content: center; padding: 24px; box-sizing: border-box;
+         background: #14181d; color: #dfe6ee; font: 16px/1.5 system-ui, sans-serif; text-align: center; }
+</style>
+</head>
+<body>
+<p id="message" role="status">Sign-in finished. You can close this window and go back to TankGame.</p>
+<script>
+// The central service sends the sign-in window here. The game is waiting in
+// another window of this origin (src/web/CentralClientWeb.cpp) and checks what
+// it gets; the code is no use without the secret the game kept.
+const channel = new BroadcastChannel('tankgame-sign-in');
+const query = new URLSearchParams(location.search);
+channel.postMessage(location.search);
+history.replaceState(null, '', location.pathname); // nothing of it stays in the address or the history
+if (query.has('error')) {
+  document.getElementById('message').textContent = 'Sign-in didn\'t finish. Go back to TankGame to try again.';
+}
+setTimeout(() => window.close(), 300);
+</script>
+</body>
+</html>
