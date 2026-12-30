@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <limits>
 
 using namespace tg;
 using namespace tg::game;
@@ -522,6 +523,33 @@ TEST_CASE("Compact snapshots: own tank exact, the rest on a fine grid, no drift 
     }
     MESSAGE("compact ", compactBytes, " bytes vs exact ", exactBytes);
     CHECK(compactBytes < exactBytes);
+}
+
+TEST_CASE("A compact snapshot's step can't leave the grid, whatever a server sends")
+{
+    const GameData& d = GetGameData();
+    sim::World world(d.defs, d.map);
+    world.AddTank({"medium", "blaster", "", {}, ""}, 0);
+    WorldSnapshot snapshot = CaptureSnapshot(world, {});
+    REQUIRE(snapshot.tanks.size() == 1);
+    snapshot.tanks[0].position.x = 12345.5f;
+    SnapshotHeader header{snapshot.tick, 0, 0};
+    header.compact = true;
+    auto bytes = EncodeSnapshot(header, snapshot, nullptr);
+
+    // Swap that position, 12345.5 * 256 on the grid, for the lowest number there is.
+    BinaryWriter step, lowest;
+    step.WriteVarI64(3160448);
+    lowest.WriteVarI64(std::numeric_limits<std::int64_t>::min());
+    const auto at = std::search(bytes.begin(), bytes.end(), step.GetData().begin(), step.GetData().end());
+    REQUIRE(at != bytes.end());
+    const auto after = bytes.erase(at, at + static_cast<std::ptrdiff_t>(step.GetData().size()));
+    bytes.insert(after, lowest.GetData().begin(), lowest.GetData().end());
+
+    const auto back = DecodeSnapshot(bytes, nullptr, d.defs);
+    REQUIRE(back);
+    REQUIRE(back->tanks.size() == 1);
+    CHECK(std::abs(back->tanks[0].position.x) <= 65536.0f);
 }
 
 TEST_CASE("Client prediction converges with the server over a lossy link")

@@ -111,9 +111,11 @@ glm::vec3 ReadVec3(BinaryReader& in)
     return v;
 }
 
+constexpr std::int64_t GRID_LIMIT = 1 << 23; // grid values stay exact in a float
+
 std::int64_t Quantize(float v, float scale)
 {
-    constexpr double LIMIT = 1 << 23; // grid values stay exact in a float
+    constexpr double LIMIT = GRID_LIMIT;
     if (!std::isfinite(v))
     {
         return 0;
@@ -138,7 +140,9 @@ void WriteQ(BinaryWriter& out, float v, float base, float scale)
 
 float ReadQ(BinaryReader& in, float current, float scale)
 {
-    return static_cast<float>(Quantize(current, scale) + in.ReadVarI64()) / scale;
+    // No real step is longer than the grid; one from a bad server could overflow the sum.
+    const std::int64_t step = std::clamp(in.ReadVarI64(), -2 * GRID_LIMIT, 2 * GRID_LIMIT);
+    return static_cast<float>(std::clamp(Quantize(current, scale) + step, -GRID_LIMIT, GRID_LIMIT)) / scale;
 }
 
 void WriteQ(BinaryWriter& out, const glm::vec3& v, const glm::vec3& base, float scale)
