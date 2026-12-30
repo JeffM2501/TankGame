@@ -5,7 +5,7 @@ SDL_GPU's WebGPU backend. Researched 2026-12-29. Milestone 1 has been run in
 Chrome and Firefox (results below); Safari hasn't been tried. Milestones 2, the
 build target, 3, Solo, and 4, bots, are done. Milestone 5, online play, is built
 and tested on one computer, but not yet on the deployed server. Milestone 6, packaging
-and CI, is done, except that the CI job hasn't run yet.
+and CI, is done.
 
 ## Summary
 
@@ -342,9 +342,7 @@ and the server with `--central http://127.0.0.1:5080 --public-host localhost --w
 
 #### Status (2026-12-29)
 
-**Done**, except that the CI job hasn't run: that takes a push. Its steps were tried on
-Windows, and its shader step and `tools/test_package.py` on Linux. Nobody has built the
-whole browser version on Linux yet.
+**Done.** The CI job builds the browser version on Linux and plays its package there.
 
 ```
 python tools/bootstrap.py --web --build release --tests  # build it, and run its unit tests in Node
@@ -378,7 +376,8 @@ python tools/package.py check dist/TankGame-VERSION-web.tar.gz  # play it in a h
   that a part couldn't be downloaded, and to reload.
 - **The headless check** (`tools/web/check.mjs`) draws on the processor, so it needs no graphics
   card. On Linux it opens a window instead, as a headless Chrome there leaves WebGPU out of its
-  screenshots; without a screen, run it under `xvfb-run -a`. It fails if the menu or a match doesn't draw, or on any WebGPU or script error.
+  screenshots; without a screen, run it under `xvfb-run -a`. It fails if the menu or a match
+  doesn't draw, or on any WebGPU or script error.
 
 ## Risks
 
