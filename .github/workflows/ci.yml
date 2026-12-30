@@ -66,15 +66,15 @@ jobs:
           retention-days: 14
 
   # The browser version (docs/WEB.md): its build, the unit tests that need no
-  # threads or sockets as 32-bit wasm in Node, and its package played in a
-  # headless Chrome, drawn on the processor as the runner has no GPU.
+  # threads or sockets as 32-bit wasm in Node, and its package played in
+  # Chrome, on a virtual screen and drawn on the processor: the runner has neither.
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build python3-pil
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build python3-pil xvfb
       # Emscripten, with its compiled system libraries, and the browser build's SDL.
       - uses: actions/cache@v4
         with:
@@ -94,7 +94,7 @@ jobs:
         run: |
           python3 tools/test_package.py
           python3 tools/package.py web
-          python3 tools/package.py check dist/TankGame-*-web.tar.gz
+          xvfb-run -a python3 tools/package.py check dist/TankGame-*-web.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: package-web

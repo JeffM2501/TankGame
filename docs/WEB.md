@@ -377,7 +377,8 @@ python tools/package.py check dist/TankGame-VERSION-web.tar.gz  # play it in a h
 - **After an update**, a page still open from before may ask for a file that is gone. The game then says
   that a part couldn't be downloaded, and to reload.
 - **The headless check** (`tools/web/check.mjs`) draws on the processor, so it needs no graphics
-  card. It fails if the menu or a match doesn't draw, or on any WebGPU or script error.
+  card. On Linux it opens a window instead, as a headless Chrome there leaves WebGPU out of its
+  screenshots; without a screen, run it under `xvfb-run -a`. It fails if the menu or a match doesn't draw, or on any WebGPU or script error.
 
 ## Risks
 

@@ -4,6 +4,9 @@
 //
 // It draws on the processor (SwiftShader), so it needs no graphics card;
 // --gpu uses the real one. Chrome is $CHROME, or where it is usually installed.
+//
+// On Linux it opens a window: there a headless Chrome leaves WebGPU out of its
+// screenshots. Without a screen, run it under `xvfb-run -a`.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,9 +25,15 @@ if (!url || !chrome) {
   process.exit(2);
 }
 
+const windowed = process.platform === 'linux';
+if (windowed && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+  console.error('No screen to open Chrome on: run this under xvfb-run -a');
+  process.exit(2);
+}
+
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tankgame-web-'));
-const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-  '--no-first-run', '--no-default-browser-check', '--window-size=640,360', '--mute-audio',
+const browser = spawn(chrome, [...(windowed ? [] : ['--headless=new']), '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  '--no-first-run', '--no-default-browser-check', `--window-size=${windowed ? '800,600' : '640,360'}`, '--mute-audio',
   ...(gpu ? [] : ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader',
     ...(process.platform === 'linux' ? ['--enable-features=Vulkan', '--use-vulkan=swiftshader'] : [])]),
   ...(process.env.CI ? ['--no-sandbox', '--disable-dev-shm-usage'] : []), // the CI machine is thrown away afterwards
@@ -63,6 +72,7 @@ const socket = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((done) => { socket.onopen = done; });
 const waiting = new Map();
 const complaints = [];
+let leaving = false; // from asking for another page until the old one is gone
 let nextId = 0;
 let received = 0;
 socket.onmessage = ({ data }) => {
@@ -73,7 +83,12 @@ socket.onmessage = ({ data }) => {
     message.error ? fail(new Error(message.error.message)) : done(message.result);
   } else if (message.method === 'Runtime.exceptionThrown') {
     const { text, exception } = message.params.exceptionDetails;
-    complaints.push(`${text} ${exception?.description ?? ''}`);
+    const complaint = `${text} ${exception?.description ?? ''}`;
+    // Emscripten doesn't expect onSubmittedWorkDone() to fail, which it does in a page
+    // that is being left. In a page that stays, it means the graphics process is gone.
+    if (!leaving || !complaint.includes('A valid external Instance reference no longer exists')) complaints.push(complaint);
+  } else if (message.method === 'Runtime.executionContextsCleared') {
+    leaving = false;
   } else if (message.method === 'Network.loadingFinished') {
     received += message.params.encodedDataLength;
   }
@@ -101,6 +116,7 @@ const log = () => run("document.getElementById('log').textContent");
 // Presses the page's button, with the game's command-line options, and waits for its first frame.
 async function start(what, options) {
   received = 0;
+  leaving = true;
   await send('Page.navigate', { url });
   const ready = await until("document.readyState === 'complete' && !!document.getElementById('play') && " +
                             "(!document.getElementById('play').hidden || document.getElementById('progress').hidden)", 60);
