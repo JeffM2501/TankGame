@@ -455,6 +455,18 @@ public sealed class ModerationTests(CentralFixture fixture)
         Assert.NotEqual(System.Net.WebSockets.WebSocketState.Open, socket.Socket.State);
     }
 
+    // Bans and accounts are numbered apart, so one's number can be another's.
+    [Fact]
+    public async Task ABanNumberedLikeItsAccountStopsNobodyElse()
+    {
+        const long same = 1_000_000_000;
+        await fixture.SqlAsync("INSERT INTO accounts (id, display_name, name_key) OVERRIDING SYSTEM VALUE " +
+                               "VALUES (@id, 'Same Number', 'samenumber')", ("id", same));
+        await fixture.SqlAsync("INSERT INTO sanctions (id, account_id, kind, reason) VALUES (@id, @id, 'ban', 'test')",
+                               ("id", same));
+        await new GameClient(fixture.Client()).SignInAsync("Bystander" + Random.Shared.Next(100000, 999999));
+    }
+
     [Fact]
     public void AbuseLimitsCountPerKeyOverASlidingWindow()
     {

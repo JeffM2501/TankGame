@@ -91,7 +91,8 @@ public sealed class ModerationStore(Database db, ILogger<ModerationStore> logger
     public static readonly TimeSpan ChatKept = TimeSpan.FromDays(90);
     public static readonly TimeSpan ClosedReportsKept = TimeSpan.FromDays(365);
 
-    // SQL: true when the account (a column holding its id) has a ban in force.
+    // SQL: true when the account (a column holding its id) has a ban in force. Name the
+    // column with its table: a plain "id" would be the ban's own.
     public static string BannedSql(string accountColumn) =>
         $"EXISTS (SELECT 1 FROM sanctions s WHERE s.account_id = {accountColumn} AND s.kind = 'ban' " +
         "AND s.lifted_at IS NULL AND (s.ends_at IS NULL OR s.ends_at > now()))";

@@ -373,7 +373,7 @@ public sealed class AccountStore(Database db, CentralOptions options, DisplayNam
                                                 long accountId, CancellationToken cancel)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT NOT disabled AND NOT " + ModerationStore.BannedSql("id") + " FROM accounts WHERE id = @a",
+            "SELECT NOT disabled AND NOT " + ModerationStore.BannedSql("accounts.id") + " FROM accounts WHERE id = @a",
             connection, transaction);
         command.Parameters.AddWithValue("a", accountId);
         return await command.ExecuteScalarAsync(cancel) is true;
