@@ -49,7 +49,7 @@ Extra options go through environment variables, e.g. `set SERVER_ARGS=--time-lim
 `set CLIENT_ARGS=--preset sniper`, `set PORT=27651`.
 
 `play_online.bat [debug|release]` builds the game and starts the client on the public
-master server, `https://tankgame.hopto.org`.
+master server, `https://tanks.realmsofslop.com`.
 
 ## Run
 ```
@@ -162,7 +162,7 @@ on joining, shows it in the room browser, and warns if a server it has played on
 before comes back with a different key.
 
 Accounts come from the central service (`services/central`, see its README).
-Release builds use the public one, `https://tankgame.hopto.org`
+Release builds use the public one, `https://tanks.realmsofslop.com`
 (`DEFAULT_CENTRAL_URL` in `src/core/Version.h`); debug builds use none. `--central URL`
 chooses another and is kept in the settings. The main menu offers Sign in with each
 provider the service has (Discord, GitHub, Google). Signing in happens in your web browser;

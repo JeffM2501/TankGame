@@ -59,8 +59,7 @@ public static class SignIn
             string? pkce = idp.UsesPkce ? Tokens.New() : null;
             await store.SavePendingAsync(providerState,
                                          new PendingSignIn(provider, pkce, state!, challenge!, redirect!), cancel);
-            var callback = $"{options.PublicUrl}/auth/callback/{provider}";
-            return Results.Redirect(idp.AuthorizeUrl(providerState, callback,
+            return Results.Redirect(idp.AuthorizeUrl(providerState, options.Callback(provider),
                                                      pkce is null ? null : Tokens.Challenge(pkce)));
         });
 
@@ -81,7 +80,7 @@ public static class SignIn
             if (code is null || code.Length > 2048)
                 return Results.Redirect(back + "&error=access_denied"); // the player said no at the provider
 
-            var who = await idp.ExchangeAsync(code, $"{options.PublicUrl}/auth/callback/{provider}",
+            var who = await idp.ExchangeAsync(code, options.Callback(provider),
                                               pending.ProviderPkce, cancel);
             if (who is null)
                 return Results.Redirect(back + "&error=provider_refused");

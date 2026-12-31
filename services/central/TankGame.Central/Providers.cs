@@ -131,7 +131,7 @@ public sealed class DiscordProvider(ProviderOptions options, HttpClient http, IL
     : IIdentityProvider
 {
     // Discord's API asks for a user agent of this form, and may block others.
-    private const string UserAgent = "DiscordBot (https://tankgame.hopto.org, 1.0)";
+    private const string UserAgent = "DiscordBot (https://tanks.realmsofslop.com, 1.0)";
 
     public string Name => "discord";
     public bool UsesPkce => true;

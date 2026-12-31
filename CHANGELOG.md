@@ -5,6 +5,8 @@ Each release's notable changes, newest first. Versions are in
 
 ## Unreleased
 
+- **Online:** the public servers are now at `tanks.realmsofslop.com`. The older address
+  still works, so 0.0.1 keeps playing; this version asks you to sign in once more.
 - **Editor:** bloom, ambient occlusion and edge smoothing are off in the 3D
   view, so a map is clear when zoomed out; Effects in the toolbar shows them.
 

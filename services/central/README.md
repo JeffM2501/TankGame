@@ -56,6 +56,12 @@ once: a used one coming back revokes its whole session. A banned account's
 refresh gets `403 {"error": "banned", "reason", "until"}` (and the sign-in
 callback sends the game `error=banned&reason=..&until=..`).
 
+## A second name
+
+`Central:CallbackUrl` is for a service that has two names: the address the sign-in
+apps' callbacks are registered under, when that isn't `Central:PublicUrl` (empty,
+the default: it is). Both must lead to this service. `https`, with no path.
+
 ## The browser version
 
 `Central:WebUrl` is the address of its page, such as

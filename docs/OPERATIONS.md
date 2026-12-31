@@ -47,7 +47,7 @@ Whatever is chosen, these hold:
 - `Central:TrustedProxies` set to the proxy's addresses, so rate limits see
   players' real addresses and nobody else can claim one.
 
-The first deployment, `tankgame.hopto.org`, runs both on one VPS beside
+The first deployment, `tanks.realmsofslop.com`, runs both on one VPS beside
 another game, as systemd services with that machine's own Caddy instead of
 `compose.yaml`: [deploy/README.md](../deploy/README.md) says how to install,
 update, roll back and back it up. It is meant for playtests, not a public

@@ -23,6 +23,7 @@ builder.Logging.AddJsonConsole(o =>
 builder.Services.Configure<CentralOptions>(builder.Configuration.GetSection(CentralOptions.Section));
 var options = builder.Configuration.GetSection(CentralOptions.Section).Get<CentralOptions>() ?? new CentralOptions();
 options.PublicUrl = options.PublicUrl.TrimEnd('/');
+options.CallbackUrl = options.CallbackUrl.TrimEnd('/');
 
 var fakeAllowed = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing");
 if (options.FakeProvider && !fakeAllowed)
@@ -33,6 +34,8 @@ if ((options.AutoApproveServers || options.AllowPrivateAddresses) && !fakeAllowe
         "Central:AutoApproveServers and Central:AllowPrivateAddresses are for tests and development; they are " +
         "refused in " + builder.Environment.EnvironmentName);
 
+if (options.CheckCallbackUrl(fakeAllowed) is { } badCallbackUrl)
+    throw new InvalidOperationException($"Central:CallbackUrl ({options.CallbackUrl}): {badCallbackUrl}");
 if (options.CheckWebUrl(fakeAllowed) is { } badWebUrl)
     throw new InvalidOperationException($"Central:WebUrl ({options.WebUrl}): {badWebUrl}");
 

@@ -1,6 +1,14 @@
-# Imported by /etc/caddy/Caddyfile. Caddy gets and renews the certificate.
-tankgame.hopto.org {
+# Imported by /etc/caddy/Caddyfile. Caddy gets and renews the certificates.
+# tankgame.hopto.org is the older name: the sign-in callbacks and the 0.0.1 desktop game use it.
+tanks.realmsofslop.com, tankgame.hopto.org {
 	encode zstd gzip
+
+	# The browser version has one address: signing in works only there.
+	@oldpage {
+		host tankgame.hopto.org
+		path /play /play/*
+	}
+	redir @oldpage https://tanks.realmsofslop.com{uri}
 
 	# The browser version (docs/WEB.md), and its players' way to the game server.
 	redir /play /play/ 308

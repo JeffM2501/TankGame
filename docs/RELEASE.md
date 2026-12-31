@@ -87,7 +87,7 @@ per release, try each package where nothing else is:
 - [ ] Linux: on a fresh Ubuntu 24.04 desktop (a VM), unpack the tarball, run
       `./client --offline`, and `./server --no-auth` from a terminal.
 - [ ] The browser version: play a match in Chrome and in Firefox, from
-      `https://tankgame.hopto.org/play/` once deployed (`deploy/README.md`).
+      `https://tanks.realmsofslop.com/play/` once deployed (`deploy/README.md`).
 - [ ] Read README.txt in the package as a player would: it should say
       everything needed to play and host.
 

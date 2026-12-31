@@ -83,11 +83,11 @@ else
 fi
 
 for ((i = 0; i < 30; ++i)); do # the certificate takes a moment the first time
-    if curl -fs -m 5 https://tankgame.hopto.org/health; then
+    if curl -fs -m 5 https://tanks.realmsofslop.com/health; then
         echo
-        say "The master server is up at https://tankgame.hopto.org"
+        say "The master server is up at https://tanks.realmsofslop.com"
         exit 0
     fi
     sleep 3
 done
-die "The service runs, but https://tankgame.hopto.org doesn't answer yet: journalctl -u caddy"
+die "The service runs, but https://tanks.realmsofslop.com doesn't answer yet: journalctl -u caddy"

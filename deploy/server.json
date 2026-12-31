@@ -1,4 +1,4 @@
-// The rooms of the server on tankgame.hopto.org (/etc/tankgame/server.json there).
+// The rooms of the server on tanks.realmsofslop.com (/etc/tankgame/server.json there).
 // The format is described in src/game/RoomManager.h. Restart tankgame-server after a change.
 {
   "contentRate": 256,                 // map downloads, KB/s per client

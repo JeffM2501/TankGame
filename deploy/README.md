@@ -1,4 +1,4 @@
-# Deploying to tankgame.hopto.org
+# Deploying to tanks.realmsofslop.com
 
 The master server (`services/central`) and one game server on a single Ubuntu
 24.04 VPS that also runs another game, BlockQuest. They run as systemd
@@ -8,9 +8,9 @@ used here: it brings its own Caddy, which would want the same ports.
 | What | Where | Open to |
 |---|---|---|
 | Game server, `tankgame-server` | UDP 27650 | everyone |
-| Its players in browsers | `127.0.0.1:27651` | everyone, through Caddy at `wss://tankgame.hopto.org/play/socket` |
-| The browser version | `/opt/tankgame/current/web` | everyone, through Caddy at `https://tankgame.hopto.org/play/` |
-| Master server, `tankgame-master` | `127.0.0.1:5080` | everyone, through Caddy at `https://tankgame.hopto.org` |
+| Its players in browsers | `127.0.0.1:27651` | everyone, through Caddy at `wss://tanks.realmsofslop.com/play/socket` |
+| The browser version | `/opt/tankgame/current/web` | everyone, through Caddy at `https://tanks.realmsofslop.com/play/` |
+| Master server, `tankgame-master` | `127.0.0.1:5080` | everyone, through Caddy at `https://tanks.realmsofslop.com` |
 | Admin page | `127.0.0.1:5081` | an SSH tunnel only |
 | PostgreSQL 18, database `tankgame` | this machine | the service's own Linux user, no password |
 
@@ -47,7 +47,8 @@ scp -r dist/deploy-COMMIT deploy jeffm@147.125.241.176:tankgame-upload/
 ## 2. Install the master server
 
 The sign-in apps' callbacks must be `https://tankgame.hopto.org/auth/callback/github`
-(and `.../google`, `.../discord`). Have their client ids and secrets ready, then on the VPS
+(and `.../google`, `.../discord`): `Central__CallbackUrl` in `master.env` names the
+address they are under, an older name of this machine ("Two names", below). Have their client ids and secrets ready, then on the VPS
 (`ssh jeffm@147.125.241.176`):
 
 ```
@@ -64,7 +65,7 @@ failure; nothing already set is lost.
 Check that both answer:
 
 ```
-curl https://tankgame.hopto.org/health
+curl https://tanks.realmsofslop.com/health
 curl https://odyssey.hopto.org/health
 ```
 
@@ -85,7 +86,7 @@ is one. The server prints a claim code, good for 30 minutes (see it again with
 one). On your own computer, with a client from the same build, sign in, then:
 
 ```
-client --central https://tankgame.hopto.org --claim-server CODE
+client --central https://tanks.realmsofslop.com --claim-server CODE
 ```
 
 and back on the VPS, approve it by the id the first command shows:
@@ -97,7 +98,7 @@ sudo tankgame-admin official ID on
 ```
 
 Players need a client of the same build. Release builds use
-`https://tankgame.hopto.org` unless told otherwise with `--central`.
+`https://tanks.realmsofslop.com` unless told otherwise with `--central`.
 
 ## 4. The admin page
 
@@ -115,8 +116,8 @@ send GET, as `/health` answers HEAD with 405, which a plain check may send.
 
 | Page | Must contain | Fails when |
 |---|---|---|
-| `https://tankgame.hopto.org/health` | `ok` | the VPS, Caddy, the master server or the database is down |
-| `https://tankgame.hopto.org/servers` | `"official":true` | the game server has dropped off the list |
+| `https://tanks.realmsofslop.com/health` | `ok` | the VPS, Caddy, the master server or the database is down |
+| `https://tanks.realmsofslop.com/servers` | `"official":true` | the game server has dropped off the list |
 
 ## Day to day
 
@@ -153,13 +154,50 @@ Database changes stay when you go back; they only add. The installed service
 files, `master.env` and `server.json` aren't changed by an update: compare
 them with this folder's when a release changes these.
 
+### Two names
+
+The deployment moved from `tankgame.hopto.org` to `tanks.realmsofslop.com`. The older
+name must keep pointing here: the sign-in apps' callbacks are registered under it
+(so if it lapses, nobody can sign in), and the 0.0.1 desktop game connects to it.
+Both reach the same service; only `/play` on the older one leads to the newer. To
+stop needing it for signing in, register `https://tanks.realmsofslop.com/auth/callback/PROVIDER`
+with each provider, take `Central__CallbackUrl` out of `master.env` and restart
+`tankgame-master`.
+
+An install from before the move needs this once, **after** an update to a release
+that knows `Central__CallbackUrl`. The site goes first, as the game server
+reaches the master server through the new name:
+
+```
+sudo cp -p /etc/tankgame/master.env /root/master.env.before-move
+sudo cp -p /etc/systemd/system/tankgame-server.service /root/tankgame-server.service.before-move
+sudo cp -p /etc/caddy/tankgame.caddy /root/tankgame.caddy.before-move
+sudo install -m 644 tankgame-upload/deploy/tankgame.caddy /etc/caddy/
+sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+curl https://tanks.realmsofslop.com/health
+```
+
+Once that says `ok` (the certificate can take a minute), the rest; matches in progress end:
+
+```
+sudo sed -i -e '/^Central__CallbackUrl=/d' -e 's|^Central__WebUrl=.*|Central__WebUrl=https://tanks.realmsofslop.com/play/|' -e 's|^Central__PublicUrl=.*|Central__PublicUrl=https://tanks.realmsofslop.com\nCentral__CallbackUrl=https://tankgame.hopto.org|' /etc/tankgame/master.env
+sudo install -m 644 tankgame-upload/deploy/tankgame-server.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart tankgame-master tankgame-server
+```
+
+The game server keeps its identity, approval and place on the list. To undo it,
+put the three files back, then `daemon-reload`, restart both and reload Caddy.
+Do that before going back to a release from before the move.
+
 ### Adding the browser version to an older install
 
 An install from before the browser version needs three settings once, after an
 update to a release that has it:
 
 1. Add this line to `/etc/tankgame/master.env`:
-   `Central__WebUrl=https://tankgame.hopto.org/play/`
+   `Central__WebUrl=https://tanks.realmsofslop.com/play/`
 2. Install the new service file and site:
 
 ```
@@ -176,8 +214,8 @@ sudo systemctl restart tankgame-master tankgame-server
 sudo systemctl reload caddy
 ```
 
-Then `https://tankgame.hopto.org/servers` should show a `web_url` for the server,
-and `https://tankgame.hopto.org/play/` the game. The sign-in apps need no new callbacks.
+Then `https://tanks.realmsofslop.com/servers` should show a `web_url` for the server,
+and `https://tanks.realmsofslop.com/play/` the game. The sign-in apps need no new callbacks.
 Don't go back to a release from before this without the old service file: it
 stops at `--web-port`.
 

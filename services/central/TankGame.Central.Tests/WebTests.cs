@@ -211,6 +211,42 @@ public sealed class WebTests(CentralFixture central)
             Assert.Contains(wrong, why);
     }
 
+    // A service that moved to a new name, with its sign-in apps still set to the old one.
+    [Fact]
+    public async Task CallbacksMayStayOnAnOlderAddress()
+    {
+        await using var moved = central.Factory.WithWebHostBuilder(
+            web => web.UseSetting("Central:CallbackUrl", "http://127.0.0.1/"));
+        var http = moved.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });
+        var start = await http.GetAsync(new GameClient(http).StartUrl(redirect: Page));
+        Assert.Equal("http://127.0.0.1/auth/callback/fake", GameClient.Param(start.Headers.Location!, "redirect_uri"));
+
+        // Back on the page at the new address, signed in there; the desktop game is too.
+        var (game, code) = await CodeAsync(http);
+        var session = await SessionAsync(await RedeemAsync(http, game, code));
+        Assert.Equal(HttpStatusCode.OK, (await game.GetMeAsync(session.Access)).StatusCode);
+        var desktop = new GameClient(http);
+        var landed = await desktop.BrowserSignInAsync("Moved" + Random.Shared.Next(100000, 999999));
+        Assert.Equal(HttpStatusCode.OK,
+                     (await desktop.RedeemAsync(GameClient.Param(landed, "code")!)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("https://old.example", null)]
+    [InlineData("https://old.example/auth", "no path")]
+    [InlineData("https://x@old.example", "no path")]
+    [InlineData("old.example", "no path")]
+    [InlineData("http://old.example", "https")]
+    public void TheCallbackAddressIsAPlainHttpsOne(string url, string? wrong)
+    {
+        var why = new CentralOptions { CallbackUrl = url }.CheckCallbackUrl(false);
+        if (wrong is null)
+            Assert.Null(why);
+        else
+            Assert.Contains(wrong, why);
+    }
+
     [Fact]
     public async Task TheListAndJoiningSayWhereBrowsersConnect()
     {

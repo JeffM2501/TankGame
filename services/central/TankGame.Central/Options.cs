@@ -8,8 +8,28 @@ public sealed class CentralOptions
     public const string Section = "Central";
 
     // Where browsers reach this service (behind the proxy), e.g.
-    // https://central.example.org. Provider redirect addresses are built from it.
+    // https://central.example.org.
     public string PublicUrl { get; set; } = "http://127.0.0.1:5080";
+
+    // The address the sign-in apps' callbacks are registered under, if it isn't
+    // PublicUrl: another name of this same service, e.g. the one it had before a
+    // move. Players' browsers pass through it on the way back from the provider.
+    public string CallbackUrl { get; set; } = "";
+    public string Callback(string provider) =>
+        (CallbackUrl.Length > 0 ? CallbackUrl : PublicUrl) + "/auth/callback/" + provider;
+
+    // Null if CallbackUrl will do, else what is wrong with it.
+    public string? CheckCallbackUrl(bool development)
+    {
+        if (CallbackUrl.Length == 0)
+            return null;
+        if (!Uri.TryCreate(CallbackUrl, UriKind.Absolute, out var uri) || uri.UserInfo.Length > 0 ||
+            uri.GetLeftPart(UriPartial.Authority) != CallbackUrl)
+            return "it must be a plain address with no path";
+        if (uri.Scheme != Uri.UriSchemeHttps && !(development && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
+            return "it must be https";
+        return null;
+    }
 
     // The address of the browser version's page, e.g. https://central.example.org/play/
     // (docs/WEB.md). Empty: browsers can't sign in. It must be on this service's
