@@ -11,7 +11,7 @@
 
   <ItemGroup>
     <PackageReference Include="Fido2" Version="4.3.3" />
-    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
     <PackageReference Include="NSec.Cryptography" Version="26.4.0" />
   </ItemGroup>
 
